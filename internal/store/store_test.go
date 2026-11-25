@@ -282,3 +282,61 @@ func TestDeviceTokenFollowsSubscriberAndDeactivates(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Every table with an env_id column must be protected by forced row-level security,
+// so a table added later without a policy fails here instead of leaking tenants' data.
+// audit_log is install-wide by design: it records actions across environments.
+func TestEveryEnvScopedTableHasForcedRLS(t *testing.T) {
+	needDB(t)
+	rows, err := st.pool.Query(context.Background(), `
+		SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+		       EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'env_id' AND NOT a.attisdropped
+		WHERE n.nspname = 'public' AND c.relkind = 'r'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	checked := 0
+	for rows.Next() {
+		var name string
+		var enabled, forced, hasPolicy bool
+		if err := rows.Scan(&name, &enabled, &forced, &hasPolicy); err != nil {
+			t.Fatal(err)
+		}
+		if name == "audit_log" {
+			continue
+		}
+		checked++
+		if !enabled || !forced || !hasPolicy {
+			t.Errorf("table %s has env_id but RLS enabled=%v forced=%v policy=%v", name, enabled, forced, hasPolicy)
+		}
+	}
+	if checked < 3 {
+		t.Fatalf("only %d env-scoped tables found; the catalog query is wrong", checked)
+	}
+}
+
+func TestAuditLogIsAppendOnly(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	id := uuid.Must(uuid.NewV7())
+	if err := st.Admin(ctx, func(q *db.Queries) error {
+		return q.AppendAudit(ctx, db.AppendAuditParams{
+			ID: id, ActorType: "system", ActorID: "test", Action: "test.write", Target: "t", Meta: json.RawMessage(`{}`),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`UPDATE audit_log SET action = 'tampered' WHERE id = '` + id.String() + `'`,
+		`DELETE FROM audit_log WHERE id = '` + id.String() + `'`,
+		`TRUNCATE audit_log`,
+	} {
+		if _, err := st.pool.Exec(ctx, stmt); err == nil || !strings.Contains(err.Error(), "append-only") {
+			t.Errorf("%q: err = %v, want the append-only guard", stmt, err)
+		}
+	}
+}

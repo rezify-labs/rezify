@@ -6,15 +6,43 @@ package db
 
 import (
 	"encoding/json"
+	"net/netip"
+	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type ApiKey struct {
+	ID            uuid.UUID
+	ServiceID     uuid.UUID
+	KeyHash       []byte
+	DisplayPrefix string
+	Live          bool
+	EnvIds        []uuid.UUID
+	Scopes        []string
+	Lane          string
+	ExpiresAt     *time.Time
+	RevokedAt     *time.Time
+	LastUsedAt    *time.Time
+	CreatedAt     time.Time
+}
 
 type App struct {
 	ID        uuid.UUID
 	Name      string
-	CreatedAt pgtype.Timestamptz
+	CreatedAt time.Time
+}
+
+type AuditLog struct {
+	ID        uuid.UUID
+	At        time.Time
+	ActorType string
+	ActorID   string
+	Action    string
+	Target    string
+	EnvID     *uuid.UUID
+	Ip        *netip.Addr
+	Meta      json.RawMessage
 }
 
 type Device struct {
@@ -27,8 +55,8 @@ type Device struct {
 	AppVersion   *string
 	Manufacturer *string
 	Active       bool
-	LastSeenAt   pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
+	LastSeenAt   time.Time
+	CreatedAt    time.Time
 }
 
 type Environment struct {
@@ -37,7 +65,25 @@ type Environment struct {
 	Kind          string
 	PublicKey     string
 	DefaultLocale string
-	CreatedAt     pgtype.Timestamptz
+	CreatedAt     time.Time
+}
+
+type ProviderCredential struct {
+	ID          uuid.UUID
+	EnvID       uuid.UUID
+	Provider    string
+	Sealed      []byte
+	KeyVersion  int32
+	Fingerprint string
+	Status      string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type Service struct {
+	ID        uuid.UUID
+	Name      string
+	CreatedAt time.Time
 }
 
 type Subscriber struct {
@@ -47,6 +93,6 @@ type Subscriber struct {
 	Locale     *string
 	Timezone   *string
 	Attributes json.RawMessage
-	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }

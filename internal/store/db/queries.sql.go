@@ -8,9 +8,89 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const appendAudit = `-- name: AppendAudit :exec
+INSERT INTO audit_log (id, actor_type, actor_id, action, target, env_id, ip, meta)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+`
+
+type AppendAuditParams struct {
+	ID        uuid.UUID
+	ActorType string
+	ActorID   string
+	Action    string
+	Target    string
+	EnvID     *uuid.UUID
+	Ip        *netip.Addr
+	Meta      json.RawMessage
+}
+
+func (q *Queries) AppendAudit(ctx context.Context, arg AppendAuditParams) error {
+	_, err := q.db.Exec(ctx, appendAudit,
+		arg.ID,
+		arg.ActorType,
+		arg.ActorID,
+		arg.Action,
+		arg.Target,
+		arg.EnvID,
+		arg.Ip,
+		arg.Meta,
+	)
+	return err
+}
+
+const createAPIKey = `-- name: CreateAPIKey :one
+INSERT INTO api_keys (id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at, revoked_at, last_used_at, created_at
+`
+
+type CreateAPIKeyParams struct {
+	ID            uuid.UUID
+	ServiceID     uuid.UUID
+	KeyHash       []byte
+	DisplayPrefix string
+	Live          bool
+	EnvIds        []uuid.UUID
+	Scopes        []string
+	Lane          string
+	ExpiresAt     *time.Time
+}
+
+func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (ApiKey, error) {
+	row := q.db.QueryRow(ctx, createAPIKey,
+		arg.ID,
+		arg.ServiceID,
+		arg.KeyHash,
+		arg.DisplayPrefix,
+		arg.Live,
+		arg.EnvIds,
+		arg.Scopes,
+		arg.Lane,
+		arg.ExpiresAt,
+	)
+	var i ApiKey
+	err := row.Scan(
+		&i.ID,
+		&i.ServiceID,
+		&i.KeyHash,
+		&i.DisplayPrefix,
+		&i.Live,
+		&i.EnvIds,
+		&i.Scopes,
+		&i.Lane,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
 
 const createApp = `-- name: CreateApp :one
 INSERT INTO apps (id, name) VALUES ($1, $2) RETURNING id, name, created_at
@@ -58,6 +138,22 @@ func (q *Queries) CreateEnvironment(ctx context.Context, arg CreateEnvironmentPa
 	return i, err
 }
 
+const createService = `-- name: CreateService :one
+INSERT INTO services (id, name) VALUES ($1, $2) RETURNING id, name, created_at
+`
+
+type CreateServiceParams struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) CreateService(ctx context.Context, arg CreateServiceParams) (Service, error) {
+	row := q.db.QueryRow(ctx, createService, arg.ID, arg.Name)
+	var i Service
+	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	return i, err
+}
+
 const deactivateDevice = `-- name: DeactivateDevice :execrows
 UPDATE devices SET active = false WHERE env_id = $1 AND provider = $2 AND token = $3 AND active
 `
@@ -76,6 +172,30 @@ func (q *Queries) DeactivateDevice(ctx context.Context, arg DeactivateDevicePara
 	return result.RowsAffected(), nil
 }
 
+const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
+SELECT id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at, revoked_at, last_used_at, created_at FROM api_keys WHERE key_hash = $1
+`
+
+func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash []byte) (ApiKey, error) {
+	row := q.db.QueryRow(ctx, getAPIKeyByHash, keyHash)
+	var i ApiKey
+	err := row.Scan(
+		&i.ID,
+		&i.ServiceID,
+		&i.KeyHash,
+		&i.DisplayPrefix,
+		&i.Live,
+		&i.EnvIds,
+		&i.Scopes,
+		&i.Lane,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getEnvironmentByPublicKey = `-- name: GetEnvironmentByPublicKey :one
 SELECT id, app_id, kind, public_key, default_locale, created_at FROM environments WHERE public_key = $1
 `
@@ -90,6 +210,32 @@ func (q *Queries) GetEnvironmentByPublicKey(ctx context.Context, publicKey strin
 		&i.PublicKey,
 		&i.DefaultLocale,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getProviderCredential = `-- name: GetProviderCredential :one
+SELECT id, env_id, provider, sealed, key_version, fingerprint, status, created_at, updated_at FROM provider_credentials WHERE env_id = $1 AND provider = $2
+`
+
+type GetProviderCredentialParams struct {
+	EnvID    uuid.UUID
+	Provider string
+}
+
+func (q *Queries) GetProviderCredential(ctx context.Context, arg GetProviderCredentialParams) (ProviderCredential, error) {
+	row := q.db.QueryRow(ctx, getProviderCredential, arg.EnvID, arg.Provider)
+	var i ProviderCredential
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.Provider,
+		&i.Sealed,
+		&i.KeyVersion,
+		&i.Fingerprint,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -163,6 +309,131 @@ func (q *Queries) ListActiveDevicesForSubscribers(ctx context.Context, arg ListA
 	return items, nil
 }
 
+const listCredentialsNeedingRewrap = `-- name: ListCredentialsNeedingRewrap :many
+SELECT id, provider, sealed, key_version FROM provider_credentials
+WHERE env_id = $1 AND key_version <> $3::integer AND id > $4::uuid
+ORDER BY id
+LIMIT $2
+`
+
+type ListCredentialsNeedingRewrapParams struct {
+	EnvID          uuid.UUID
+	Limit          int32
+	CurrentVersion int32
+	AfterID        uuid.UUID
+}
+
+type ListCredentialsNeedingRewrapRow struct {
+	ID         uuid.UUID
+	Provider   string
+	Sealed     []byte
+	KeyVersion int32
+}
+
+// Keyset pagination: the caller passes the last id it saw.
+func (q *Queries) ListCredentialsNeedingRewrap(ctx context.Context, arg ListCredentialsNeedingRewrapParams) ([]ListCredentialsNeedingRewrapRow, error) {
+	rows, err := q.db.Query(ctx, listCredentialsNeedingRewrap,
+		arg.EnvID,
+		arg.Limit,
+		arg.CurrentVersion,
+		arg.AfterID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCredentialsNeedingRewrapRow
+	for rows.Next() {
+		var i ListCredentialsNeedingRewrapRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Provider,
+			&i.Sealed,
+			&i.KeyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEnvironmentIDs = `-- name: ListEnvironmentIDs :many
+SELECT id FROM environments ORDER BY id
+`
+
+func (q *Queries) ListEnvironmentIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listEnvironmentIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const revokeAPIKey = `-- name: RevokeAPIKey :execrows
+UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeAPIKey(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeAPIKey, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const rewrapProviderCredential = `-- name: RewrapProviderCredential :execrows
+UPDATE provider_credentials SET sealed = $2, key_version = $3, updated_at = now()
+WHERE id = $1 AND key_version = $4::integer
+`
+
+type RewrapProviderCredentialParams struct {
+	ID         uuid.UUID
+	Sealed     []byte
+	KeyVersion int32
+	OldVersion int32
+}
+
+func (q *Queries) RewrapProviderCredential(ctx context.Context, arg RewrapProviderCredentialParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rewrapProviderCredential,
+		arg.ID,
+		arg.Sealed,
+		arg.KeyVersion,
+		arg.OldVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const touchAPIKey = `-- name: TouchAPIKey :exec
+UPDATE api_keys SET last_used_at = now()
+WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
+`
+
+// At most one write per key per minute, so verifying keys at high request rates does not
+// turn every request into a database write.
+func (q *Queries) TouchAPIKey(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchAPIKey, id)
+	return err
+}
+
 const upsertDevice = `-- name: UpsertDevice :one
 INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -212,6 +483,61 @@ func (q *Queries) UpsertDevice(ctx context.Context, arg UpsertDeviceParams) (Dev
 		&i.Active,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const upsertProviderCredential = `-- name: UpsertProviderCredential :one
+INSERT INTO provider_credentials (id, env_id, provider, sealed, key_version, fingerprint)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (env_id, provider) DO UPDATE SET
+    sealed      = EXCLUDED.sealed,
+    key_version = EXCLUDED.key_version,
+    fingerprint = EXCLUDED.fingerprint,
+    status      = 'active',
+    updated_at  = now()
+RETURNING id, env_id, provider, key_version, fingerprint, status, created_at, updated_at
+`
+
+type UpsertProviderCredentialParams struct {
+	ID          uuid.UUID
+	EnvID       uuid.UUID
+	Provider    string
+	Sealed      []byte
+	KeyVersion  int32
+	Fingerprint string
+}
+
+type UpsertProviderCredentialRow struct {
+	ID          uuid.UUID
+	EnvID       uuid.UUID
+	Provider    string
+	KeyVersion  int32
+	Fingerprint string
+	Status      string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+func (q *Queries) UpsertProviderCredential(ctx context.Context, arg UpsertProviderCredentialParams) (UpsertProviderCredentialRow, error) {
+	row := q.db.QueryRow(ctx, upsertProviderCredential,
+		arg.ID,
+		arg.EnvID,
+		arg.Provider,
+		arg.Sealed,
+		arg.KeyVersion,
+		arg.Fingerprint,
+	)
+	var i UpsertProviderCredentialRow
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.Provider,
+		&i.KeyVersion,
+		&i.Fingerprint,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
