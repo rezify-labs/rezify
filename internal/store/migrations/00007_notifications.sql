@@ -98,7 +98,9 @@ SELECT rezify_ensure_notification_partitions(3);
 
 -- Notifications are never deleted row by row (old partitions are dropped), so no DELETE.
 GRANT SELECT, INSERT, UPDATE ON notifications TO rezify_runtime;
-GRANT SELECT, INSERT, DELETE ON notification_idempotency, outbox TO rezify_runtime;
+GRANT SELECT, INSERT, DELETE ON notification_idempotency TO rezify_runtime;
+-- UPDATE only because the sweeper locks rows with FOR UPDATE SKIP LOCKED.
+GRANT SELECT, INSERT, UPDATE, DELETE ON outbox TO rezify_runtime;
 
 -- +goose Down
 REVOKE ALL ON notifications, notification_idempotency, outbox FROM rezify_runtime;

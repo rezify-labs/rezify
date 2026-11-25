@@ -1,0 +1,298 @@
+package api
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
+	"github.com/rezify-labs/rezify/internal/pipeline"
+	"github.com/rezify-labs/rezify/internal/queue"
+	"github.com/rezify-labs/rezify/internal/store"
+	"github.com/rezify-labs/rezify/internal/store/db"
+)
+
+// Limits on a notification (spec 5.1). A variant is what one device receives; providers
+// cap payloads at about 4 KB, and the rest is left for their envelope.
+const (
+	maxAudienceIDs   = 1000
+	maxVariantBytes  = 3500
+	maxLocales       = 50
+	maxDataKeys      = 30
+	maxDataKeyLen    = 64
+	maxImageURLLen   = 1024
+	maxIdempotencyLn = 255
+	enqueueTimeout   = 2 * time.Second
+)
+
+// Keys FCM reserves in a message's data.
+var reservedDataKeys = map[string]bool{"from": true, "notification": true, "message_type": true}
+
+type notifications struct {
+	st     *store.Store
+	q      queue.Driver // nil: the scheduler's outbox sweeper queues every plan job
+	log    *slog.Logger
+	queued throttle
+}
+
+// createdAt is the time inside a UUIDv7, which is the notification's created_at and so
+// names its partition.
+func createdAt(id uuid.UUID) (time.Time, bool) {
+	if id.Version() != 7 {
+		return time.Time{}, false
+	}
+	ms := int64(binary.BigEndian.Uint64(append([]byte{0, 0}, id[:6]...))) //nolint:gosec // 48 bits fit
+	return time.UnixMilli(ms).UTC(), true
+}
+
+func validImageURL(s string) bool {
+	if s == "" {
+		return true
+	}
+	u, err := url.Parse(s)
+	return err == nil && len(s) <= maxImageURLLen && u.Scheme == "https" && u.Host != "" && u.User == nil
+}
+
+func validText(s string) bool { return utf8.ValidString(s) && !hasNUL(s) }
+
+// content checks a request's content and returns it as stored.
+func content(c *rezifyv1.Content) (pipeline.Content, error) {
+	out := pipeline.Content{Title: c.GetTitle(), Body: c.GetBody(), ImageURL: c.GetImageUrl(), Data: c.GetData()}
+	if out.Title == "" && out.Body == "" {
+		return out, invalid("content needs a title or a body")
+	}
+	if !validText(out.Title) || !validText(out.Body) {
+		return out, invalid("title and body must be text without NUL characters")
+	}
+	if !validImageURL(out.ImageURL) {
+		return out, invalid("image_url must be an https URL of at most 1024 characters")
+	}
+	if len(out.Data) > maxDataKeys {
+		return out, invalid("data can have at most 30 keys")
+	}
+	for k, v := range out.Data {
+		if k == "" || len(k) > maxDataKeyLen || reservedDataKeys[k] || strings.HasPrefix(k, "google.") || strings.HasPrefix(k, "gcm.") || !validText(k) || !validText(v) {
+			return out, invalid("data keys must be 1 to 64 characters, not reserved by FCM (from, notification, message_type, google.*, gcm.*), and data must not contain NUL characters")
+		}
+	}
+	if len(c.GetLocalized()) > maxLocales {
+		return out, invalid("content can have at most 50 locales")
+	}
+	locales := []string{""}
+	for loc, v := range c.GetLocalized() {
+		if !localeRE.MatchString(loc) {
+			return out, invalid("localized keys must be BCP 47 locales such as bn-BD")
+		}
+		if v.GetTitle() == "" && v.GetBody() == "" && v.GetImageUrl() == "" {
+			return out, invalid("a localized variant needs a title, a body or an image")
+		}
+		if !validText(v.GetTitle()) || !validText(v.GetBody()) || !validImageURL(v.GetImageUrl()) {
+			return out, invalid("localized variants must be text without NUL characters, with https image URLs")
+		}
+		if out.Localized == nil {
+			out.Localized = map[string]pipeline.Variant{}
+		}
+		out.Localized[loc] = pipeline.Variant{Title: v.GetTitle(), Body: v.GetBody(), ImageURL: v.GetImageUrl()}
+		locales = append(locales, loc)
+	}
+	for _, loc := range locales {
+		b, _ := json.Marshal(out.For(loc))
+		if len(b) > maxVariantBytes {
+			return out, invalid("each variant (title, body, data and image together) must fit in 3.5 KB")
+		}
+	}
+	return out, nil
+}
+
+func audience(a *rezifyv1.Audience) (pipeline.Audience, error) {
+	switch t := a.GetTarget().(type) {
+	case *rezifyv1.Audience_All:
+		if !t.All {
+			return pipeline.Audience{}, invalid("audience.all must be true when set")
+		}
+		return pipeline.Audience{All: true}, nil
+	case *rezifyv1.Audience_Subscribers:
+		ids := t.Subscribers.GetExternalIds()
+		if len(ids) == 0 || len(ids) > maxAudienceIDs {
+			return pipeline.Audience{}, invalid("audience.subscribers must list 1 to 1000 external ids")
+		}
+		seen := make(map[string]bool, len(ids))
+		out := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if err := validExternalID(id); err != nil {
+				return pipeline.Audience{}, err
+			}
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+		return pipeline.Audience{Subscribers: out}, nil
+	default:
+		return pipeline.Audience{}, invalid("audience must name subscribers or all")
+	}
+}
+
+var laneNames = map[rezifyv1.Lane]string{
+	rezifyv1.Lane_LANE_UNSPECIFIED:   "bulk",
+	rezifyv1.Lane_LANE_BULK:          "bulk",
+	rezifyv1.Lane_LANE_TRANSACTIONAL: "transactional",
+}
+
+var statusValues = map[string]rezifyv1.NotificationStatus{
+	"accepted":  rezifyv1.NotificationStatus_NOTIFICATION_STATUS_ACCEPTED,
+	"planning":  rezifyv1.NotificationStatus_NOTIFICATION_STATUS_PLANNING,
+	"planned":   rezifyv1.NotificationStatus_NOTIFICATION_STATUS_PLANNED,
+	"failed":    rezifyv1.NotificationStatus_NOTIFICATION_STATUS_FAILED,
+	"cancelled": rezifyv1.NotificationStatus_NOTIFICATION_STATUS_CANCELLED,
+}
+
+func toNotification(n db.Notification) *rezifyv1.Notification {
+	lane := rezifyv1.Lane_LANE_BULK
+	if n.Lane == "transactional" {
+		lane = rezifyv1.Lane_LANE_TRANSACTIONAL
+	}
+	return &rezifyv1.Notification{Id: n.ID.String(), Status: statusValues[n.Status], Lane: lane, CreatedAt: timestamppb.New(n.CreatedAt)}
+}
+
+// noPartition reports an insert outside every partition, which happens only if the
+// scheduler has not run for months.
+func noPartition(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23514" && strings.Contains(pg.Message, "no partition")
+}
+
+func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.SendNotificationRequest) (*rezifyv1.SendNotificationResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	who, _ := ctx.Value(ctxKey{}).(caller)
+	lane, ok := laneNames[req.GetLane()]
+	if !ok {
+		return nil, invalid("lane must be transactional or bulk")
+	}
+	if who.principal.Lane != "any" && who.principal.Lane != lane {
+		return nil, connect.NewError(connect.CodePermissionDenied, "this key may only send "+who.principal.Lane+" notifications")
+	}
+	aud, err := audience(req.GetAudience())
+	if err != nil {
+		return nil, err
+	}
+	body, err := content(req.GetContent())
+	if err != nil {
+		return nil, err
+	}
+	key := req.GetIdempotencyKey()
+	if len(key) > maxIdempotencyLn || hasNUL(key) {
+		return nil, invalid("idempotency_key must be at most 255 characters")
+	}
+	audJSON, _ := json.Marshal(aud)
+	contentJSON, _ := json.Marshal(body)
+
+	id := uuid.Must(uuid.NewV7())
+	at, _ := createdAt(id)
+	row := db.Notification{ID: id, EnvID: env, Lane: lane, Status: "accepted", CreatedAt: at}
+	duplicate := false
+	insert := func() error {
+		duplicate = false
+		return n.st.InEnv(ctx, env, func(q *db.Queries) error {
+			if key != "" {
+				claimed, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{EnvID: env, IdempotencyKey: key, NotificationID: id})
+				if err != nil {
+					return err
+				}
+				if claimed == 0 {
+					duplicate = true
+					earlier, err := q.GetIdempotentNotificationID(ctx, db.GetIdempotentNotificationIDParams{EnvID: env, IdempotencyKey: key})
+					if err != nil {
+						return err
+					}
+					eAt, _ := createdAt(earlier)
+					row, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: earlier, CreatedAt: eAt})
+					return err
+				}
+			}
+			if err := q.InsertNotification(ctx, db.InsertNotificationParams{
+				ID: id, EnvID: env, ServiceID: &who.principal.ServiceID, ApiKeyID: &who.principal.KeyID, Lane: lane,
+				Audience: audJSON, Content: contentJSON, IdempotencyKey: optional(key), CreatedAt: at,
+			}); err != nil {
+				return err
+			}
+			return q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: env, Lane: lane, NotificationCreatedAt: at})
+		})
+	}
+	err = insert()
+	if noPartition(err) {
+		if perr := n.st.Admin(ctx, func(q *db.Queries) error {
+			_, err := q.EnsureNotificationPartitions(ctx, store.PartitionMonthsAhead)
+			return err
+		}); perr == nil {
+			err = insert()
+		}
+	}
+	if err != nil {
+		return nil, (&subscribers{st: n.st, log: n.log}).dbError("send notification", err)
+	}
+	if !duplicate {
+		n.dispatch(ctx, pipeline.PlanJob{NotificationID: id, EnvID: env, CreatedAt: at}, queue.Lane(lane))
+	}
+	return &rezifyv1.SendNotificationResponse{Notification: toNotification(row), Duplicate: duplicate}, nil
+}
+
+// dispatch queues the plan job and clears the outbox row. Any failure leaves the row for
+// the scheduler's sweeper, so an accepted notification is never lost to a queue outage.
+func (n *notifications) dispatch(ctx context.Context, j pipeline.PlanJob, lane queue.Lane) {
+	if n.q == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enqueueTimeout)
+	defer cancel()
+	err := pipeline.EnqueuePlan(ctx, n.q, j, lane)
+	if err == nil {
+		err = n.st.Admin(ctx, func(q *db.Queries) error { return q.DeleteOutbox(ctx, j.NotificationID) })
+	}
+	if err != nil && n.queued.ok() {
+		n.log.Warn("api: plan job left to the outbox sweeper", "err", err)
+	}
+}
+
+func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNotificationRequest) (*rezifyv1.GetNotificationResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	id, err := uuid.Parse(req.GetNotificationId())
+	if err != nil {
+		return nil, invalid("notification_id must be a UUID")
+	}
+	notFound := connect.NewError(connect.CodeNotFound, "notification not found")
+	at, ok := createdAt(id)
+	if !ok {
+		return nil, notFound
+	}
+	var row db.Notification
+	err = n.st.InEnv(ctx, env, func(q *db.Queries) error {
+		row, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: id, CreatedAt: at})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, notFound
+	}
+	if err != nil {
+		return nil, (&subscribers{st: n.st, log: n.log}).dbError("get notification", err)
+	}
+	return &rezifyv1.GetNotificationResponse{Notification: toNotification(row)}, nil
+}
