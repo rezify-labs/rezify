@@ -1,0 +1,316 @@
+openapi: 3.1.0
+info:
+  title: rezify.v1
+  version: 0.1.0
+  description: "API documentation for rezify.v1"
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8080
+security:
+  - serviceKey: []
+components:
+  securitySchemes:
+    serviceKey:
+      type: http
+      scheme: bearer
+      description: Service API key (rzf_live_... or rzf_test_...).
+  schemas:
+    google.protobuf.Any:
+      type: object
+      properties:
+        '@type':
+          type: string
+          description: A URL/resource name that uniquely identifies the type of the serialized message.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    google.rpc.Status:
+      type: object
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: The status code, which should be an enum value of google.rpc.Code.
+        message:
+          type: string
+          description: A developer-facing error message.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Any'
+          description: A list of messages that carry the error details.
+      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.Audience:
+      type: object
+      not:
+        required:
+          - subscribers
+          - all
+      properties:
+        subscribers:
+          title: subscribers
+          description: Up to 1,000 subscribers by external id. Unknown ids are skipped.
+          $ref: '#/components/schemas/rezify.v1.SubscriberList'
+        all:
+          type: boolean
+          title: all
+          description: Every subscriber in the environment. Must be true when set.
+      title: Audience
+      additionalProperties: false
+      description: |-
+        Audience is who receives the notification. It is fixed when the notification is planned.
+
+        At most one of `subscribers`, `all` may be set.
+    rezify.v1.Content:
+      type: object
+      properties:
+        title:
+          type: string
+          title: title
+        body:
+          type: string
+          title: body
+        data:
+          type: object
+          title: data
+          additionalProperties:
+            type: string
+            title: value
+          description: |-
+            Delivered to the app with the notification. Keys must not start with "google." or
+             "gcm.", and "from", "notification" and "message_type" are reserved by FCM.
+        imageUrl:
+          type: string
+          title: image_url
+          description: https only.
+        localized:
+          type: object
+          title: localized
+          additionalProperties:
+            title: value
+            $ref: '#/components/schemas/rezify.v1.LocalizedContent'
+          description: |-
+            Variants by BCP 47 locale, such as "bn-BD" or "bn". Unset fields fall back to the
+             fields above.
+      title: Content
+      additionalProperties: false
+      description: |-
+        Content is what the notification says. Each subscriber gets the variant for their
+         locale (bn-BD, then bn, then this default). Each variant must fit in about 3.5 KB.
+    rezify.v1.GetNotificationRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        notificationId:
+          type: string
+          title: notification_id
+      title: GetNotificationRequest
+      additionalProperties: false
+    rezify.v1.GetNotificationResponse:
+      type: object
+      properties:
+        notification:
+          title: notification
+          $ref: '#/components/schemas/rezify.v1.Notification'
+      title: GetNotificationResponse
+      additionalProperties: false
+    rezify.v1.Lane:
+      type: string
+      title: Lane
+      enum:
+        - LANE_UNSPECIFIED
+        - LANE_TRANSACTIONAL
+        - LANE_BULK
+      description: |-
+        Lane separates urgent notifications (one-time codes, payments) from bulk ones.
+         Transactional work is always handled first, so a broadcast never delays an OTP.
+    rezify.v1.LocalizedContent:
+      type: object
+      properties:
+        title:
+          type: string
+          title: title
+        body:
+          type: string
+          title: body
+        imageUrl:
+          type: string
+          title: image_url
+      title: LocalizedContent
+      additionalProperties: false
+    rezify.v1.Notification:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        status:
+          title: status
+          $ref: '#/components/schemas/rezify.v1.NotificationStatus'
+        lane:
+          title: lane
+          $ref: '#/components/schemas/rezify.v1.Lane'
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Notification
+      additionalProperties: false
+    rezify.v1.NotificationStatus:
+      type: string
+      title: NotificationStatus
+      enum:
+        - NOTIFICATION_STATUS_UNSPECIFIED
+        - NOTIFICATION_STATUS_ACCEPTED
+        - NOTIFICATION_STATUS_PLANNING
+        - NOTIFICATION_STATUS_PLANNED
+        - NOTIFICATION_STATUS_FAILED
+        - NOTIFICATION_STATUS_CANCELLED
+    rezify.v1.SendNotificationRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        audience:
+          title: audience
+          $ref: '#/components/schemas/rezify.v1.Audience'
+        content:
+          title: content
+          $ref: '#/components/schemas/rezify.v1.Content'
+        lane:
+          title: lane
+          $ref: '#/components/schemas/rezify.v1.Lane'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: |-
+            Optional. A second request with the same key in the same environment, within at
+             least 24 hours, returns the first notification instead of sending again.
+      title: SendNotificationRequest
+      additionalProperties: false
+    rezify.v1.SendNotificationResponse:
+      type: object
+      properties:
+        notification:
+          title: notification
+          $ref: '#/components/schemas/rezify.v1.Notification'
+        duplicate:
+          type: boolean
+          title: duplicate
+          description: True when idempotency_key matched an earlier request; nothing new was sent.
+      title: SendNotificationResponse
+      additionalProperties: false
+    rezify.v1.SubscriberList:
+      type: object
+      properties:
+        externalIds:
+          type: array
+          items:
+            type: string
+          title: external_ids
+      title: SubscriberList
+      additionalProperties: false
+paths:
+  /v1/environments/{environmentId}/notifications:
+    post:
+      tags:
+        - rezify.v1.NotificationService
+      summary: SendNotification
+      operationId: rezify.v1.NotificationService.SendNotification
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                audience:
+                  title: audience
+                  $ref: '#/components/schemas/rezify.v1.Audience'
+                content:
+                  title: content
+                  $ref: '#/components/schemas/rezify.v1.Content'
+                lane:
+                  title: lane
+                  $ref: '#/components/schemas/rezify.v1.Lane'
+                idempotencyKey:
+                  type: string
+                  title: idempotency_key
+                  description: |-
+                    Optional. A second request with the same key in the same environment, within at
+                     least 24 hours, returns the first notification instead of sending again.
+              title: SendNotificationRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.SendNotificationResponse'
+  /v1/environments/{environmentId}/notifications/{notificationId}:
+    get:
+      tags:
+        - rezify.v1.NotificationService
+      summary: GetNotification
+      operationId: rezify.v1.NotificationService.GetNotification
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: notificationId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: notification_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                title: notification
+                $ref: '#/components/schemas/rezify.v1.Notification'
+tags:
+  - name: rezify.v1.NotificationService
+    description: |-
+      NotificationService accepts notifications from backends (scope notifications:send).
+       An accepted notification is stored before the call returns, then planned and delivered
+       in the background; GetNotification reports its progress.
