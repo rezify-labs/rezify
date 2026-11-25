@@ -1,0 +1,50 @@
+version: 2
+project_name: rezify
+before:
+  hooks:
+    # Check, never change, dependencies at release time; CI already enforces tidy.
+    - go mod verify
+builds:
+  - id: rezify
+    main: ./cmd/rezify
+    binary: rezify
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/rezify-labs/rezify/internal/buildinfo.Version={{ .Version }}
+      - -X github.com/rezify-labs/rezify/internal/buildinfo.Commit={{ .ShortCommit }}
+      - -X github.com/rezify-labs/rezify/internal/buildinfo.Date={{ .Date }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE, README.md]
+checksum:
+  name_template: checksums.txt
+sboms:
+  - artifacts: archive
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    certificate: "${artifact}.pem"
+    signature: "${artifact}.sig"
+    args: ["sign-blob", "--output-certificate=${certificate}", "--output-signature=${signature}", "${artifact}", "--yes"]
+dockers_v2:
+  - images: [ghcr.io/rezify-labs/rezify]
+    tags: ["{{ .Version }}"]
+    dockerfile: Dockerfile
+    platforms: [linux/amd64, linux/arm64]
+    labels:
+      org.opencontainers.image.source: https://github.com/rezify-labs/rezify
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.licenses: AGPL-3.0-only
+docker_signs:
+  - cmd: cosign
+    artifacts: all
+    args: ["sign", "${artifact}@${digest}", "--yes"]
+release:
+  draft: true

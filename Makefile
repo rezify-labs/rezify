@@ -1,0 +1,32 @@
+GO              ?= go
+PKG             := github.com/rezify-labs/rezify
+VERSION         ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT          := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+DATE            := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS         := -s -w -X $(PKG)/internal/buildinfo.Version=$(VERSION) -X $(PKG)/internal/buildinfo.Commit=$(COMMIT) -X $(PKG)/internal/buildinfo.Date=$(DATE)
+REDOCLY_VERSION := 2.83.0
+
+.PHONY: build test lint vuln spec-lint tidy-check fakes check
+
+build:
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/rezify ./cmd/rezify
+
+test:
+	$(GO) test -race -count=1 ./...
+
+lint:
+	golangci-lint run
+
+vuln:
+	govulncheck ./...
+
+spec-lint:
+	npx --yes @redocly/cli@$(REDOCLY_VERSION) lint --config openapi/redocly.yaml openapi/rezify.yaml
+
+tidy-check:
+	$(GO) mod tidy && git diff --exit-code go.mod go.sum
+
+fakes:
+	$(GO) run ./cmd/rezify-fakes
+
+check: tidy-check lint vuln test spec-lint

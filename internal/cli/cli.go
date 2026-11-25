@@ -1,0 +1,40 @@
+// Package cli implements the rezify command line.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/rezify-labs/rezify/internal/buildinfo"
+)
+
+const usage = `Usage: rezify <command> [flags]
+
+Commands:
+  serve     Run Rezify roles (flag: --roles, default all)
+  version   Print the build version
+  help      Show this help
+`
+
+// Run executes one rezify command and returns when it finishes or ctx is cancelled.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		_, _ = fmt.Fprint(stderr, usage)
+		return errors.New("no command given")
+	}
+	switch args[0] {
+	case "version":
+		_, err := fmt.Fprintln(stdout, "rezify", buildinfo.String())
+		return err
+	case "serve":
+		return serve(ctx, args[1:], stderr)
+	case "help", "-h", "--help":
+		_, err := fmt.Fprint(stdout, usage)
+		return err
+	default:
+		_, _ = fmt.Fprint(stderr, usage)
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+}
