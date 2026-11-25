@@ -23,6 +23,9 @@ RETURNING *;
 -- name: GetSubscriberByExternalID :one
 SELECT * FROM subscribers WHERE env_id = $1 AND external_id = $2;
 
+-- name: GetSubscriberByID :one
+SELECT * FROM subscribers WHERE env_id = $1 AND id = $2;
+
 -- name: UpsertDevice :one
 -- A token that moves to another subscriber (logout, login as someone else) follows them.
 INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer)
@@ -183,3 +186,6 @@ WHERE d.env_id = @env_id::uuid AND d.provider = @provider::text AND d.token = @t
 -- name: DeactivateAnonymousDevice :execrows
 UPDATE devices SET active = false
 WHERE env_id = $1 AND provider = $2 AND token = $3 AND active AND subscriber_id IS NULL;
+
+-- name: GetDeviceByToken :one
+SELECT * FROM devices WHERE env_id = $1 AND provider = $2 AND token = $3;

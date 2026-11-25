@@ -116,7 +116,7 @@ func NewEnvs(t testing.TB, st *store.Store) (dev, prod uuid.UUID) {
 		}
 		for _, kind := range []string{"development", "production"} {
 			env, err := q.CreateEnvironment(ctx, db.CreateEnvironmentParams{
-				ID: uuid.Must(uuid.NewV7()), AppID: app.ID, Kind: kind, PublicKey: "pk_" + uuid.NewString(),
+				ID: uuid.Must(uuid.NewV7()), AppID: app.ID, Kind: kind, PublicKey: publicKey(kind),
 			})
 			if err != nil {
 				return err
@@ -133,6 +133,15 @@ func NewEnvs(t testing.TB, st *store.Store) (dev, prod uuid.UUID) {
 		t.Fatal(err)
 	}
 	return dev, prod
+}
+
+// publicKey makes a key with the real shape: pk_live_ for production, pk_test_ otherwise.
+func publicKey(kind string) string {
+	prefix := "pk_test_"
+	if kind == "production" {
+		prefix = "pk_live_"
+	}
+	return prefix + strings.ReplaceAll(uuid.NewString(), "-", "")
 }
 
 // NewService creates a service with a unique name.

@@ -292,6 +292,35 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash []byte) (ApiKey, 
 	return i, err
 }
 
+const getDeviceByToken = `-- name: GetDeviceByToken :one
+SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at FROM devices WHERE env_id = $1 AND provider = $2 AND token = $3
+`
+
+type GetDeviceByTokenParams struct {
+	EnvID    uuid.UUID
+	Provider string
+	Token    string
+}
+
+func (q *Queries) GetDeviceByToken(ctx context.Context, arg GetDeviceByTokenParams) (Device, error) {
+	row := q.db.QueryRow(ctx, getDeviceByToken, arg.EnvID, arg.Provider, arg.Token)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.SubscriberID,
+		&i.Platform,
+		&i.Provider,
+		&i.Token,
+		&i.AppVersion,
+		&i.Manufacturer,
+		&i.Active,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getEnvironment = `-- name: GetEnvironment :one
 SELECT id, app_id, kind, public_key, default_locale, created_at, idv_required FROM environments WHERE id = $1
 `
@@ -396,6 +425,31 @@ type GetSubscriberByExternalIDParams struct {
 
 func (q *Queries) GetSubscriberByExternalID(ctx context.Context, arg GetSubscriberByExternalIDParams) (Subscriber, error) {
 	row := q.db.QueryRow(ctx, getSubscriberByExternalID, arg.EnvID, arg.ExternalID)
+	var i Subscriber
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.ExternalID,
+		&i.Locale,
+		&i.Timezone,
+		&i.Attributes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSubscriberByID = `-- name: GetSubscriberByID :one
+SELECT id, env_id, external_id, locale, timezone, attributes, created_at, updated_at FROM subscribers WHERE env_id = $1 AND id = $2
+`
+
+type GetSubscriberByIDParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) GetSubscriberByID(ctx context.Context, arg GetSubscriberByIDParams) (Subscriber, error) {
+	row := q.db.QueryRow(ctx, getSubscriberByID, arg.EnvID, arg.ID)
 	var i Subscriber
 	err := row.Scan(
 		&i.ID,

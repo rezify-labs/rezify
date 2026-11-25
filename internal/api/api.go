@@ -25,6 +25,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
+	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 )
 
@@ -36,7 +37,7 @@ const maxBody = 1 << 20
 const callTimeout = 15 * time.Second
 
 // Prefixes are the URL paths the API handler serves; the HTTP server routes them here.
-var Prefixes = []string{"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/"}
+var Prefixes = []string{"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/", "/" + rezifyv1connect.ClientServiceName + "/"}
 
 // procedureScopes is the scope each procedure needs. A procedure missing here is denied
 // to every key, so new methods are closed until someone decides who may call them.
@@ -59,7 +60,13 @@ type Options struct {
 	PerIP        ratelimit.Limit    // every request, before authentication
 	AuthFailures ratelimit.Limit    // failed authentications per client address
 	PerKey       ratelimit.Limit    // every request, per API key
+	PerDevice    ratelimit.Limit    // client SDK calls, per push token
 	Proxies      *clientip.Resolver // nil: the connection's address is the client's
+
+	// IDVKeys opens identity verification secrets. Without it client SDK calls can only
+	// be anonymous.
+	IDVKeys        *secrets.KeyRing
+	ClientCacheTTL time.Duration // how long environments are cached for client calls; 0 means 30s
 }
 
 // New builds the API handler.
@@ -67,22 +74,55 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	if o.Proxies == nil {
 		o.Proxies = clientip.New(nil)
 	}
-	server := connect.NewServer(authenticate(a, log, newLimits(o, log)))
-	rezifyv1connect.RegisterSubscriberServiceHandler(server, &subscribers{st: st, log: log})
+	if o.ClientCacheTTL <= 0 {
+		o.ClientCacheTTL = defaultClientCacheTTL
+	}
+	lim := newLimits(o, log)
+	subs := &subscribers{st: st, log: log}
 
+	// Backends and apps get separate servers, each with its own interceptor: a service key
+	// can never reach a client method, and a public app key never a server method.
+	server := connect.NewServer(authenticate(a, log, lim))
+	rezifyv1connect.RegisterSubscriberServiceHandler(server, subs)
+	serverAPI, err := protocols(server)
+	if err != nil {
+		return nil, err
+	}
+	clientServer := connect.NewServer(clientAuthenticate(newEnvCache(o.ClientCacheTTL, loadClientEnv(st, o.IDVKeys)), lim, log))
+	rezifyv1connect.RegisterClientServiceHandler(clientServer, &clientDevices{subs: subs, lim: lim})
+	clientAPI, err := protocols(clientServer)
+	if err != nil {
+		return nil, err
+	}
+	clientAPI = cors(clientAPI)
+
+	return o.Proxies.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range clientPrefixes {
+			if strings.HasPrefix(r.URL.Path, p) {
+				clientAPI.ServeHTTP(w, r)
+				return
+			}
+		}
+		serverAPI.ServeHTTP(w, r)
+	})), nil
+}
+
+// protocols serves a connect server over gRPC, gRPC-Web and Connect, and over REST
+// (Vanguard) for paths under /v1/.
+func protocols(server *connect.Server) (http.Handler, error) {
 	rpc := http.NewServeMux()
 	connecthttp.Mount(rpc, server, connecthttp.WithReadMaxBytes(maxBody))
 	rest := http.NewServeMux() // Vanguard installs a catch-all, so it gets its own mux
 	if err := vanguard.Mount(rest, server, vanguard.WithMaxReadBytes(maxBody)); err != nil {
 		return nil, err
 	}
-	return o.Proxies.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			rest.ServeHTTP(w, r)
 			return
 		}
 		rpc.ServeHTTP(w, r)
-	})), nil
+	}), nil
 }
 
 type ctxKey struct{}
@@ -173,6 +213,7 @@ const (
 	bucketIP       = "ip:"
 	bucketAuthFail = "authfail:"
 	bucketKey      = "key:"
+	bucketDevice   = "device:"
 )
 
 func authenticate(a *auth.Authenticator, log *slog.Logger, lim *limits) connect.ServerInterceptor {
