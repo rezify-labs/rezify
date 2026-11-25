@@ -26,6 +26,23 @@ REZIFY_QUEUE_DRIVER=memory ./bin/rezify serve --roles api
 curl localhost:8080/healthz
 ```
 
+With PostgreSQL set up as in [docs/operations/database-roles.md](docs/operations/database-roles.md):
+
+```bash
+export REZIFY_DATABASE_URL=postgres://rezify:...@localhost/rezify
+REZIFY_MIGRATION_DATABASE_URL=postgres://rezify_owner:...@localhost/rezify ./bin/rezify migrate
+./bin/rezify admin create-app "My App"            # prints the environment ids
+./bin/rezify admin create-service backend          # prints the service id
+./bin/rezify admin create-key <service> <env> subscribers:write,subscribers:read
+REZIFY_QUEUE_DRIVER=memory ./bin/rezify serve --roles api &
+
+curl -X PUT localhost:8080/v1/environments/<env>/subscribers/user-1 \
+  -H "Authorization: Bearer rzf_test_..." -H "Content-Type: application/json" \
+  -d '{"locale":"bn-BD","attributes":{"plan":"free"}}'
+```
+
+The same API speaks gRPC on the same port; the contract is in `proto/rezify/v1`.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately, as described in [SECURITY.md](SECURITY.md).
