@@ -1,11 +1,16 @@
 // Package planner runs the planner role (spec 5.3): it turns an accepted notification
 // into batch jobs of at most 1,000 subscribers each.
 //
-// Planning is claimed with a lease, so a notification is never fanned out twice even
-// though plan jobs can arrive twice, and it is resumable: progress is saved after every
-// batch, so a planner that dies is replaced and the next one carries on from there.
-// While the batch queue is deeper than a limit, the planner waits (backpressure), so
-// one huge send cannot fill Redis.
+// Each delivery of a plan job claims the notification with a lease under its own token,
+// so a notification is never fanned out twice even though plan jobs can arrive twice.
+// Planning is resumable: progress is saved after every batch, and the end of each batch
+// is saved before the batch is queued, so a resumed planner queues the same range.
+//
+// A planner never waits inside a job. When the batch queue is too deep (backpressure),
+// when its delivery nears its deadline, or when anything fails, it releases the lease
+// at once. A failed delivery is retried by the queue; a paused one is picked up again by
+// the scheduler, which re-queues every notification whose planning has stalled, so
+// waiting costs neither a planner slot nor one of the job's attempts.
 package planner
 
 import (
@@ -31,20 +36,15 @@ type Options struct {
 	Queue queue.Driver
 	Log   *slog.Logger
 
-	ID            uuid.UUID     // this planner; random if zero
 	BatchSize     int           // 1000 subscribers per batch
-	MaxBatchDepth int64         // 10,000: wait while the batch queue holds more
+	MaxBatchDepth int64         // 10,000: pause while the batch queue holds more
 	Lease         time.Duration // 2m: how long a silent planner keeps a notification
-	PauseBefore   time.Duration // 30s: hand the job back this long before its deadline
+	PauseBefore   time.Duration // 30s: pause this long before the delivery's deadline
 	Concurrency   int           // 4 plan jobs at once
 	Visibility    time.Duration // 10m: how long one delivery of a plan job may run
-	MaxAttempts   int           // 50: backpressure pauses count as attempts
 }
 
 func (o *Options) defaults() {
-	if o.ID == uuid.Nil {
-		o.ID = uuid.New()
-	}
 	if o.BatchSize < 1 {
 		o.BatchSize = 1000
 	}
@@ -62,21 +62,19 @@ func (o *Options) defaults() {
 	if o.Concurrency < 1 {
 		o.Concurrency = 4
 	}
-	if o.MaxAttempts < 1 {
-		o.MaxAttempts = 50
-	}
 }
 
 // Run consumes plan jobs until ctx ends.
 func Run(ctx context.Context, o Options) error {
 	o.defaults()
 	return o.Queue.Consume(ctx, queue.ConsumeOptions{
-		Queue: pipeline.QueuePlan, Concurrency: o.Concurrency, MaxAttempts: o.MaxAttempts, VisibilityTimeout: o.Visibility,
+		Queue: pipeline.QueuePlan, Concurrency: o.Concurrency, VisibilityTimeout: o.Visibility,
 	}, Handler(o))
 }
 
-// errLeaseLost ends planning quietly: another planner holds the notification now.
-var errLeaseLost = errors.New("planner: lease lost")
+// errStop ends planning for now without failing the job: the lease was lost to another
+// planner, or this one paused and the scheduler will hand the notification back.
+var errStop = errors.New("planner: stopped")
 
 // Handler plans one notification per job.
 func Handler(o Options) queue.Handler {
@@ -86,40 +84,69 @@ func Handler(o Options) queue.Handler {
 		if err != nil {
 			return queue.Permanent(err)
 		}
-		err = plan(ctx, o, j, job.Lane)
-		if errors.Is(err, errLeaseLost) {
+		p := &run{o: o, j: j, token: uuid.New()}
+		err = p.plan(ctx)
+		switch {
+		case errors.Is(err, errStop):
 			return nil
+		case err != nil && p.claimed:
+			p.release(ctx) // let the retry, on any planner, resume at once
 		}
 		return err
 	}
 }
 
-func plan(ctx context.Context, o Options, j pipeline.PlanJob, lane queue.Lane) error {
+type run struct {
+	o       Options
+	j       pipeline.PlanJob
+	token   uuid.UUID // this delivery's claim
+	claimed bool
+	lane    queue.Lane
+	seq     int
+	cursor  uuid.UUID
+	upper   *uuid.UUID
+	pending *uuid.UUID // the end of the batch being queued, saved before it is queued
+}
+
+func (p *run) log() *slog.Logger {
+	return p.o.Log.With("notification", p.j.NotificationID, "env", p.j.EnvID)
+}
+
+func (p *run) plan(ctx context.Context) error {
 	var n db.Notification
-	err := o.Store.InEnv(ctx, j.EnvID, func(q *db.Queries) error {
+	err := p.o.Store.InEnv(ctx, p.j.EnvID, func(q *db.Queries) error {
 		var err error
 		n, err = q.ClaimForPlanning(ctx, db.ClaimForPlanningParams{
-			Planner: o.ID, LeaseSeconds: o.Lease.Seconds(), EnvID: j.EnvID, ID: j.NotificationID, CreatedAt: j.CreatedAt,
+			Planner: p.token, LeaseSeconds: p.o.Lease.Seconds(), EnvID: p.j.EnvID, ID: p.j.NotificationID, CreatedAt: p.j.CreatedAt,
 		})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // planned already, cancelled, or another planner is at work
+		// Planned already, failed, cancelled, or another delivery holds a live lease. If
+		// that delivery dies, its lease lapses and the scheduler hands the notification back.
+		p.log().Debug("planner: nothing to claim")
+		return errStop
 	}
 	if err != nil {
 		return err
 	}
+	p.claimed = true
 	var aud pipeline.Audience
 	if err := json.Unmarshal(n.Audience, &aud); err != nil {
+		p.fail(ctx)
 		return queue.Permanent(err)
 	}
-	p := &run{o: o, j: j, lane: queue.Lane(n.Lane), seq: int(n.PlanSeq), upper: n.PlanUpper}
+	p.lane, p.seq, p.upper, p.pending = queue.Lane(n.Lane), int(n.PlanSeq), n.PlanUpper, n.PlanPending
 	if n.PlanCursor != nil {
 		p.cursor = *n.PlanCursor
 	}
 	if !aud.All {
+		// One batch, never held back: lists are small, and they carry one-time codes.
 		if p.seq == 0 {
 			if err := p.emit(ctx, pipeline.BatchJob{List: true}); err != nil {
+				return err
+			}
+			if err := p.save(ctx); err != nil {
 				return err
 			}
 		}
@@ -139,17 +166,23 @@ func plan(ctx context.Context, o Options, j pipeline.PlanJob, lane queue.Lane) e
 		}
 	}
 	for bytes.Compare(p.cursor[:], p.upper[:]) < 0 {
-		if err := p.backpressure(ctx); err != nil {
+		if err := p.mayContinue(ctx); err != nil {
 			return err
 		}
-		through, err := p.boundary(ctx)
-		if err != nil {
+		if p.pending == nil { // write ahead: a resumed planner reuses this exact range
+			through, err := p.boundary(ctx)
+			if err != nil {
+				return err
+			}
+			p.pending = &through
+			if err := p.save(ctx); err != nil {
+				return err
+			}
+		}
+		if err := p.emit(ctx, pipeline.BatchJob{After: p.cursor, Through: *p.pending}); err != nil {
 			return err
 		}
-		if err := p.emit(ctx, pipeline.BatchJob{After: p.cursor, Through: through}); err != nil {
-			return err
-		}
-		p.cursor = through
+		p.cursor, p.pending = *p.pending, nil
 		if err := p.save(ctx); err != nil {
 			return err
 		}
@@ -157,13 +190,24 @@ func plan(ctx context.Context, o Options, j pipeline.PlanJob, lane queue.Lane) e
 	return p.finish(ctx)
 }
 
-type run struct {
-	o      Options
-	j      pipeline.PlanJob
-	lane   queue.Lane
-	seq    int
-	cursor uuid.UUID
-	upper  *uuid.UUID
+// mayContinue pauses planning when the batch queue is too deep or this delivery is near
+// its deadline. Pausing releases the lease; the scheduler re-queues the notification.
+func (p *run) mayContinue(ctx context.Context) error {
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < p.o.PauseBefore {
+		p.log().Info("planner: pausing before the job's deadline", "batches", p.seq)
+		p.release(ctx)
+		return errStop
+	}
+	depth, err := p.o.Queue.Depth(ctx, pipeline.QueueBatch)
+	if err != nil {
+		return err
+	}
+	if depth >= p.o.MaxBatchDepth {
+		p.log().Info("planner: pausing, the batch queue is full", "depth", depth, "batches", p.seq)
+		p.release(ctx)
+		return errStop
+	}
+	return nil
 }
 
 func (p *run) lastSubscriber(ctx context.Context) (uuid.UUID, error) {
@@ -200,90 +244,65 @@ func (p *run) emit(ctx context.Context, b pipeline.BatchJob) error {
 		return err
 	}
 	p.seq++
-	if b.List {
-		return p.save(ctx)
-	}
 	return nil
 }
 
-// pause lets the lease lapse and hands the job back to the queue for later.
-func (p *run) pause(ctx context.Context) error {
-	env, id, at := p.params()
-	bg := context.WithoutCancel(ctx)
-	if err := p.o.Store.InEnv(bg, env, func(q *db.Queries) error {
-		return q.PausePlanning(bg, db.PausePlanningParams{EnvID: env, ID: id, CreatedAt: at, Planner: p.o.ID})
-	}); err != nil {
-		return err // the lease lapses by itself; the queue retries the job
-	}
-	return queue.RetryAfter(5 * time.Second)
-}
-
-func (p *run) params() (uuid.UUID, uuid.UUID, time.Time) {
-	return p.j.EnvID, p.j.NotificationID, p.j.CreatedAt
-}
-
-// save records progress and renews the lease.
+// save records progress and renews the lease; losing the lease stops this delivery.
 func (p *run) save(ctx context.Context) error {
-	env, id, at := p.params()
 	cursor := p.cursor
 	var n int64
-	err := p.o.Store.InEnv(ctx, env, func(q *db.Queries) error {
+	err := p.o.Store.InEnv(ctx, p.j.EnvID, func(q *db.Queries) error {
 		var err error
 		n, err = q.SavePlanProgress(ctx, db.SavePlanProgressParams{
-			PlanCursor: &cursor, PlanUpper: p.upper, PlanSeq: int32(p.seq), LeaseSeconds: p.o.Lease.Seconds(), //nolint:gosec // batch numbers stay small
-			EnvID: env, ID: id, CreatedAt: at, Planner: p.o.ID,
+			PlanCursor: &cursor, PlanUpper: p.upper, PlanPending: p.pending, PlanSeq: int32(p.seq), //nolint:gosec // batch numbers stay small
+			LeaseSeconds: p.o.Lease.Seconds(), EnvID: p.j.EnvID, ID: p.j.NotificationID, CreatedAt: p.j.CreatedAt, Planner: p.token,
 		})
 		return err
 	})
 	if err == nil && n == 0 {
-		return errLeaseLost
+		p.claimed = false
+		p.log().Warn("planner: lease lost to another planner")
+		return errStop
 	}
 	return err
 }
 
 func (p *run) finish(ctx context.Context) error {
-	env, id, at := p.params()
 	var n int64
-	err := p.o.Store.InEnv(ctx, env, func(q *db.Queries) error {
+	err := p.o.Store.InEnv(ctx, p.j.EnvID, func(q *db.Queries) error {
 		var err error
-		n, err = q.FinishPlanning(ctx, db.FinishPlanningParams{EnvID: env, ID: id, CreatedAt: at, Planner: p.o.ID})
+		n, err = q.FinishPlanning(ctx, db.FinishPlanningParams{EnvID: p.j.EnvID, ID: p.j.NotificationID, CreatedAt: p.j.CreatedAt, Planner: p.token})
 		return err
 	})
 	if err == nil && n == 0 {
-		return errLeaseLost
+		p.claimed = false
+		return errStop
 	}
 	if err == nil {
-		p.o.Log.Info("planner: planned", "batches", p.seq)
+		p.log().Info("planner: planned", "batches", p.seq)
 	}
 	return err
 }
 
-// backpressure waits while the batch queue is too deep, renewing the lease. Near the
-// job's deadline it lets the lease lapse and hands the job back to the queue.
-func (p *run) backpressure(ctx context.Context) error {
-	for {
-		depth, err := p.o.Queue.Depth(ctx, pipeline.QueueBatch)
-		if err != nil {
-			return err
-		}
-		if depth < p.o.MaxBatchDepth {
-			return nil
-		}
-		wait := time.Second
-		if dl, ok := ctx.Deadline(); ok {
-			left := time.Until(dl) - p.o.PauseBefore
-			if left <= 0 {
-				return p.pause(ctx)
-			}
-			wait = min(wait, left) // wake in time to hand the job back
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
-		}
-		if err := p.save(ctx); err != nil {
-			return err
-		}
+// release lets the lease lapse now, so another delivery may resume at once.
+func (p *run) release(ctx context.Context) {
+	bg := context.WithoutCancel(ctx)
+	if err := p.o.Store.InEnv(bg, p.j.EnvID, func(q *db.Queries) error {
+		return q.PausePlanning(bg, db.PausePlanningParams{EnvID: p.j.EnvID, ID: p.j.NotificationID, CreatedAt: p.j.CreatedAt, Planner: p.token})
+	}); err != nil {
+		p.log().Warn("planner: could not release the lease; it lapses by itself", "err", err)
 	}
+	p.claimed = false
+}
+
+// fail marks a notification that can never be planned.
+func (p *run) fail(ctx context.Context) {
+	bg := context.WithoutCancel(ctx)
+	if err := p.o.Store.InEnv(bg, p.j.EnvID, func(q *db.Queries) error {
+		return q.FailPlanning(bg, db.FailPlanningParams{EnvID: p.j.EnvID, ID: p.j.NotificationID, CreatedAt: p.j.CreatedAt, Planner: p.token})
+	}); err != nil {
+		p.log().Warn("planner: could not mark the notification failed", "err", err)
+	}
+	p.claimed = false
+	p.log().Error("planner: notification cannot be planned")
 }
