@@ -247,3 +247,4 @@ WHERE created_at < now() - make_interval(secs => @older_than_seconds::double pre
 ORDER BY created_at
 LIMIT $1
 FOR UPDATE SKIP LOCKED;
+

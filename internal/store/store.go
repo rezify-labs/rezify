@@ -143,3 +143,41 @@ func (s *Store) InEnv(ctx context.Context, env uuid.UUID, fn func(q *db.Queries)
 func (s *Store) Admin(ctx context.Context, fn func(q *db.Queries) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return fn(db.New(tx)) })
 }
+
+// Leadership is a session-level advisory lock held on a dedicated connection. Postgres
+// releases it when the connection ends, so a crashed leader frees it by itself.
+type Leadership struct {
+	conn *pgxpool.Conn
+	key  int64
+}
+
+// TryLead takes the advisory lock key if no other session holds it.
+func (s *Store) TryLead(ctx context.Context, key int64) (*Leadership, bool, error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	var ok bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&ok); err != nil || !ok {
+		conn.Release()
+		return nil, false, err
+	}
+	return &Leadership{conn: conn, key: key}, true, nil
+}
+
+// Alive reports whether the lock's connection still works; if it does not, Postgres
+// has released the lock and another instance may hold it.
+func (l *Leadership) Alive(ctx context.Context) bool {
+	var held bool
+	err := l.conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+		AND objid = ($1::bigint & 4294967295)::oid AND classid = ($1::bigint >> 32)::oid AND granted)`, l.key).Scan(&held)
+	return err == nil && held
+}
+
+// Release gives up the lock and returns the connection.
+func (l *Leadership) Release(ctx context.Context) {
+	if _, err := l.conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, l.key); err != nil {
+		_ = l.conn.Conn().Close(ctx) // a closed connection is dropped by the pool, and with it the lock
+	}
+	l.conn.Release()
+}

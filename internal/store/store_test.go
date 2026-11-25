@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -469,5 +470,37 @@ func TestPartitionsAreReachableOnlyThroughTheirParent(t *testing.T) {
 		if _, err := st.pool.Exec(ctx, `SELECT rezify_ensure_notification_partitions($1)`, months); err == nil {
 			t.Errorf("months_ahead %d accepted", months)
 		}
+	}
+}
+
+// When the leader's connection dies (crash, network loss), Postgres releases the lock:
+// Alive must notice, and another instance can lead.
+func TestLeadershipLostWithItsConnection(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	const key = 0x72657a6966790099
+	l, ok, err := st.TryLead(ctx, key)
+	if err != nil || !ok {
+		t.Fatalf("TryLead = %v, %v", ok, err)
+	}
+	if !l.Alive(ctx) {
+		t.Fatal("a fresh leader is not alive")
+	}
+	_ = l.conn.Conn().Close(ctx)
+	if l.Alive(ctx) {
+		t.Fatal("Alive after the connection closed")
+	}
+	l.Release(ctx)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		other, ok, err := st.TryLead(ctx, key)
+		if ok {
+			other.Release(ctx)
+			return
+		}
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("another instance could not lead after the leader's connection died: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
