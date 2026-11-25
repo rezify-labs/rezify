@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -206,22 +205,57 @@ func TestClientDeadlineDoesNotEscapeFailedLoginLimit(t *testing.T) {
 	wantTooMany(t, func() (int, http.Header, string) { return do(t, http.MethodPut, f.subURL(f.dev, "u"), good, nil) })
 }
 
-// Requests that pass the check together and all fail are all paid for.
-func TestConcurrentFailuresAreAllCharged(t *testing.T) {
-	lim := ratelimit.Limit{Rate: 1, Burst: 3}
-	f := setupWith(t, api.Options{Limiter: ratelimit.NewMemory(1000), AuthFailures: lim})
+// recordingLimiter allows everything and records what the interceptor asks of it.
+type recordingLimiter struct {
+	mu      sync.Mutex
+	charges map[string]int
+	allows  map[string]int
+}
+
+func (r *recordingLimiter) Allow(_ context.Context, k string, _ ratelimit.Limit) (ratelimit.Decision, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.allows[k]++
+	return ratelimit.Decision{Allowed: true}, nil
+}
+
+func (r *recordingLimiter) Peek(context.Context, string, ratelimit.Limit) (ratelimit.Decision, error) {
+	return ratelimit.Decision{Allowed: true}, nil
+}
+
+func (r *recordingLimiter) Charge(_ context.Context, k string, _ ratelimit.Limit) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.charges[k]++
+	return nil
+}
+
+// Every failed authentication is charged with Charge, which records it whatever the
+// bucket holds; Allow would drop failures once the bucket is full, so requests that
+// passed the check together would go unpaid. (That Charge records past the burst is the
+// limiter contract's own test.)
+func TestEveryFailedAuthenticationIsCharged(t *testing.T) {
+	rec := &recordingLimiter{charges: map[string]int{}, allows: map[string]int{}}
+	f := setupWith(t, api.Options{Limiter: rec, AuthFailures: slow(3)})
 	good := f.key(t, f.dev, auth.ScopeSubscribersWrite)
-	var wg sync.WaitGroup
-	for i := range 40 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			do(t, http.MethodPut, f.subURL(f.dev, "u"), "rzf_test_"+strings.Repeat(string(rune('d'+i%20)), 43), nil)
-		}()
+	for i := range 10 {
+		do(t, http.MethodPut, f.subURL(f.dev, "u"), "rzf_test_"+strings.Repeat(string(rune('d'+i)), 43), nil)
 	}
-	wg.Wait()
-	// However many slipped through together, each was charged: the address stays refused
-	// for longer than one interval.
-	time.Sleep(1100 * time.Millisecond)
-	wantTooMany(t, func() (int, http.Header, string) { return do(t, http.MethodPut, f.subURL(f.dev, "u"), good, nil) })
+	do(t, http.MethodPut, f.subURL(f.dev, "u"), good, nil)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	charged, allowed := 0, 0
+	for k, n := range rec.charges {
+		if strings.HasPrefix(k, "authfail:") {
+			charged += n
+		}
+	}
+	for k, n := range rec.allows {
+		if strings.HasPrefix(k, "authfail:") {
+			allowed += n
+		}
+	}
+	if charged != 10 || allowed != 0 {
+		t.Fatalf("failed logins charged %d times and allowed %d, want 10 charges (the good one is not charged)", charged, allowed)
+	}
 }
