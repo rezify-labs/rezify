@@ -1,0 +1,72 @@
+openapi: 3.0.3
+info:
+  title: Rezify API
+  version: 0.1.0
+  description: Rezify open source notification platform.
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8080
+        description: Base URL of the Rezify api role.
+security:
+  - serviceKey: []
+tags:
+  - name: system
+    description: Probes for load balancers and orchestrators.
+paths:
+  /healthz:
+    get:
+      operationId: getLiveness
+      summary: Liveness probe
+      tags: [system]
+      security: []
+      responses:
+        "200":
+          description: The process is serving HTTP.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthReport"
+  /readyz:
+    get:
+      operationId: getReadiness
+      summary: Readiness probe
+      tags: [system]
+      security: []
+      responses:
+        "200":
+          description: All dependencies are reachable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthReport"
+        "503":
+          description: At least one dependency failed. Failing checks are named, errors are not shown.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthReport"
+components:
+  securitySchemes:
+    serviceKey:
+      type: http
+      scheme: bearer
+      description: Service API key (rzf_live_... or rzf_test_...).
+  schemas:
+    HealthReport:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, fail]
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ok, fail]

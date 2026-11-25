@@ -1,0 +1,5 @@
+extends:
+  - recommended
+rules:
+  # Health probes take no input, so they have no 4xx responses.
+  operation-4xx-response: off
