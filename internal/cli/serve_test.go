@@ -205,6 +205,7 @@ func TestServeRunsTheSchedulerRole(t *testing.T) {
 	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
 	t.Setenv("REZIFY_DATABASE_URL", url)
 	t.Setenv("REZIFY_HTTP_ADDR", "127.0.0.1:0")
+	t.Setenv("REZIFY_MASTER_KEYS", "1:"+secrets.GenerateKey())
 	var logs syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -272,6 +273,7 @@ func TestServeSendsAndPlans(t *testing.T) {
 	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
 	t.Setenv("REZIFY_DATABASE_URL", storetest.URL(t))
 	t.Setenv("REZIFY_HTTP_ADDR", "127.0.0.1:0")
+	t.Setenv("REZIFY_MASTER_KEYS", "1:"+secrets.GenerateKey())
 	var logs syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -320,4 +322,14 @@ func TestServeSendsAndPlans(t *testing.T) {
 		}
 	}
 	t.Fatalf("notification never planned: %s", body)
+}
+
+func TestWorkerRoleNeedsMasterKeys(t *testing.T) {
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", "postgres://u@127.0.0.1:1/x")
+	t.Setenv("REZIFY_MASTER_KEYS", "")
+	err := Run(context.Background(), []string{"serve", "--roles", "all"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "REZIFY_MASTER_KEYS") {
+		t.Fatalf("err = %v", err)
+	}
 }

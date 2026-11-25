@@ -3,9 +3,18 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/idv"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -68,5 +77,47 @@ func TestAdminIdentityVerification(t *testing.T) {
 	t.Setenv("REZIFY_MASTER_KEYS", "")
 	if _, err := run("idv-secret", dev.String()); err == nil || !strings.Contains(err.Error(), "REZIFY_MASTER_KEYS") {
 		t.Fatalf("without master keys: %v", err)
+	}
+}
+
+func TestAdminSetCredential(t *testing.T) {
+	st := storetest.Get(t)
+	key := secrets.GenerateKey()
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", storetest.URL(t))
+	t.Setenv("REZIFY_MASTER_KEYS", "1:"+key)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	der, _ := x509.MarshalPKCS8PrivateKey(rsaKey)
+	sa, _ := json.Marshal(map[string]string{
+		"type": "service_account", "project_id": "demo-project", "private_key_id": "k",
+		"private_key":  string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+		"client_email": "s@demo-project.iam.gserviceaccount.com",
+	})
+	dir := t.TempDir()
+	good, bad := filepath.Join(dir, "sa.json"), filepath.Join(dir, "bad.json")
+	_ = os.WriteFile(good, sa, 0o600)
+	_ = os.WriteFile(bad, []byte(`{"type":"authorized_user"}`), 0o600)
+	var out bytes.Buffer
+	if err := Run(ctx, []string{"admin", "set-credential", dev.String(), "fcm", good}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "PRIVATE KEY") || !strings.Contains(out.String(), "project demo-project") {
+		t.Fatalf("output: %q", out.String())
+	}
+	ring, _ := secrets.ParseKeyRing("1:" + key)
+	if got, err := credentials.New(st, ring).Load(ctx, dev, "fcm"); err != nil || !bytes.Equal(got, sa) {
+		t.Fatalf("stored credential differs: %v", err)
+	}
+	for _, args := range [][]string{
+		{"set-credential", dev.String(), "fcm", bad},
+		{"set-credential", dev.String(), "apns", good},
+		{"set-credential", dev.String(), "fcm", filepath.Join(dir, "missing.json")},
+		{"set-credential", "not-a-uuid", "fcm", good},
+	} {
+		if err := Run(ctx, append([]string{"admin"}, args...), io.Discard, io.Discard); err == nil {
+			t.Errorf("%v accepted", args)
+		}
 	}
 }

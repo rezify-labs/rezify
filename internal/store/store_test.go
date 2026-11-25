@@ -619,3 +619,87 @@ func TestLeaseIsExclusiveAndExpires(t *testing.T) {
 		t.Fatal("a could not take a released lease")
 	}
 }
+
+// The delivery partition functions are hardened like the notification one: a caller
+// with planted functions and odd TimeZone/DateStyle settings cannot steer them, and
+// retention can never drop the last week.
+func TestDeliveryPartitionFunctionsCannotBeSteered(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	owner := ownerConn(t)
+	if _, err := owner.Exec(ctx, `GRANT CREATE ON SCHEMA public TO rezify_runtime`); err != nil {
+		t.Fatal(err)
+	}
+	app, err := pgx.Connect(ctx, appURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = app.Exec(ctx, `DROP FUNCTION IF EXISTS public.format(text, text, text, text)`)
+		_ = app.Close(ctx)
+		_, _ = owner.Exec(ctx, `REVOKE CREATE ON SCHEMA public FROM rezify_runtime`)
+	}()
+	for _, q := range []string{
+		`CREATE FUNCTION public.format(text, text, text, text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'hijacked'; END $$`,
+		`SET DateStyle = 'Postgres'`,
+		`SET TimeZone = 'EST+3'`,
+	} {
+		if _, err := app.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 8; i <= 31; i++ {
+		name := "deliveries_" + time.Now().UTC().AddDate(0, 0, i).Format("2006_01_02")
+		_, _ = owner.Exec(ctx, `DROP TABLE IF EXISTS `+pgx.Identifier{name}.Sanitize())
+	}
+	if _, err := app.Exec(ctx, `SELECT rezify_ensure_delivery_partitions(31)`); err != nil {
+		t.Fatalf("ensure delivery partitions with a planted format(): %v", err)
+	}
+	rows, err := owner.Query(ctx, `SELECT c.relname, pg_get_expr(c.relpartbound, c.oid) FROM pg_class c
+		WHERE c.relispartition AND c.relkind = 'r' AND c.relname LIKE 'deliveries\_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var name, bound string
+		if err := rows.Scan(&name, &bound); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		day := strings.ReplaceAll(strings.TrimPrefix(name, "deliveries_"), "_", "-")
+		if !strings.Contains(bound, "FROM ('"+day+" 00:00:00+00')") {
+			t.Errorf("partition %s is cut at %s, not midnight UTC", name, bound)
+		}
+	}
+	if n < 32 {
+		t.Fatalf("%d delivery partitions, want 32", n)
+	}
+	for _, keep := range []int{0, 6, 3651} {
+		if _, err := st.pool.Exec(ctx, `SELECT rezify_drop_old_delivery_partitions($1)`, keep); err == nil {
+			t.Errorf("keep_days %d accepted", keep)
+		}
+	}
+	// Old days go; recent ones stay.
+	old := "deliveries_" + time.Now().UTC().AddDate(0, 0, -40).Format("2006_01_02")
+	from := time.Now().UTC().AddDate(0, 0, -40).Format("2006-01-02")
+	to := time.Now().UTC().AddDate(0, 0, -39).Format("2006-01-02")
+	if _, err := owner.Exec(ctx, `CREATE TABLE `+pgx.Identifier{old}.Sanitize()+` PARTITION OF deliveries FOR VALUES FROM ('`+from+` 00:00:00+00') TO ('`+to+` 00:00:00+00')`); err != nil {
+		t.Fatal(err)
+	}
+	var dropped int
+	if err := st.pool.QueryRow(ctx, `SELECT rezify_drop_old_delivery_partitions(30)`).Scan(&dropped); err != nil || dropped < 1 {
+		t.Fatalf("retention dropped %d, %v", dropped, err)
+	}
+	var exists bool
+	_ = owner.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, "public."+old).Scan(&exists)
+	if exists {
+		t.Fatal("a 40-day-old partition survived 30-day retention")
+	}
+	today := "deliveries_" + time.Now().UTC().Format("2006_01_02")
+	_ = owner.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, "public."+today).Scan(&exists)
+	if !exists {
+		t.Fatal("retention dropped today's partition")
+	}
+}

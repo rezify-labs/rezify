@@ -109,6 +109,26 @@ components:
       description: |-
         Content is what the notification says. Each subscriber gets the variant for their
          locale (bn-BD, then bn, then this default). Each variant must fit in about 3.5 KB.
+    rezify.v1.DeliveryCounts:
+      type: object
+      properties:
+        sent:
+          type: string
+          title: sent
+          format: int64
+          description: accepted by the provider
+        invalid:
+          type: string
+          title: invalid
+          format: int64
+          description: the token was gone; the device is deactivated
+        failed:
+          type: string
+          title: failed
+          format: int64
+          description: refused, no credential, or retries ran out
+      title: DeliveryCounts
+      additionalProperties: false
     rezify.v1.GetNotificationRequest:
       type: object
       properties:
@@ -167,6 +187,12 @@ components:
         createdAt:
           title: created_at
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        deliveries:
+          title: deliveries
+          description: |-
+            Outcomes so far, filled in by GetNotification. Devices still being sent to, or
+             waiting for a retry, are not counted yet.
+          $ref: '#/components/schemas/rezify.v1.DeliveryCounts'
       title: Notification
       additionalProperties: false
     rezify.v1.NotificationStatus:

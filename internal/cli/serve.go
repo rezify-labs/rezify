@@ -23,9 +23,12 @@ import (
 	"github.com/rezify-labs/rezify/internal/buildinfo"
 	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/config"
+	"github.com/rezify-labs/rezify/internal/deliver"
 	"github.com/rezify-labs/rezify/internal/health"
 	"github.com/rezify-labs/rezify/internal/httpserver"
 	"github.com/rezify-labs/rezify/internal/planner"
+	"github.com/rezify-labs/rezify/internal/provider"
+	"github.com/rezify-labs/rezify/internal/provider/fcm"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/queue/redisqueue"
@@ -65,6 +68,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	if (runScheduler || runPlanner || runWorker) && cfg.DatabaseURL == "" {
 		return errors.New("the planner, worker and scheduler roles need REZIFY_DATABASE_URL")
+	}
+	if runWorker && cfg.MasterKeys == nil {
+		return errors.New("the worker role opens provider credentials: it needs REZIFY_MASTER_KEYS (or REZIFY_MASTER_KEYS_FILE)")
 	}
 	// The memory queue lives in one process. With roles split across processes the API
 	// would queue plan jobs no planner can see, and delete their outbox rows.
@@ -146,9 +152,24 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
 	if runWorker {
+		dedupe, closeDedupe, err := newDeduper(cfg)
+		if err != nil {
+			return err
+		}
+		defer closeDedupe()
 		g.Go(func() error {
-			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log}); err != nil {
+			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log, Providers: []string{"fcm"}}); err != nil {
 				return fmt.Errorf("worker: %w", err)
+			}
+			return nil
+		})
+		g.Go(func() error {
+			err := deliver.Run(gctx, deliver.Options{
+				Store: st, Queue: q, Log: log, Keys: cfg.MasterKeys, Dedupe: dedupe,
+				Factories: map[string]provider.Factory{"fcm": fcm.New(fcm.Options{})},
+			})
+			if err != nil {
+				return fmt.Errorf("provider workers: %w", err)
 			}
 			return nil
 		})
@@ -170,6 +191,20 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		})
 	}
 	return g.Wait()
+}
+
+// newDeduper remembers sent devices in Redis, shared by every worker, or in memory when
+// the queue is in memory too (one process).
+func newDeduper(cfg config.Config) (deliver.Deduper, func(), error) {
+	if cfg.QueueDriver == config.QueueMemory {
+		return deliver.NewMemoryDeduper(1_000_000), func() {}, nil
+	}
+	opts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		return nil, nil, errors.New("REZIFY_REDIS_URL cannot be parsed") // the URL can hold a password: not echoed
+	}
+	rdb := redis.NewClient(opts)
+	return deliver.NewRedisDeduper(rdb, "rezify:dedupe:"), func() { _ = rdb.Close() }, nil
 }
 
 // newQueue opens the job queue named by REZIFY_QUEUE_DRIVER.

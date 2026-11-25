@@ -45,6 +45,21 @@ type AuditLog struct {
 	Meta      json.RawMessage
 }
 
+type Delivery struct {
+	ID                uuid.UUID
+	EnvID             uuid.UUID
+	NotificationID    uuid.UUID
+	Batch             int32
+	SubscriberID      uuid.UUID
+	DeviceID          uuid.UUID
+	Provider          string
+	Status            string
+	ErrorClass        *string
+	ProviderMessageID *string
+	Attempts          int32
+	Ts                time.Time
+}
+
 type Device struct {
 	ID           uuid.UUID
 	EnvID        uuid.UUID
