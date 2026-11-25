@@ -4,7 +4,8 @@
 //   - the stalled-plan sweeper re-queues notifications nobody is planning (a planner
 //     paused for backpressure, died, or its job was dead-lettered), and gives up on
 //     those it could not plan for a week;
-//   - upkeep keeps notification partitions ahead and prunes expired idempotency keys.
+//   - upkeep keeps notification and delivery partitions ahead, drops delivery days past
+//     retention, and prunes expired idempotency keys.
 package scheduler
 
 import (
@@ -30,16 +31,17 @@ type Options struct {
 	Queue queue.Driver
 	Log   *slog.Logger
 
-	SweepEvery     time.Duration // 2s: how often the outbox is swept
-	OutboxGrace    time.Duration // 10s: how long the API has to queue a plan job itself
-	MaintainEvery  time.Duration // 1h: partitions and idempotency keys
-	IdempotencyTTL time.Duration // 24h: how long idempotency keys are honoured
-	RetryLeadEvery time.Duration // 5s: how often a follower tries to become leader
-	LeaseTTL       time.Duration // 15s: how long leadership outlives a silent leader
-	StalledEvery   time.Duration // 30s: how often stalled plans are looked for
-	PlanGrace      time.Duration // 1m: how old an unplanned notification must be to count as stalled
-	GiveUpAfter    time.Duration // 7 days: an unplanned notification older than this is marked failed
-	Now            func() time.Time
+	SweepEvery        time.Duration // 2s: how often the outbox is swept
+	OutboxGrace       time.Duration // 10s: how long the API has to queue a plan job itself
+	MaintainEvery     time.Duration // 1h: partitions and idempotency keys
+	IdempotencyTTL    time.Duration // 24h: how long idempotency keys are honoured
+	RetryLeadEvery    time.Duration // 5s: how often a follower tries to become leader
+	LeaseTTL          time.Duration // 15s: how long leadership outlives a silent leader
+	StalledEvery      time.Duration // 30s: how often stalled plans are looked for
+	PlanGrace         time.Duration // 1m: how old an unplanned notification must be to count as stalled
+	GiveUpAfter       time.Duration // 7 days: an unplanned notification older than this is marked failed
+	DeliveryRetention time.Duration // 30 days of delivery rows are kept
+	Now               func() time.Time
 }
 
 func (o *Options) defaults() {
@@ -57,6 +59,7 @@ func (o *Options) defaults() {
 	set(&o.StalledEvery, 30*time.Second)
 	set(&o.PlanGrace, time.Minute)
 	set(&o.GiveUpAfter, 7*24*time.Hour)
+	set(&o.DeliveryRetention, 30*24*time.Hour)
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -184,6 +187,12 @@ func Maintain(ctx context.Context, o Options) error {
 	var envs []uuid.UUID
 	err := o.Store.Admin(ctx, func(q *db.Queries) error {
 		if _, err := q.EnsureNotificationPartitions(ctx, store.PartitionMonthsAhead); err != nil {
+			return err
+		}
+		if _, err := q.EnsureDeliveryPartitions(ctx, store.PartitionDaysAhead); err != nil {
+			return err
+		}
+		if _, err := q.DropOldDeliveryPartitions(ctx, int32(o.DeliveryRetention.Hours()/24)); err != nil { //nolint:gosec // days
 			return err
 		}
 		var err error

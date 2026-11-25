@@ -337,3 +337,33 @@ WHERE env_id = @env_id::uuid AND subscriber_id = ANY(@subscriber_ids::uuid[]) AN
   AND (subscriber_id, id) > (@after_subscriber::uuid, @after_id::uuid)
 ORDER BY subscriber_id, id
 LIMIT @page_size::integer;
+
+-- name: EnsureDeliveryPartitions :one
+SELECT rezify_ensure_delivery_partitions(@days_ahead::integer)::integer AS created;
+
+-- name: DropOldDeliveryPartitions :one
+SELECT rezify_drop_old_delivery_partitions(@keep_days::integer)::integer AS dropped;
+
+-- name: InsertDeliveries :exec
+-- One statement per delivery job (up to 500 rows): the provider worker's bulk write.
+INSERT INTO deliveries (id, env_id, notification_id, batch, subscriber_id, device_id, provider, status, error_class, provider_message_id, attempts)
+SELECT unnest(@ids::uuid[]), @env_id::uuid, @notification_id::uuid, @batch::integer,
+       unnest(@subscriber_ids::uuid[]), unnest(@device_ids::uuid[]), @provider::text,
+       unnest(@statuses::text[]), NULLIF(unnest(@error_classes::text[]), ''),
+       NULLIF(unnest(@provider_message_ids::text[]), ''), unnest(@attempts::integer[]);
+
+-- name: ListDeliveryTargets :many
+-- The tokens a delivery job may use: active devices still owned by the subscriber the job
+-- names. A device that moved to someone else (logout, login) is not among them.
+SELECT id, subscriber_id, token, platform FROM devices
+WHERE env_id = @env_id::uuid AND id = ANY(@device_ids::uuid[]) AND active;
+
+-- name: DeactivateDeviceByID :exec
+-- The provider says the token is gone (FCM UNREGISTERED, APNs 410, Web Push 404/410).
+-- Only the token that was sent to: a device whose token changed meanwhile stays.
+UPDATE devices SET active = false WHERE env_id = @env_id::uuid AND id = @id::uuid AND token = @token::text;
+
+-- name: CountDeliveries :many
+SELECT status, count(*)::bigint AS n FROM deliveries
+WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid
+GROUP BY status;

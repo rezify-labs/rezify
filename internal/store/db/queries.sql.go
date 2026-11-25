@@ -163,6 +163,42 @@ func (q *Queries) ClaimIdempotencyKey(ctx context.Context, arg ClaimIdempotencyK
 	return result.RowsAffected(), nil
 }
 
+const countDeliveries = `-- name: CountDeliveries :many
+SELECT status, count(*)::bigint AS n FROM deliveries
+WHERE env_id = $1::uuid AND notification_id = $2::uuid
+GROUP BY status
+`
+
+type CountDeliveriesParams struct {
+	EnvID          uuid.UUID
+	NotificationID uuid.UUID
+}
+
+type CountDeliveriesRow struct {
+	Status string
+	N      int64
+}
+
+func (q *Queries) CountDeliveries(ctx context.Context, arg CountDeliveriesParams) ([]CountDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, countDeliveries, arg.EnvID, arg.NotificationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountDeliveriesRow
+	for rows.Next() {
+		var i CountDeliveriesRow
+		if err := rows.Scan(&i.Status, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createAPIKey = `-- name: CreateAPIKey :one
 INSERT INTO api_keys (id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -311,6 +347,23 @@ func (q *Queries) DeactivateDevice(ctx context.Context, arg DeactivateDevicePara
 	return result.RowsAffected(), nil
 }
 
+const deactivateDeviceByID = `-- name: DeactivateDeviceByID :exec
+UPDATE devices SET active = false WHERE env_id = $1::uuid AND id = $2::uuid AND token = $3::text
+`
+
+type DeactivateDeviceByIDParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+	Token string
+}
+
+// The provider says the token is gone (FCM UNREGISTERED, APNs 410, Web Push 404/410).
+// Only the token that was sent to: a device whose token changed meanwhile stays.
+func (q *Queries) DeactivateDeviceByID(ctx context.Context, arg DeactivateDeviceByIDParams) error {
+	_, err := q.db.Exec(ctx, deactivateDeviceByID, arg.EnvID, arg.ID, arg.Token)
+	return err
+}
+
 const deactivateExcessDevices = `-- name: DeactivateExcessDevices :exec
 UPDATE devices SET active = false
 WHERE env_id = $1::uuid AND subscriber_id = $2::uuid AND active
@@ -402,6 +455,28 @@ DELETE FROM tls_cache WHERE name = $1
 func (q *Queries) DeleteTLSCache(ctx context.Context, name string) error {
 	_, err := q.db.Exec(ctx, deleteTLSCache, name)
 	return err
+}
+
+const dropOldDeliveryPartitions = `-- name: DropOldDeliveryPartitions :one
+SELECT rezify_drop_old_delivery_partitions($1::integer)::integer AS dropped
+`
+
+func (q *Queries) DropOldDeliveryPartitions(ctx context.Context, keepDays int32) (int32, error) {
+	row := q.db.QueryRow(ctx, dropOldDeliveryPartitions, keepDays)
+	var dropped int32
+	err := row.Scan(&dropped)
+	return dropped, err
+}
+
+const ensureDeliveryPartitions = `-- name: EnsureDeliveryPartitions :one
+SELECT rezify_ensure_delivery_partitions($1::integer)::integer AS created
+`
+
+func (q *Queries) EnsureDeliveryPartitions(ctx context.Context, daysAhead int32) (int32, error) {
+	row := q.db.QueryRow(ctx, ensureDeliveryPartitions, daysAhead)
+	var created int32
+	err := row.Scan(&created)
+	return created, err
 }
 
 const ensureNotificationPartitions = `-- name: EnsureNotificationPartitions :one
@@ -780,6 +855,46 @@ func (q *Queries) GetTLSCache(ctx context.Context, name string) ([]byte, error) 
 	return sealed, err
 }
 
+const insertDeliveries = `-- name: InsertDeliveries :exec
+INSERT INTO deliveries (id, env_id, notification_id, batch, subscriber_id, device_id, provider, status, error_class, provider_message_id, attempts)
+SELECT unnest($1::uuid[]), $2::uuid, $3::uuid, $4::integer,
+       unnest($5::uuid[]), unnest($6::uuid[]), $7::text,
+       unnest($8::text[]), NULLIF(unnest($9::text[]), ''),
+       NULLIF(unnest($10::text[]), ''), unnest($11::integer[])
+`
+
+type InsertDeliveriesParams struct {
+	Ids                []uuid.UUID
+	EnvID              uuid.UUID
+	NotificationID     uuid.UUID
+	Batch              int32
+	SubscriberIds      []uuid.UUID
+	DeviceIds          []uuid.UUID
+	Provider           string
+	Statuses           []string
+	ErrorClasses       []string
+	ProviderMessageIds []string
+	Attempts           []int32
+}
+
+// One statement per delivery job (up to 500 rows): the provider worker's bulk write.
+func (q *Queries) InsertDeliveries(ctx context.Context, arg InsertDeliveriesParams) error {
+	_, err := q.db.Exec(ctx, insertDeliveries,
+		arg.Ids,
+		arg.EnvID,
+		arg.NotificationID,
+		arg.Batch,
+		arg.SubscriberIds,
+		arg.DeviceIds,
+		arg.Provider,
+		arg.Statuses,
+		arg.ErrorClasses,
+		arg.ProviderMessageIds,
+		arg.Attempts,
+	)
+	return err
+}
+
 const insertIDVSecret = `-- name: InsertIDVSecret :exec
 INSERT INTO idv_secrets (id, env_id, sealed, key_version) VALUES ($1, $2, $3, $4)
 `
@@ -1034,6 +1149,50 @@ func (q *Queries) ListCredentialsNeedingRewrap(ctx context.Context, arg ListCred
 			&i.Provider,
 			&i.Sealed,
 			&i.KeyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeliveryTargets = `-- name: ListDeliveryTargets :many
+SELECT id, subscriber_id, token, platform FROM devices
+WHERE env_id = $1::uuid AND id = ANY($2::uuid[]) AND active
+`
+
+type ListDeliveryTargetsParams struct {
+	EnvID     uuid.UUID
+	DeviceIds []uuid.UUID
+}
+
+type ListDeliveryTargetsRow struct {
+	ID           uuid.UUID
+	SubscriberID *uuid.UUID
+	Token        string
+	Platform     string
+}
+
+// The tokens a delivery job may use: active devices still owned by the subscriber the job
+// names. A device that moved to someone else (logout, login) is not among them.
+func (q *Queries) ListDeliveryTargets(ctx context.Context, arg ListDeliveryTargetsParams) ([]ListDeliveryTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listDeliveryTargets, arg.EnvID, arg.DeviceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDeliveryTargetsRow
+	for rows.Next() {
+		var i ListDeliveryTargetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubscriberID,
+			&i.Token,
+			&i.Platform,
 		); err != nil {
 			return nil, err
 		}
