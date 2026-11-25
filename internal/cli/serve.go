@@ -25,6 +25,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/health"
 	"github.com/rezify-labs/rezify/internal/httpserver"
+	"github.com/rezify-labs/rezify/internal/planner"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/queue/redisqueue"
@@ -51,17 +52,17 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	runAPI, runScheduler := slices.Contains(roles, RoleAPI), slices.Contains(roles, RoleScheduler)
+	runAPI, runScheduler, runPlanner := slices.Contains(roles, RoleAPI), slices.Contains(roles, RoleScheduler), slices.Contains(roles, RolePlanner)
 	for _, r := range roles {
-		if r != RoleAPI && r != RoleScheduler {
+		if r != RoleAPI && r != RoleScheduler && r != RolePlanner {
 			log.Warn("role is not built yet, skipping", "role", string(r))
 		}
 	}
-	if !runAPI && !runScheduler {
-		return errors.New("this build can only run the api and scheduler roles")
+	if !runAPI && !runScheduler && !runPlanner {
+		return errors.New("this build can only run the api, planner and scheduler roles")
 	}
-	if runScheduler && cfg.DatabaseURL == "" {
-		return errors.New("the scheduler role needs REZIFY_DATABASE_URL")
+	if (runScheduler || runPlanner) && cfg.DatabaseURL == "" {
+		return errors.New("the planner and scheduler roles need REZIFY_DATABASE_URL")
 	}
 	// The memory queue lives in one process. With roles split across processes the API
 	// would queue plan jobs no planner can see, and delete their outbox rows.
@@ -142,6 +143,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	// Every role serves health probes; a role that fails stops the others.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
+	if runPlanner {
+		g.Go(func() error {
+			if err := planner.Run(gctx, planner.Options{Store: st, Queue: q, Log: log}); err != nil {
+				return fmt.Errorf("planner: %w", err)
+			}
+			return nil
+		})
+	}
 	if runScheduler {
 		g.Go(func() error {
 			if err := scheduler.Run(gctx, scheduler.Options{Store: st, Queue: q, Log: log}); err != nil {
