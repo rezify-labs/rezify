@@ -40,8 +40,9 @@ const (
 	outboxTimeout    = 2 * time.Second
 )
 
-// Keys FCM reserves in a message's data.
-var reservedDataKeys = map[string]bool{"from": true, "notification": true, "message_type": true}
+// Keys a message's data cannot use: FCM reserves the first three, and the APNs payload
+// carries the alert in "aps" and Rezify's own fields (the image) in "rezify".
+var reservedDataKeys = map[string]bool{"from": true, "notification": true, "message_type": true, "aps": true, "rezify": true}
 
 type notifications struct {
 	st     *store.Store
@@ -87,7 +88,7 @@ func content(c *rezifyv1.Content) (pipeline.Content, error) {
 	}
 	for k, v := range out.Data {
 		if k == "" || len(k) > maxDataKeyLen || reservedDataKeys[k] || strings.HasPrefix(k, "google.") || strings.HasPrefix(k, "gcm.") || !validText(k) || !validText(v) {
-			return out, invalid("data keys must be 1 to 64 characters, not reserved by FCM (from, notification, message_type, google.*, gcm.*), and data must not contain NUL characters")
+			return out, invalid("data keys must be 1 to 64 characters, not reserved (from, notification, message_type, aps, rezify, google.*, gcm.*), and data must not contain NUL characters")
 		}
 	}
 	if len(c.GetLocalized()) > maxLocales {

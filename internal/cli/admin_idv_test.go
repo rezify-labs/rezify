@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -112,12 +114,35 @@ func TestAdminSetCredential(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"set-credential", dev.String(), "fcm", bad},
-		{"set-credential", dev.String(), "apns", good},
+		{"set-credential", dev.String(), "apns", good}, // an FCM file is not an APNs key
+		{"set-credential", dev.String(), "webpush", good},
 		{"set-credential", dev.String(), "fcm", filepath.Join(dir, "missing.json")},
 		{"set-credential", "not-a-uuid", "fcm", good},
 	} {
 		if err := Run(ctx, append([]string{"admin"}, args...), io.Discard, io.Discard); err == nil {
 			t.Errorf("%v accepted", args)
 		}
+	}
+}
+
+func TestAdminSetAPNsCredential(t *testing.T) {
+	st := storetest.Get(t)
+	key := secrets.GenerateKey()
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", storetest.URL(t))
+	t.Setenv("REZIFY_MASTER_KEYS", "1:"+key)
+	dev, _ := storetest.NewEnvs(t, st)
+	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, _ := x509.MarshalPKCS8PrivateKey(ec)
+	file := filepath.Join(t.TempDir(), "apns.json")
+	b, _ := json.Marshal(map[string]any{"key_id": "ABC123DEFG", "team_id": "TEAM123456", "bundle_id": "com.example.app",
+		"private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), "sandbox": true})
+	_ = os.WriteFile(file, b, 0o600)
+	var out bytes.Buffer
+	if err := Run(context.Background(), []string{"admin", "set-credential", dev.String(), "apns", file}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "key ABC123DEFG, team TEAM123456, com.example.app (sandbox)") || strings.Contains(out.String(), "PRIVATE KEY") {
+		t.Fatalf("output: %q", out.String())
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/idv"
+	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -31,6 +32,7 @@ const adminUsage = `usage:
   rezify admin idv-secret ENVIRONMENT_ID [GRACE, default 24h; 0 ends the old secret at once]
   rezify admin idv-required ENVIRONMENT_ID true|false   (development environments only)
   rezify admin set-credential ENVIRONMENT_ID fcm SERVICE_ACCOUNT_JSON_FILE
+  rezify admin set-credential ENVIRONMENT_ID apns APNS_KEY_JSON_FILE   ({"key_id","team_id","bundle_id","private_key","sandbox"})
 
 Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.ScopeSubscribersRead + ", " +
 	auth.ScopeTemplatesWrite + ", " + auth.ScopeAnalyticsRead
@@ -164,8 +166,9 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return errors.New("ENVIRONMENT_ID must be a UUID")
 		}
-		if args[2] != "fcm" {
-			return errors.New("only fcm credentials can be set in this build")
+		parse, ok := credentialParsers[args[2]]
+		if !ok {
+			return errors.New("only fcm and apns credentials can be set in this build")
 		}
 		if cfg.MasterKeys == nil {
 			return errors.New("set-credential seals the credential: it needs REZIFY_MASTER_KEYS (or REZIFY_MASTER_KEYS_FILE)")
@@ -179,17 +182,17 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil || len(raw) > 64<<10 {
 			return errors.New("the credential file cannot be read, or is over 64 KiB")
 		}
-		c, _, err := fcm.Parse(raw)
+		fingerprint, err := parse(raw)
 		if err != nil {
 			return err
 		}
 		if err := environmentExists(ctx, st, env); err != nil {
 			return err
 		}
-		if err := credentials.New(st, cfg.MasterKeys).Save(ctx, env, "fcm", raw, fcm.Fingerprint(c), "cli"); err != nil {
+		if err := credentials.New(st, cfg.MasterKeys).Save(ctx, env, args[2], raw, fingerprint, "cli"); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(stdout, "fcm credential saved (%s); workers use it within a minute\n", fcm.Fingerprint(c))
+		_, err = fmt.Fprintf(stdout, "%s credential saved (%s); workers use it within a minute\n", args[2], fingerprint)
 		return err
 	default:
 		return errors.New(adminUsage)
@@ -197,6 +200,19 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 var errNoEnvironment = errors.New("no such environment")
+
+// credentialParsers check an uploaded credential and name it for people, without
+// revealing it.
+var credentialParsers = map[string]func([]byte) (string, error){
+	"fcm": func(b []byte) (string, error) {
+		c, _, err := fcm.Parse(b)
+		return fcm.Fingerprint(c), err
+	},
+	"apns": func(b []byte) (string, error) {
+		c, _, err := apns.Parse(b)
+		return apns.Fingerprint(c), err
+	},
+}
 
 func environmentExists(ctx context.Context, st *store.Store, env uuid.UUID) error {
 	return st.Admin(ctx, func(q *db.Queries) error {

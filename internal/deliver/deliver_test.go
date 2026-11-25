@@ -2,6 +2,8 @@ package deliver
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -11,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +24,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/planner"
 	"github.com/rezify-labs/rezify/internal/provider"
+	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
@@ -704,5 +708,49 @@ func TestPhoneThatChangedHandsIsNotHandedOn(t *testing.T) {
 	}
 	if n, _ := f.q.Depth(ctx, pipeline.DeliveryQueue("fcm")); n != 0 {
 		t.Fatal("a phone that changed hands was handed on")
+	}
+}
+
+// An iPhone is sent to through APNs, end to end in the provider worker.
+func TestDeliversThroughAPNs(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	fakeAPNs := fakeproviders.NewAPNs(fakeproviders.Behavior{})
+	srv := httptest.NewUnstartedServer(fakeAPNs.Handler())
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	f.o.Factories["apns"] = apns.New(apns.Options{Endpoint: srv.URL, Client: srv.Client()})
+	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, _ := x509.MarshalPKCS8PrivateKey(ec)
+	cred, _ := json.Marshal(map[string]any{"key_id": "ABC123DEFG", "team_id": "TEAM123456", "bundle_id": "com.example.app",
+		"private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))})
+	ctx := context.Background()
+	if err := credentials.New(f.st, keys).Save(ctx, f.env, "apns", cred, "test", "test"); err != nil {
+		t.Fatal(err)
+	}
+	var d device
+	if err := f.st.InEnv(ctx, f.env, func(q *db.Queries) error {
+		s, err := q.UpsertSubscriber(ctx, db.UpsertSubscriberParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, ExternalID: uuid.NewString(), Attributes: []byte(`{}`)})
+		if err != nil {
+			return err
+		}
+		tok := strings.Repeat("ab", 32)
+		row, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, SubscriberID: &s.ID, Platform: "ios", Provider: "apns", Token: tok})
+		d = device{sub: s.ID, id: row.ID, token: tok}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id, at := f.notification(t, "")
+	j := pipeline.DeliveryJob{NotificationID: id, EnvID: f.env, CreatedAt: at, Provider: "apns", Devices: []pipeline.DeliveryDevice{{ID: d.id, SubscriberID: d.sub}}}
+	b, _ := json.Marshal(j)
+	if err := Handler(f.o)(ctx, queue.Job{ID: "a", Queue: pipeline.DeliveryQueue("apns"), Lane: queue.LaneBulk, Payload: b}); err != nil {
+		t.Fatal(err)
+	}
+	if n := fakeAPNs.Stats().Accepted.Load(); n != 1 {
+		t.Fatalf("APNs accepted %d", n)
+	}
+	if c := f.counts(t, id); c["sent"] != 1 {
+		t.Fatalf("recorded %v", c)
 	}
 }
