@@ -80,6 +80,12 @@ components:
         manufacturer:
           type: string
           title: manufacturer
+        installationId:
+          type: string
+          title: installation_id
+          description: |-
+            Optional: a stable id for this app installation, the same for every push identity
+             of the phone, so a notification goes through one of them (the others are fallback).
       title: ClientServiceRegisterDeviceRequest
       additionalProperties: false
     rezify.v1.ClientServiceRegisterDeviceResponse:
@@ -103,6 +109,10 @@ components:
         - PROVIDER_APNS
         - PROVIDER_WEBPUSH
         - PROVIDER_HMS
+        - PROVIDER_XIAOMI
+        - PROVIDER_OPPO
+        - PROVIDER_VIVO
+        - PROVIDER_HONOR
 paths:
   /v1/client/devices:
     post:

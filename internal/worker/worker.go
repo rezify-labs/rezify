@@ -7,9 +7,11 @@
 // jobs are keyed by the devices they hold, so a repeat never drops a device; it may send
 // one twice, which the provider workers' per-device dedupe (spec 5.5) absorbs.
 //
+// A phone with several push identities (one installation id) is sent once, through its
+// best identity that has a provider worker, with up to three others as fallback (step 5).
+//
 // Not yet: preferences, quiet hours and frequency caps (spec 5.4 steps 1-3) arrive with
-// their tables, and so does routing a phone with several push identities (FCM and HMS)
-// to its primary one (step 5); until then each identity is sent to.
+// their tables.
 package worker
 
 import (
@@ -38,7 +40,8 @@ type Options struct {
 	Concurrency int           // 8 batches at once
 	Visibility  time.Duration // 5m per batch
 	ChunkSize   int           // pipeline.MaxDevicesPerDelivery devices per delivery job
-	// Providers that have provider workers (nil: all). Devices of other providers are
+	// Providers that have provider workers. nil means all of them, which only tests
+	// should rely on: serve names the providers it runs workers for. Devices of other providers are
 	// recorded as failed (no_provider) instead of being queued where nothing would ever
 	// take them, filling Redis and holding back the planner.
 	Providers []string
@@ -127,6 +130,7 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}, unsent: map[string][]pipeline.DeliveryDevice{}}
 	afterSub, afterID := uuid.Nil, uuid.Nil
 	devices := 0
+	var current []db.ListActiveDeviceRefsPageRow // the subscriber being read
 	for {
 		var page []db.ListActiveDeviceRefsPageRow
 		if err := o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
@@ -138,20 +142,29 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 		}); err != nil {
 			return err
 		}
+		// A subscriber's devices are contiguous in this order; they are routed together
+		// once all are read, since one phone's identities may straddle a page boundary.
 		for _, d := range page {
 			if d.SubscriberID == nil || !slices.Contains(pipeline.Providers, d.Provider) {
 				continue
 			}
-			devices++
-			if err := out.add(ctx, d.Provider, pipeline.DeliveryDevice{ID: d.ID, SubscriberID: *d.SubscriberID, Message: keys[*d.SubscriberID]}); err != nil {
-				return err
+			if len(current) > 0 && *current[0].SubscriberID != *d.SubscriberID {
+				if err := out.route(ctx, current, keys); err != nil {
+					return err
+				}
+				current = current[:0]
 			}
+			current = append(current, d)
+			devices++
 		}
 		if len(page) < devicePage {
 			break
 		}
 		last := page[len(page)-1]
 		afterSub, afterID = *last.SubscriberID, last.ID
+	}
+	if err := out.route(ctx, current, keys); err != nil {
+		return err
 	}
 	if err := out.flush(ctx); err != nil {
 		return err
@@ -212,6 +225,60 @@ func (c *chunker) send(ctx context.Context, provider string) error {
 	c.next[provider]++
 	c.buf[provider] = nil
 	c.jobs++
+	return nil
+}
+
+// route sends one subscriber's devices: each phone (its devices sharing an
+// installation id; a device without one is a phone of its own) through its best identity
+// that has a worker, with its other such identities as fallback. A phone with no
+// identity anyone sends for is recorded once, as no_provider.
+func (c *chunker) route(ctx context.Context, devs []db.ListActiveDeviceRefsPageRow, keys map[uuid.UUID]string) error {
+	if len(devs) == 0 {
+		return nil
+	}
+	var order []string
+	phones := map[string][]db.ListActiveDeviceRefsPageRow{}
+	for _, d := range devs {
+		k := "device:" + d.ID.String()
+		if d.InstallationID != nil {
+			k = "installation:" + *d.InstallationID
+		}
+		if _, ok := phones[k]; !ok {
+			order = append(order, k)
+		}
+		phones[k] = append(phones[k], d)
+	}
+	for _, k := range order {
+		ids := phones[k]
+		// Best provider first; between identities of one provider (a refreshed token),
+		// the one seen most recently.
+		slices.SortStableFunc(ids, func(a, b db.ListActiveDeviceRefsPageRow) int {
+			if r := pipeline.Rank(a.Provider) - pipeline.Rank(b.Provider); r != 0 {
+				return r
+			}
+			return b.LastSeenAt.Compare(a.LastSeenAt)
+		})
+		var usable []db.ListActiveDeviceRefsPageRow
+		for _, d := range ids {
+			if slices.Contains(c.o.Providers, d.Provider) {
+				usable = append(usable, d)
+			}
+		}
+		sub := *ids[0].SubscriberID
+		if len(usable) == 0 {
+			if err := c.add(ctx, ids[0].Provider, pipeline.DeliveryDevice{ID: ids[0].ID, SubscriberID: sub, Message: keys[sub]}); err != nil {
+				return err
+			}
+			continue
+		}
+		d := pipeline.DeliveryDevice{ID: usable[0].ID, SubscriberID: sub, Message: keys[sub]}
+		for _, f := range usable[1:min(len(usable), pipeline.MaxFallback+1)] {
+			d.Fallback = append(d.Fallback, pipeline.Identity{ID: f.ID, Provider: f.Provider})
+		}
+		if err := c.add(ctx, usable[0].Provider, d); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

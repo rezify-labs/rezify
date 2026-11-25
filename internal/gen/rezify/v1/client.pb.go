@@ -27,11 +27,14 @@ type ClientServiceRegisterDeviceRequest struct {
 	Platform Platform               `protobuf:"varint,1,opt,name=platform,proto3,enum=rezify.v1.Platform" json:"platform,omitempty"`
 	Provider Provider               `protobuf:"varint,2,opt,name=provider,proto3,enum=rezify.v1.Provider" json:"provider,omitempty"`
 	// The push token from the provider. Never logged.
-	Token         string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
-	AppVersion    string `protobuf:"bytes,4,opt,name=app_version,json=appVersion,proto3" json:"app_version,omitempty"`
-	Manufacturer  string `protobuf:"bytes,5,opt,name=manufacturer,proto3" json:"manufacturer,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Token        string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	AppVersion   string `protobuf:"bytes,4,opt,name=app_version,json=appVersion,proto3" json:"app_version,omitempty"`
+	Manufacturer string `protobuf:"bytes,5,opt,name=manufacturer,proto3" json:"manufacturer,omitempty"`
+	// Optional: a stable id for this app installation, the same for every push identity
+	// of the phone, so a notification goes through one of them (the others are fallback).
+	InstallationId string `protobuf:"bytes,6,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ClientServiceRegisterDeviceRequest) Reset() {
@@ -95,6 +98,13 @@ func (x *ClientServiceRegisterDeviceRequest) GetAppVersion() string {
 func (x *ClientServiceRegisterDeviceRequest) GetManufacturer() string {
 	if x != nil {
 		return x.Manufacturer
+	}
+	return ""
+}
+
+func (x *ClientServiceRegisterDeviceRequest) GetInstallationId() string {
+	if x != nil {
+		return x.InstallationId
 	}
 	return ""
 }
@@ -227,14 +237,15 @@ var File_rezify_v1_client_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_client_proto_rawDesc = "" +
 	"\n" +
-	"\x16rezify/v1/client.proto\x12\trezify.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1brezify/v1/subscribers.proto\"\xe1\x01\n" +
+	"\x16rezify/v1/client.proto\x12\trezify.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1brezify/v1/subscribers.proto\"\x8a\x02\n" +
 	"\"ClientServiceRegisterDeviceRequest\x12/\n" +
 	"\bplatform\x18\x01 \x01(\x0e2\x13.rezify.v1.PlatformR\bplatform\x12/\n" +
 	"\bprovider\x18\x02 \x01(\x0e2\x13.rezify.v1.ProviderR\bprovider\x12\x14\n" +
 	"\x05token\x18\x03 \x01(\tR\x05token\x12\x1f\n" +
 	"\vapp_version\x18\x04 \x01(\tR\n" +
 	"appVersion\x12\"\n" +
-	"\fmanufacturer\x18\x05 \x01(\tR\fmanufacturer\"%\n" +
+	"\fmanufacturer\x18\x05 \x01(\tR\fmanufacturer\x12'\n" +
+	"\x0finstallation_id\x18\x06 \x01(\tR\x0einstallationId\"%\n" +
 	"#ClientServiceRegisterDeviceResponse\"m\n" +
 	"$ClientServiceDeactivateDeviceRequest\x12/\n" +
 	"\bprovider\x18\x01 \x01(\x0e2\x13.rezify.v1.ProviderR\bprovider\x12\x14\n" +

@@ -28,15 +28,16 @@ SELECT * FROM subscribers WHERE env_id = $1 AND id = $2;
 
 -- name: UpsertDevice :one
 -- A token that moves to another subscriber (logout, login as someone else) follows them.
-INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, installation_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, @installation_id)
 ON CONFLICT (env_id, provider, token) DO UPDATE SET
-    subscriber_id = EXCLUDED.subscriber_id,
-    platform      = EXCLUDED.platform,
-    app_version   = EXCLUDED.app_version,
-    manufacturer  = EXCLUDED.manufacturer,
-    active        = true,
-    last_seen_at  = now()
+    subscriber_id   = EXCLUDED.subscriber_id,
+    platform        = EXCLUDED.platform,
+    app_version     = EXCLUDED.app_version,
+    manufacturer    = EXCLUDED.manufacturer,
+    installation_id = COALESCE(EXCLUDED.installation_id, devices.installation_id),
+    active          = true,
+    last_seen_at    = now()
 RETURNING *;
 
 -- name: ListActiveDevicesForSubscribers :many
@@ -176,15 +177,16 @@ UPDATE idv_secrets SET sealed = $2, key_version = $3 WHERE id = $1 AND sealed = 
 -- A token on an active, identified device is left alone: an anonymous caller holding the
 -- token cannot detach it from its subscriber (no row is returned). A deactivated device
 -- (its user logged out) becomes anonymous.
-INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer)
-VALUES ($1, $2, NULL, $3, $4, $5, $6, $7)
+INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, installation_id)
+VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, @installation_id)
 ON CONFLICT (env_id, provider, token) DO UPDATE SET
-    subscriber_id = NULL,
-    platform      = EXCLUDED.platform,
-    app_version   = EXCLUDED.app_version,
-    manufacturer  = EXCLUDED.manufacturer,
-    active        = true,
-    last_seen_at  = now()
+    subscriber_id   = NULL,
+    platform        = EXCLUDED.platform,
+    app_version     = EXCLUDED.app_version,
+    manufacturer    = EXCLUDED.manufacturer,
+    installation_id = COALESCE(EXCLUDED.installation_id, devices.installation_id),
+    active          = true,
+    last_seen_at    = now()
 WHERE NOT (devices.active AND devices.subscriber_id IS NOT NULL)
 RETURNING *;
 
@@ -332,7 +334,7 @@ ORDER BY id;
 -- name: ListActiveDeviceRefsPage :many
 -- A batch's active devices without their tokens, one page at a time in (subscriber, id)
 -- order, so a subscriber with very many devices cannot make one batch load them all.
-SELECT id, subscriber_id, provider FROM devices
+SELECT id, subscriber_id, provider, installation_id, last_seen_at FROM devices
 WHERE env_id = @env_id::uuid AND subscriber_id = ANY(@subscriber_ids::uuid[]) AND active
   AND (subscriber_id, id) > (@after_subscriber::uuid, @after_id::uuid)
 ORDER BY subscriber_id, id

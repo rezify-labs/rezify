@@ -623,7 +623,7 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash []byte) (ApiKey, 
 }
 
 const getDeviceByToken = `-- name: GetDeviceByToken :one
-SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at FROM devices WHERE env_id = $1 AND provider = $2 AND token = $3
+SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at, installation_id FROM devices WHERE env_id = $1 AND provider = $2 AND token = $3
 `
 
 type GetDeviceByTokenParams struct {
@@ -647,6 +647,7 @@ func (q *Queries) GetDeviceByToken(ctx context.Context, arg GetDeviceByTokenPara
 		&i.Active,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.InstallationID,
 	)
 	return i, err
 }
@@ -983,7 +984,7 @@ func (q *Queries) LastSubscriberID(ctx context.Context, envID uuid.UUID) (uuid.U
 }
 
 const listActiveDeviceRefsPage = `-- name: ListActiveDeviceRefsPage :many
-SELECT id, subscriber_id, provider FROM devices
+SELECT id, subscriber_id, provider, installation_id, last_seen_at FROM devices
 WHERE env_id = $1::uuid AND subscriber_id = ANY($2::uuid[]) AND active
   AND (subscriber_id, id) > ($3::uuid, $4::uuid)
 ORDER BY subscriber_id, id
@@ -999,9 +1000,11 @@ type ListActiveDeviceRefsPageParams struct {
 }
 
 type ListActiveDeviceRefsPageRow struct {
-	ID           uuid.UUID
-	SubscriberID *uuid.UUID
-	Provider     string
+	ID             uuid.UUID
+	SubscriberID   *uuid.UUID
+	Provider       string
+	InstallationID *string
+	LastSeenAt     time.Time
 }
 
 // A batch's active devices without their tokens, one page at a time in (subscriber, id)
@@ -1021,7 +1024,13 @@ func (q *Queries) ListActiveDeviceRefsPage(ctx context.Context, arg ListActiveDe
 	var items []ListActiveDeviceRefsPageRow
 	for rows.Next() {
 		var i ListActiveDeviceRefsPageRow
-		if err := rows.Scan(&i.ID, &i.SubscriberID, &i.Provider); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubscriberID,
+			&i.Provider,
+			&i.InstallationID,
+			&i.LastSeenAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1033,7 +1042,7 @@ func (q *Queries) ListActiveDeviceRefsPage(ctx context.Context, arg ListActiveDe
 }
 
 const listActiveDevicesForSubscribers = `-- name: ListActiveDevicesForSubscribers :many
-SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at FROM devices
+SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at, installation_id FROM devices
 WHERE env_id = $1 AND subscriber_id = ANY($2::uuid[]) AND active
 ORDER BY subscriber_id, id
 `
@@ -1065,6 +1074,7 @@ func (q *Queries) ListActiveDevicesForSubscribers(ctx context.Context, arg ListA
 			&i.Active,
 			&i.LastSeenAt,
 			&i.CreatedAt,
+			&i.InstallationID,
 		); err != nil {
 			return nil, err
 		}
@@ -1736,27 +1746,29 @@ func (q *Queries) TouchAPIKey(ctx context.Context, id uuid.UUID) error {
 }
 
 const upsertAnonymousDevice = `-- name: UpsertAnonymousDevice :one
-INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer)
-VALUES ($1, $2, NULL, $3, $4, $5, $6, $7)
+INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, installation_id)
+VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (env_id, provider, token) DO UPDATE SET
-    subscriber_id = NULL,
-    platform      = EXCLUDED.platform,
-    app_version   = EXCLUDED.app_version,
-    manufacturer  = EXCLUDED.manufacturer,
-    active        = true,
-    last_seen_at  = now()
+    subscriber_id   = NULL,
+    platform        = EXCLUDED.platform,
+    app_version     = EXCLUDED.app_version,
+    manufacturer    = EXCLUDED.manufacturer,
+    installation_id = COALESCE(EXCLUDED.installation_id, devices.installation_id),
+    active          = true,
+    last_seen_at    = now()
 WHERE NOT (devices.active AND devices.subscriber_id IS NOT NULL)
-RETURNING id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at
+RETURNING id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at, installation_id
 `
 
 type UpsertAnonymousDeviceParams struct {
-	ID           uuid.UUID
-	EnvID        uuid.UUID
-	Platform     string
-	Provider     string
-	Token        string
-	AppVersion   *string
-	Manufacturer *string
+	ID             uuid.UUID
+	EnvID          uuid.UUID
+	Platform       string
+	Provider       string
+	Token          string
+	AppVersion     *string
+	Manufacturer   *string
+	InstallationID *string
 }
 
 // A token on an active, identified device is left alone: an anonymous caller holding the
@@ -1771,6 +1783,7 @@ func (q *Queries) UpsertAnonymousDevice(ctx context.Context, arg UpsertAnonymous
 		arg.Token,
 		arg.AppVersion,
 		arg.Manufacturer,
+		arg.InstallationID,
 	)
 	var i Device
 	err := row.Scan(
@@ -1785,32 +1798,35 @@ func (q *Queries) UpsertAnonymousDevice(ctx context.Context, arg UpsertAnonymous
 		&i.Active,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.InstallationID,
 	)
 	return i, err
 }
 
 const upsertDevice = `-- name: UpsertDevice :one
-INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, installation_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (env_id, provider, token) DO UPDATE SET
-    subscriber_id = EXCLUDED.subscriber_id,
-    platform      = EXCLUDED.platform,
-    app_version   = EXCLUDED.app_version,
-    manufacturer  = EXCLUDED.manufacturer,
-    active        = true,
-    last_seen_at  = now()
-RETURNING id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at
+    subscriber_id   = EXCLUDED.subscriber_id,
+    platform        = EXCLUDED.platform,
+    app_version     = EXCLUDED.app_version,
+    manufacturer    = EXCLUDED.manufacturer,
+    installation_id = COALESCE(EXCLUDED.installation_id, devices.installation_id),
+    active          = true,
+    last_seen_at    = now()
+RETURNING id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at, installation_id
 `
 
 type UpsertDeviceParams struct {
-	ID           uuid.UUID
-	EnvID        uuid.UUID
-	SubscriberID *uuid.UUID
-	Platform     string
-	Provider     string
-	Token        string
-	AppVersion   *string
-	Manufacturer *string
+	ID             uuid.UUID
+	EnvID          uuid.UUID
+	SubscriberID   *uuid.UUID
+	Platform       string
+	Provider       string
+	Token          string
+	AppVersion     *string
+	Manufacturer   *string
+	InstallationID *string
 }
 
 // A token that moves to another subscriber (logout, login as someone else) follows them.
@@ -1824,6 +1840,7 @@ func (q *Queries) UpsertDevice(ctx context.Context, arg UpsertDeviceParams) (Dev
 		arg.Token,
 		arg.AppVersion,
 		arg.Manufacturer,
+		arg.InstallationID,
 	)
 	var i Device
 	err := row.Scan(
@@ -1838,6 +1855,7 @@ func (q *Queries) UpsertDevice(ctx context.Context, arg UpsertDeviceParams) (Dev
 		&i.Active,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.InstallationID,
 	)
 	return i, err
 }

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -166,7 +167,7 @@ func (w *worker) sender(ctx context.Context, env uuid.UUID, name string) (provid
 // Outcome is one device's final result.
 type Outcome struct {
 	Device  pipeline.DeliveryDevice
-	Status  string // sent, invalid, failed
+	Status  string // sent, invalid, failed, or replaced (another identity of the phone was tried)
 	Class   string // why it failed
 	Message string // the provider's message id, when sent
 }
@@ -212,23 +213,38 @@ func (w *worker) handle(ctx context.Context, job queue.Job) error {
 		return queue.Permanent(err)
 	}
 	// Only devices still active and still owned by the subscriber the job names.
+	//   - A device no longer active, with other identities, goes straight to its next
+	//     one: its token may have been found gone by an earlier delivery of this job.
+	//   - A device now owned by someone else is not handed on: its phone changed hands,
+	//     and the phone's other identities belong to the new user too.
+	//   - A handed-on identity that cannot be used is the end of the phone's chain: it
+	//     is recorded as failed, so the phone does not go uncounted.
 	devices := make([]pipeline.DeliveryDevice, 0, len(j.Devices))
+	var skipped []pipeline.DeliveryDevice
+	var lost []Outcome
 	for _, d := range j.Devices {
 		t, ok := targets[d.ID]
-		if ok && t.SubscriberID != nil && *t.SubscriberID == d.SubscriberID {
+		switch {
+		case ok && t.SubscriberID != nil && *t.SubscriberID == d.SubscriberID:
 			devices = append(devices, d)
+		case !ok && len(d.Fallback) > 0:
+			skipped = append(skipped, d)
+		case d.HandedOn:
+			lost = append(lost, Outcome{Device: d, Status: "failed", Class: "no_identity"})
 		}
 	}
 	if len(devices) == 0 {
-		return nil
+		w.record(ctx, log, j, lost)
+		return w.fallBack(ctx, j, job.Lane, skipped)
 	}
 	s, err := w.sender(ctx, j.EnvID, j.Provider)
 	if err != nil {
 		return err
 	}
-	var outcomes []Outcome
+	outcomes := lost
 	var retry []pipeline.DeliveryDevice
 	var wait time.Duration
+	var handedKeys []string // identities handing their phone on: confirmed once it is handed on
 	if s == nil {
 		w.warnMissing(log, j.EnvID)
 		for _, d := range devices {
@@ -243,7 +259,9 @@ func (w *worker) handle(ctx context.Context, job queue.Job) error {
 			owner = uuid.NewString()
 		}
 		j.Owner = owner // retries inherit it
-		outcomes, retry, wait = w.send(ctx, log, j, n, content, s, owner, devices, targets)
+		var sent []Outcome
+		sent, retry, wait, handedKeys = w.send(ctx, log, j, n, content, s, owner, devices, targets)
+		outcomes = append(outcomes, sent...)
 	}
 
 	next := j.Attempt + 1
@@ -253,14 +271,65 @@ func (w *worker) handle(ctx context.Context, job queue.Job) error {
 		}
 		retry = nil
 	}
+	// An identity that could not deliver hands the phone to its next identity; its row
+	// says replaced (or invalid, when its token is gone), not failed.
+	handOn := skipped
+	for i, o := range outcomes {
+		if o.Status != "sent" && len(o.Device.Fallback) > 0 {
+			if o.Status == "failed" {
+				outcomes[i].Status = "replaced"
+			}
+			handOn = append(handOn, o.Device)
+		}
+	}
 	// Outcomes first: the sends have happened, and if queueing the retry fails the job
 	// is delivered again, finds these devices confirmed, and would never record them.
 	w.record(ctx, log, j, outcomes)
+	if err := w.fallBack(ctx, j, job.Lane, handOn); err != nil {
+		return err // the job runs again; identities handed on were not confirmed, so they are handed on again
+	}
+	// Handed on: a later delivery of this job must not send to these identities again.
+	for _, key := range handedKeys {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		_ = w.o.Dedupe.Confirm(cctx, key, w.o.DedupeFor)
+		cancel()
+	}
 	if len(retry) > 0 {
 		r := j
 		r.Devices, r.Attempt = retry, next
 		if err := pipeline.EnqueueDeliveryAfter(context.WithoutCancel(ctx), w.o.Queue, r, job.Lane, max(wait, w.o.Backoff(next))); err != nil {
 			return err // the whole job runs again; devices already done are deduplicated
+		}
+	}
+	return nil
+}
+
+// fallBack queues each device's next identity on that identity's provider queue, with
+// the identities after it as its own fallback.
+func (w *worker) fallBack(ctx context.Context, j pipeline.DeliveryJob, lane queue.Lane, devs []pipeline.DeliveryDevice) error {
+	byProvider := map[string][]pipeline.DeliveryDevice{}
+	for _, d := range devs {
+		next := d.Fallback[0]
+		byProvider[next.Provider] = append(byProvider[next.Provider], pipeline.DeliveryDevice{
+			ID: next.ID, SubscriberID: d.SubscriberID, Message: d.Message, Fallback: d.Fallback[1:], HandedOn: true,
+		})
+	}
+	bg := context.WithoutCancel(ctx)
+	provs := make([]string, 0, len(byProvider)) // every provider named, not only known ones
+	for p := range byProvider {
+		provs = append(provs, p)
+	}
+	slices.Sort(provs)
+	for _, prov := range provs {
+		list := byProvider[prov]
+		for chunk := 0; chunk*pipeline.MaxDevicesPerDelivery < len(list); chunk++ {
+			part := list[chunk*pipeline.MaxDevicesPerDelivery : min((chunk+1)*pipeline.MaxDevicesPerDelivery, len(list))]
+			if err := pipeline.EnqueueDelivery(bg, w.o.Queue, pipeline.DeliveryJob{
+				NotificationID: j.NotificationID, EnvID: j.EnvID, CreatedAt: j.CreatedAt, Seq: j.Seq, Chunk: chunk,
+				Provider: prov, Devices: part,
+			}, lane); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -279,11 +348,12 @@ func (w *worker) warnMissing(log *slog.Logger, env uuid.UUID) {
 // before the job's deadline are returned for retry, unclaimed.
 func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.DeliveryJob, n db.Notification, content pipeline.Content,
 	s provider.Sender, owner string, devices []pipeline.DeliveryDevice, targets map[uuid.UUID]db.ListDeliveryTargetsRow,
-) ([]Outcome, []pipeline.DeliveryDevice, time.Duration) {
+) ([]Outcome, []pipeline.DeliveryDevice, time.Duration, []string) {
 	var mu sync.Mutex
 	var outcomes []Outcome
 	var retry []pipeline.DeliveryDevice
 	var wait time.Duration
+	var handedKeys []string
 	credentialRefused := ""
 	sem := make(chan struct{}, w.o.SendConcurrency)
 	var wg sync.WaitGroup
@@ -323,6 +393,10 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 			case r.Class == provider.Invalid:
 				o.Status = "invalid"
 				w.deactivate(bg, log, j.EnvID, d.ID, targets[d.ID].Token)
+			case r.Class == provider.Retryable && len(d.Fallback) > 0:
+				// Another identity can deliver now rather than after retries spread over
+				// hours (a vendor's quota used up, a 5xx spell): hand the phone on.
+				o.Status = "failed"
 			case r.Class == provider.Retryable:
 				rctx, cancel := short()
 				_ = w.o.Dedupe.Release(rctx, key, owner) // if this fails, the claim lapses before the retry is due
@@ -340,9 +414,17 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 					mu.Unlock()
 				}
 			}
-			cctx, cancel := short()
-			_ = w.o.Dedupe.Confirm(cctx, key, w.o.DedupeFor)
-			cancel()
+			// An identity handing the phone on is confirmed only once the phone is handed
+			// on: if that fails, the job's next delivery (same owner) claims it again.
+			if o.Status == "sent" || len(d.Fallback) == 0 {
+				cctx, cancel := short()
+				_ = w.o.Dedupe.Confirm(cctx, key, w.o.DedupeFor)
+				cancel()
+			} else {
+				mu.Lock()
+				handedKeys = append(handedKeys, key)
+				mu.Unlock()
+			}
 			mu.Lock()
 			outcomes = append(outcomes, o)
 			mu.Unlock()
@@ -352,7 +434,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 	if credentialRefused != "" {
 		log.Error("deliver: the provider refused this environment's credential", "detail", credentialRefused)
 	}
-	return outcomes, retry, wait
+	return outcomes, retry, wait, handedKeys
 }
 
 // sendOne sends one message, turning a panic in a sender into a failed outcome rather

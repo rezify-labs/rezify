@@ -149,12 +149,31 @@ var providerPlatforms = map[rezifyv1.Provider]map[rezifyv1.Platform]bool{
 	rezifyv1.Provider_PROVIDER_APNS:    {rezifyv1.Platform_PLATFORM_IOS: true},
 	rezifyv1.Provider_PROVIDER_WEBPUSH: {rezifyv1.Platform_PLATFORM_WEB: true},
 	rezifyv1.Provider_PROVIDER_HMS:     {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_XIAOMI:  {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_OPPO:    {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_VIVO:    {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_HONOR:   {rezifyv1.Platform_PLATFORM_ANDROID: true},
 }
 
 var (
 	platformNames = map[rezifyv1.Platform]string{rezifyv1.Platform_PLATFORM_ANDROID: "android", rezifyv1.Platform_PLATFORM_IOS: "ios", rezifyv1.Platform_PLATFORM_WEB: "web"}
-	providerNames = map[rezifyv1.Provider]string{rezifyv1.Provider_PROVIDER_FCM: "fcm", rezifyv1.Provider_PROVIDER_APNS: "apns", rezifyv1.Provider_PROVIDER_WEBPUSH: "webpush", rezifyv1.Provider_PROVIDER_HMS: "hms"}
+	providerNames = map[rezifyv1.Provider]string{
+		rezifyv1.Provider_PROVIDER_FCM: "fcm", rezifyv1.Provider_PROVIDER_APNS: "apns", rezifyv1.Provider_PROVIDER_WEBPUSH: "webpush",
+		rezifyv1.Provider_PROVIDER_HMS: "hms", rezifyv1.Provider_PROVIDER_XIAOMI: "xiaomi", rezifyv1.Provider_PROVIDER_OPPO: "oppo",
+		rezifyv1.Provider_PROVIDER_VIVO: "vivo", rezifyv1.Provider_PROVIDER_HONOR: "honor",
+	}
 )
+
+// installationID checks an optional installation id and returns it as stored.
+func installationID(id string) (*string, error) {
+	if id == "" {
+		return nil, nil
+	}
+	if len(id) > 128 || !utf8.ValidString(id) || hasNUL(id) {
+		return nil, invalid("installation_id must be at most 128 bytes")
+	}
+	return &id, nil
+}
 
 func validToken(token string) error {
 	if token == "" || len(token) > maxTokenLen || hasNUL(token) {
@@ -183,6 +202,10 @@ func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.Register
 	if len(req.GetAppVersion()) > 64 || len(req.GetManufacturer()) > 64 || hasNUL(req.GetAppVersion()) || hasNUL(req.GetManufacturer()) {
 		return nil, invalid("app_version and manufacturer must be at most 64 characters")
 	}
+	inst, err := installationID(req.GetInstallationId())
+	if err != nil {
+		return nil, err
+	}
 	var row db.Device
 	err = s.st.InEnv(ctx, env, func(q *db.Queries) error {
 		var subID *uuid.UUID
@@ -198,7 +221,7 @@ func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.Register
 		row, err = q.UpsertDevice(ctx, db.UpsertDeviceParams{
 			ID: uuid.Must(uuid.NewV7()), EnvID: env, SubscriberID: subID,
 			Platform: platformNames[platform], Provider: providerNames[provider], Token: req.GetToken(),
-			AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()),
+			AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()), InstallationID: inst,
 		})
 		if err != nil || subID == nil {
 			return err

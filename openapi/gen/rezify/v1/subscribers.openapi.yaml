@@ -157,6 +157,10 @@ components:
         - PROVIDER_APNS
         - PROVIDER_WEBPUSH
         - PROVIDER_HMS
+        - PROVIDER_XIAOMI
+        - PROVIDER_OPPO
+        - PROVIDER_VIVO
+        - PROVIDER_HONOR
     rezify.v1.RegisterDeviceRequest:
       type: object
       properties:
@@ -183,6 +187,13 @@ components:
         manufacturer:
           type: string
           title: manufacturer
+        installationId:
+          type: string
+          title: installation_id
+          description: |-
+            Optional: a stable id for this app installation. Register every push identity of one
+             phone (FCM and a vendor service, say) with the same id, and each notification goes
+             through one of them, with the others as fallback, instead of arriving twice.
       title: RegisterDeviceRequest
       additionalProperties: false
     rezify.v1.RegisterDeviceResponse:
@@ -291,6 +302,13 @@ paths:
                 manufacturer:
                   type: string
                   title: manufacturer
+                installationId:
+                  type: string
+                  title: installation_id
+                  description: |-
+                    Optional: a stable id for this app installation. Register every push identity of one
+                     phone (FCM and a vendor service, say) with the same id, and each notification goes
+                     through one of them, with the others as fallback, instead of arriving twice.
               title: RegisterDeviceRequest
               additionalProperties: false
         required: true

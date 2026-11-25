@@ -491,3 +491,218 @@ func TestSentDevicesAreRecordedEvenIfTheRetryCannotBeQueued(t *testing.T) {
 		t.Fatalf("recorded %v, want the sent device", c)
 	}
 }
+
+// answerSender gives the same answer for every send.
+type answerSender struct{ r provider.Result }
+
+func (a answerSender) Send(context.Context, provider.Target, pipeline.Message) provider.Result {
+	return a.r
+}
+
+// xiaomiFirst registers a phone with a MiPush and an FCM identity under one installation.
+func (f fixture) xiaomiFirst(t *testing.T) (sub, xiaomi, fcmID uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	inst := "inst-" + uuid.NewString()
+	if err := f.st.InEnv(ctx, f.env, func(q *db.Queries) error {
+		s, err := q.UpsertSubscriber(ctx, db.UpsertSubscriberParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, ExternalID: uuid.NewString(), Attributes: []byte(`{}`)})
+		if err != nil {
+			return err
+		}
+		sub = s.ID
+		x, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, SubscriberID: &s.ID, Platform: "android", Provider: "xiaomi", Token: "mi-" + uuid.NewString(), InstallationID: &inst})
+		if err != nil {
+			return err
+		}
+		g, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, SubscriberID: &s.ID, Platform: "android", Provider: "fcm", Token: "fcm-" + uuid.NewString(), InstallationID: &inst})
+		xiaomi, fcmID = x.ID, g.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return sub, xiaomi, fcmID
+}
+
+func xiaomiJob(t *testing.T, id uuid.UUID, at time.Time, env, sub, xiaomi, fcmID uuid.UUID) queue.Job {
+	t.Helper()
+	j := pipeline.DeliveryJob{NotificationID: id, EnvID: env, CreatedAt: at, Provider: "xiaomi", Devices: []pipeline.DeliveryDevice{
+		{ID: xiaomi, SubscriberID: sub, Fallback: []pipeline.Identity{{ID: fcmID, Provider: "fcm"}}},
+	}}
+	b, _ := json.Marshal(j)
+	return queue.Job{ID: "x-1", Queue: pipeline.DeliveryQueue("xiaomi"), Lane: queue.LaneBulk, Kind: pipeline.KindDeliver, Payload: b, Attempt: 1}
+}
+
+func (f fixture) runFCM(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	o := f.o
+	o.SendMargin = 10 * time.Millisecond
+	_ = f.q.Consume(ctx, queue.ConsumeOptions{Queue: pipeline.DeliveryQueue("fcm")}, Handler(o))
+}
+
+// When a phone's preferred identity cannot deliver, the phone is reached through the
+// next one, and the counts show one delivery, not a failure.
+func TestFallbackToTheNextIdentity(t *testing.T) {
+	for name, answer := range map[string]provider.Result{
+		"token gone":         {Class: provider.Invalid},
+		"credential refused": {Class: provider.Credential},
+		"message bad for it": {Class: provider.BadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, "demo-project", fakeproviders.Behavior{})
+			f.o.Factories["xiaomi"] = func([]byte) (provider.Sender, error) { return answerSender{answer}, nil }
+			if err := credentials.New(f.st, keys).Save(context.Background(), f.env, "xiaomi", []byte("x"), "test", "test"); err != nil {
+				t.Fatal(err)
+			}
+			sub, xiaomi, fcmID := f.xiaomiFirst(t)
+			id, at := f.notification(t, "")
+			if err := Handler(f.o)(context.Background(), xiaomiJob(t, id, at, f.env, sub, xiaomi, fcmID)); err != nil {
+				t.Fatal(err)
+			}
+			f.runFCM(t)
+			if n := f.fake.Stats().Accepted.Load(); n != 1 {
+				t.Fatalf("FCM sent %d, want the phone reached through its fallback", n)
+			}
+			c := f.counts(t, id)
+			if c["sent"] != 1 || c["failed"] != 0 {
+				t.Fatalf("counts %v; the phone was reached, so nothing failed", c)
+			}
+		})
+	}
+}
+
+// A preferred identity already found gone (deactivated by an earlier delivery of the
+// job) passes the phone on rather than dropping it.
+func TestInactivePrimaryHandsOn(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	f.o.Factories["xiaomi"] = func([]byte) (provider.Sender, error) { return answerSender{provider.Result{Class: provider.Sent}}, nil }
+	sub, xiaomi, fcmID := f.xiaomiFirst(t)
+	ctx := context.Background()
+	if err := f.st.InEnv(ctx, f.env, func(q *db.Queries) error {
+		return q.DeactivateDeviceByID(ctx, db.DeactivateDeviceByIDParams{EnvID: f.env, ID: xiaomi, Token: func() string {
+			var tok string
+			rows, _ := q.ListDeliveryTargets(ctx, db.ListDeliveryTargetsParams{EnvID: f.env, DeviceIds: []uuid.UUID{xiaomi}})
+			if len(rows) > 0 {
+				tok = rows[0].Token
+			}
+			return tok
+		}()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id, at := f.notification(t, "")
+	if err := Handler(f.o)(ctx, xiaomiJob(t, id, at, f.env, sub, xiaomi, fcmID)); err != nil {
+		t.Fatal(err)
+	}
+	f.runFCM(t)
+	if n := f.fake.Stats().Accepted.Load(); n != 1 {
+		t.Fatalf("FCM sent %d; the phone was dropped with its first identity", n)
+	}
+}
+
+// countingSender gives one answer and counts sends.
+type countingSender struct {
+	r provider.Result
+	n *atomic.Int32
+}
+
+func (c countingSender) Send(context.Context, provider.Target, pipeline.Message) provider.Result {
+	c.n.Add(1)
+	return c.r
+}
+
+func (f fixture) withXiaomi(t *testing.T, r provider.Result) *atomic.Int32 {
+	t.Helper()
+	n := &atomic.Int32{}
+	f.o.Factories["xiaomi"] = func([]byte) (provider.Sender, error) { return countingSender{r, n}, nil }
+	if err := credentials.New(f.st, keys).Save(context.Background(), f.env, "xiaomi", []byte("x"), "test", "test"); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A phone handed on to an identity that is no longer usable, with none left, is
+// recorded as failed: it must not vanish from the counts.
+func TestHandedOnToAGoneIdentityIsCounted(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	f.withXiaomi(t, provider.Result{Class: provider.BadRequest})
+	sub, xiaomi, fcmID := f.xiaomiFirst(t)
+	id, at := f.notification(t, "")
+	if err := Handler(f.o)(context.Background(), xiaomiJob(t, id, at, f.env, sub, xiaomi, fcmID)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_ = f.st.InEnv(ctx, f.env, func(q *db.Queries) error { // the FCM identity goes away meanwhile
+		rows, _ := q.ListDeliveryTargets(ctx, db.ListDeliveryTargetsParams{EnvID: f.env, DeviceIds: []uuid.UUID{fcmID}})
+		return q.DeactivateDeviceByID(ctx, db.DeactivateDeviceByIDParams{EnvID: f.env, ID: fcmID, Token: rows[0].Token})
+	})
+	f.runFCM(t)
+	if c := f.counts(t, id); c["failed"] != 1 {
+		t.Fatalf("counts %v; a phone reached by no identity must count as failed", c)
+	}
+}
+
+// A retryable answer hands the phone on at once when it has another identity, instead
+// of retrying the first for hours.
+func TestRetryableHandsOnAtOnce(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	f.withXiaomi(t, provider.Result{Class: provider.Retryable, RetryAfter: time.Hour})
+	sub, xiaomi, fcmID := f.xiaomiFirst(t)
+	id, at := f.notification(t, "")
+	if err := Handler(f.o)(context.Background(), xiaomiJob(t, id, at, f.env, sub, xiaomi, fcmID)); err != nil {
+		t.Fatal(err)
+	}
+	f.runFCM(t)
+	if n := f.fake.Stats().Accepted.Load(); n != 1 {
+		t.Fatalf("FCM sent %d; the phone waited on its rate-limited identity", n)
+	}
+	if n, _ := f.q.Depth(context.Background(), pipeline.DeliveryQueue("xiaomi")); n != 0 {
+		t.Fatal("a retry was queued for the identity that handed the phone on")
+	}
+}
+
+// Once a phone is handed on, a later delivery of the same job does not send to the
+// identity that failed again.
+func TestHandedOnIdentityIsNotSentAgain(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	sends := f.withXiaomi(t, provider.Result{Class: provider.BadRequest})
+	sub, xiaomi, fcmID := f.xiaomiFirst(t)
+	id, at := f.notification(t, "")
+	h := Handler(f.o)
+	for range 2 {
+		if err := h(context.Background(), xiaomiJob(t, id, at, f.env, sub, xiaomi, fcmID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := sends.Load(); n != 1 {
+		t.Fatalf("the failed identity was sent to %d times, want once", n)
+	}
+}
+
+// A first identity now owned by someone else means the phone changed hands: its other
+// identity is not given the previous user's message.
+func TestPhoneThatChangedHandsIsNotHandedOn(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	f.withXiaomi(t, provider.Result{Class: provider.Sent})
+	sub, xiaomi, fcmID := f.xiaomiFirst(t)
+	ctx := context.Background()
+	if err := f.st.InEnv(ctx, f.env, func(q *db.Queries) error {
+		s2, err := q.UpsertSubscriber(ctx, db.UpsertSubscriberParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, ExternalID: uuid.NewString(), Attributes: []byte(`{}`)})
+		if err != nil {
+			return err
+		}
+		rows, _ := q.ListDeliveryTargets(ctx, db.ListDeliveryTargetsParams{EnvID: f.env, DeviceIds: []uuid.UUID{xiaomi}})
+		_, err = q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, SubscriberID: &s2.ID, Platform: "android", Provider: "xiaomi", Token: rows[0].Token})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id, at := f.notification(t, "")
+	if err := Handler(f.o)(ctx, xiaomiJob(t, id, at, f.env, sub, xiaomi, fcmID)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := f.q.Depth(ctx, pipeline.DeliveryQueue("fcm")); n != 0 {
+		t.Fatal("a phone that changed hands was handed on")
+	}
+}

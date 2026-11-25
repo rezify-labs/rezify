@@ -48,6 +48,9 @@ message ClientServiceRegisterDeviceRequest {
   string token = 3;
   string app_version = 4;
   string manufacturer = 5;
+  // Optional: a stable id for this app installation, the same for every push identity
+  // of the phone, so a notification goes through one of them (the others are fallback).
+  string installation_id = 6;
 }
 
 message ClientServiceRegisterDeviceResponse {}

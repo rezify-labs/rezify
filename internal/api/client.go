@@ -323,6 +323,10 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 	if len(req.GetAppVersion()) > 64 || len(req.GetManufacturer()) > 64 || hasNUL(req.GetAppVersion()) || hasNUL(req.GetManufacturer()) {
 		return nil, invalid("app_version and manufacturer must be at most 64 characters")
 	}
+	inst, err := installationID(req.GetInstallationId())
+	if err != nil {
+		return nil, err
+	}
 	if err := c.deviceLimit(ctx, who.env, providerNames[provider], req.GetToken()); err != nil {
 		return nil, err
 	}
@@ -331,7 +335,7 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 		if who.subscriber == "" {
 			_, err := q.UpsertAnonymousDevice(ctx, db.UpsertAnonymousDeviceParams{
 				ID: uuid.Must(uuid.NewV7()), EnvID: env, Platform: platformNames[platform], Provider: providerNames[provider],
-				Token: req.GetToken(), AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()),
+				Token: req.GetToken(), AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()), InstallationID: inst,
 			})
 			if errors.Is(err, pgx.ErrNoRows) { // the token is a logged-in user's: left alone
 				return nil
@@ -347,7 +351,7 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 		if _, err = q.UpsertDevice(ctx, db.UpsertDeviceParams{
 			ID: uuid.Must(uuid.NewV7()), EnvID: env, SubscriberID: &sub.ID,
 			Platform: platformNames[platform], Provider: providerNames[provider], Token: req.GetToken(),
-			AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()),
+			AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()), InstallationID: inst,
 		}); err != nil {
 			return err
 		}

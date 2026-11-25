@@ -92,6 +92,13 @@ func TestDecodeDeliveryRefusesBadJobs(t *testing.T) {
 		"unknown provider": func(j *DeliveryJob) { j.Provider = "sms" },
 		"no devices":       func(j *DeliveryJob) { j.Devices = nil },
 		"too many devices": func(j *DeliveryJob) { j.Devices = make([]DeliveryDevice, MaxDevicesPerDelivery+1) },
+		"too many fallbacks": func(j *DeliveryJob) {
+			j.Devices[0].Fallback = make([]Identity, MaxFallback+1)
+			for i := range j.Devices[0].Fallback {
+				j.Devices[0].Fallback[i] = Identity{ID: uuid.New(), Provider: "fcm"}
+			}
+		},
+		"unknown fallback provider": func(j *DeliveryJob) { j.Devices[0].Fallback = []Identity{{ID: uuid.New(), Provider: "sms"}} },
 	} {
 		j := ok
 		j.Devices = slices.Clone(ok.Devices)
