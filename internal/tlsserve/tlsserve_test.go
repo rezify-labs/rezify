@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -124,8 +125,11 @@ func TestRejectsOutdatedProtocolsAndCiphers(t *testing.T) {
 	pool := writeCert(t, dir, 1)
 	cfg, _ := fileConfig(t, dir)
 	addr := serve(t, cfg)
-	if err := handshake(t, addr, pool, func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS10, tls.VersionTLS11 }); err == nil {
-		t.Error("TLS 1.1 accepted")
+	// The server must refuse the version itself (a protocol_version alert), not merely
+	// fail to find a shared cipher, or lowering MinVersion would go unnoticed.
+	err := handshake(t, addr, pool, func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS10, tls.VersionTLS11 })
+	if err == nil || !strings.Contains(err.Error(), "protocol version") {
+		t.Errorf("TLS 1.1 client: err = %v, want a protocol version refusal", err)
 	}
 	cbc := func(c *tls.Config) {
 		c.MinVersion, c.MaxVersion = tls.VersionTLS12, tls.VersionTLS12
@@ -189,5 +193,22 @@ func TestStartupFailsOnBadFiles(t *testing.T) {
 	}
 	if _, err := NewFileCertificate(filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"), quiet); err == nil {
 		t.Fatal("bad key accepted")
+	}
+}
+
+// Renewal is detected by content: a rewrite that keeps the same modification time (as can
+// happen within one timestamp tick) is still picked up.
+func TestRenewalWithUnchangedModTimeIsNoticed(t *testing.T) {
+	dir := t.TempDir()
+	writeCert(t, dir, 1)
+	_, fc := fileConfig(t, dir)
+	fc.interval = 0
+	certInfo, _ := os.Stat(filepath.Join(dir, "cert.pem"))
+	keyInfo, _ := os.Stat(filepath.Join(dir, "key.pem"))
+	writeCert(t, dir, 2)
+	_ = os.Chtimes(filepath.Join(dir, "cert.pem"), certInfo.ModTime(), certInfo.ModTime())
+	_ = os.Chtimes(filepath.Join(dir, "key.pem"), keyInfo.ModTime(), keyInfo.ModTime())
+	if got := servedSerial(t, fc); got != 2 {
+		t.Fatalf("serial %d, want 2", got)
 	}
 }
