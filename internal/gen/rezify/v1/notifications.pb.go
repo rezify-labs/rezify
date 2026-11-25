@@ -632,11 +632,14 @@ func (x *GetNotificationResponse) GetNotification() *Notification {
 }
 
 type Notification struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Status        NotificationStatus     `protobuf:"varint,2,opt,name=status,proto3,enum=rezify.v1.NotificationStatus" json:"status,omitempty"`
-	Lane          Lane                   `protobuf:"varint,3,opt,name=lane,proto3,enum=rezify.v1.Lane" json:"lane,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Status    NotificationStatus     `protobuf:"varint,2,opt,name=status,proto3,enum=rezify.v1.NotificationStatus" json:"status,omitempty"`
+	Lane      Lane                   `protobuf:"varint,3,opt,name=lane,proto3,enum=rezify.v1.Lane" json:"lane,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Outcomes so far, filled in by GetNotification. Devices still being sent to, or
+	// waiting for a retry, are not counted yet.
+	Deliveries    *DeliveryCounts `protobuf:"bytes,5,opt,name=deliveries,proto3" json:"deliveries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -699,6 +702,73 @@ func (x *Notification) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Notification) GetDeliveries() *DeliveryCounts {
+	if x != nil {
+		return x.Deliveries
+	}
+	return nil
+}
+
+type DeliveryCounts struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sent          int64                  `protobuf:"varint,1,opt,name=sent,proto3" json:"sent,omitempty"`       // accepted by the provider
+	Invalid       int64                  `protobuf:"varint,2,opt,name=invalid,proto3" json:"invalid,omitempty"` // the token was gone; the device is deactivated
+	Failed        int64                  `protobuf:"varint,3,opt,name=failed,proto3" json:"failed,omitempty"`   // refused, no credential, or retries ran out
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeliveryCounts) Reset() {
+	*x = DeliveryCounts{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeliveryCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeliveryCounts) ProtoMessage() {}
+
+func (x *DeliveryCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeliveryCounts.ProtoReflect.Descriptor instead.
+func (*DeliveryCounts) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DeliveryCounts) GetSent() int64 {
+	if x != nil {
+		return x.Sent
+	}
+	return 0
+}
+
+func (x *DeliveryCounts) GetInvalid() int64 {
+	if x != nil {
+		return x.Invalid
+	}
+	return 0
+}
+
+func (x *DeliveryCounts) GetFailed() int64 {
+	if x != nil {
+		return x.Failed
+	}
+	return 0
+}
+
 var File_rezify_v1_notifications_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_notifications_proto_rawDesc = "" +
@@ -739,13 +809,20 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12'\n" +
 	"\x0fnotification_id\x18\x02 \x01(\tR\x0enotificationId\"V\n" +
 	"\x17GetNotificationResponse\x12;\n" +
-	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification\"\xb5\x01\n" +
+	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification\"\xf0\x01\n" +
 	"\fNotification\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x125\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1d.rezify.v1.NotificationStatusR\x06status\x12#\n" +
 	"\x04lane\x18\x03 \x01(\x0e2\x0f.rezify.v1.LaneR\x04lane\x129\n" +
 	"\n" +
-	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt*C\n" +
+	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"deliveries\x18\x05 \x01(\v2\x19.rezify.v1.DeliveryCountsR\n" +
+	"deliveries\"V\n" +
+	"\x0eDeliveryCounts\x12\x12\n" +
+	"\x04sent\x18\x01 \x01(\x03R\x04sent\x12\x18\n" +
+	"\ainvalid\x18\x02 \x01(\x03R\ainvalid\x12\x16\n" +
+	"\x06failed\x18\x03 \x01(\x03R\x06failed*C\n" +
 	"\x04Lane\x12\x14\n" +
 	"\x10LANE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12LANE_TRANSACTIONAL\x10\x01\x12\r\n" +
@@ -774,7 +851,7 @@ func file_rezify_v1_notifications_proto_rawDescGZIP() []byte {
 }
 
 var file_rezify_v1_notifications_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_rezify_v1_notifications_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_rezify_v1_notifications_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_rezify_v1_notifications_proto_goTypes = []any{
 	(Lane)(0),                        // 0: rezify.v1.Lane
 	(NotificationStatus)(0),          // 1: rezify.v1.NotificationStatus
@@ -787,14 +864,15 @@ var file_rezify_v1_notifications_proto_goTypes = []any{
 	(*GetNotificationRequest)(nil),   // 8: rezify.v1.GetNotificationRequest
 	(*GetNotificationResponse)(nil),  // 9: rezify.v1.GetNotificationResponse
 	(*Notification)(nil),             // 10: rezify.v1.Notification
-	nil,                              // 11: rezify.v1.Content.DataEntry
-	nil,                              // 12: rezify.v1.Content.LocalizedEntry
-	(*timestamppb.Timestamp)(nil),    // 13: google.protobuf.Timestamp
+	(*DeliveryCounts)(nil),           // 11: rezify.v1.DeliveryCounts
+	nil,                              // 12: rezify.v1.Content.DataEntry
+	nil,                              // 13: rezify.v1.Content.LocalizedEntry
+	(*timestamppb.Timestamp)(nil),    // 14: google.protobuf.Timestamp
 }
 var file_rezify_v1_notifications_proto_depIdxs = []int32{
 	3,  // 0: rezify.v1.Audience.subscribers:type_name -> rezify.v1.SubscriberList
-	11, // 1: rezify.v1.Content.data:type_name -> rezify.v1.Content.DataEntry
-	12, // 2: rezify.v1.Content.localized:type_name -> rezify.v1.Content.LocalizedEntry
+	12, // 1: rezify.v1.Content.data:type_name -> rezify.v1.Content.DataEntry
+	13, // 2: rezify.v1.Content.localized:type_name -> rezify.v1.Content.LocalizedEntry
 	2,  // 3: rezify.v1.SendNotificationRequest.audience:type_name -> rezify.v1.Audience
 	4,  // 4: rezify.v1.SendNotificationRequest.content:type_name -> rezify.v1.Content
 	0,  // 5: rezify.v1.SendNotificationRequest.lane:type_name -> rezify.v1.Lane
@@ -802,17 +880,18 @@ var file_rezify_v1_notifications_proto_depIdxs = []int32{
 	10, // 7: rezify.v1.GetNotificationResponse.notification:type_name -> rezify.v1.Notification
 	1,  // 8: rezify.v1.Notification.status:type_name -> rezify.v1.NotificationStatus
 	0,  // 9: rezify.v1.Notification.lane:type_name -> rezify.v1.Lane
-	13, // 10: rezify.v1.Notification.created_at:type_name -> google.protobuf.Timestamp
-	5,  // 11: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
-	6,  // 12: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
-	8,  // 13: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
-	7,  // 14: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
-	9,  // 15: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
-	14, // [14:16] is the sub-list for method output_type
-	12, // [12:14] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	14, // 10: rezify.v1.Notification.created_at:type_name -> google.protobuf.Timestamp
+	11, // 11: rezify.v1.Notification.deliveries:type_name -> rezify.v1.DeliveryCounts
+	5,  // 12: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
+	6,  // 13: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
+	8,  // 14: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
+	7,  // 15: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
+	9,  // 16: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
+	15, // [15:17] is the sub-list for method output_type
+	13, // [13:15] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_notifications_proto_init() }
@@ -830,7 +909,7 @@ func file_rezify_v1_notifications_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_notifications_proto_rawDesc), len(file_rezify_v1_notifications_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

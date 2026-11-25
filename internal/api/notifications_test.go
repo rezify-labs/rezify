@@ -115,6 +115,24 @@ func TestSendNotificationQueuesAPlanJob(t *testing.T) {
 	if code != 200 || !strings.Contains(raw, id.String()) || !strings.Contains(raw, "ACCEPTED") {
 		t.Fatalf("get: %d %s", code, raw)
 	}
+	// Outcomes recorded by provider workers are counted.
+	ctx0 := context.Background()
+	if err := f.st.InEnv(ctx0, f.dev, func(qq *db.Queries) error {
+		return qq.InsertDeliveries(ctx0, db.InsertDeliveriesParams{
+			Ids: []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}, EnvID: f.dev, NotificationID: id, Provider: "fcm",
+			SubscriberIds: []uuid.UUID{uuid.New(), uuid.New()}, DeviceIds: []uuid.UUID{uuid.New(), uuid.New()},
+			Statuses: []string{"sent", "invalid"}, ErrorClasses: []string{"", ""}, ProviderMessageIds: []string{"m", ""}, Attempts: []int32{1, 1},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, raw = call(t, http.MethodGet, f.notifURL(f.dev)+"/"+id.String(), k, "")
+	var got struct {
+		Deliveries struct{ Sent, Invalid, Failed string }
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil || got.Deliveries.Sent != "1" || got.Deliveries.Invalid != "1" || got.Deliveries.Failed != "0" {
+		t.Fatalf("get with outcomes: %s", raw)
+	}
 	// Stored as sent.
 	var n db.Notification
 	ctx := context.Background()

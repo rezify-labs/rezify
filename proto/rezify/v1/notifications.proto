@@ -108,4 +108,13 @@ message Notification {
   NotificationStatus status = 2;
   Lane lane = 3;
   google.protobuf.Timestamp created_at = 4;
+  // Outcomes so far, filled in by GetNotification. Devices still being sent to, or
+  // waiting for a retry, are not counted yet.
+  DeliveryCounts deliveries = 5;
+}
+
+message DeliveryCounts {
+  int64 sent = 1; // accepted by the provider
+  int64 invalid = 2; // the token was gone; the device is deactivated
+  int64 failed = 3; // refused, no credential, or retries ran out
 }
