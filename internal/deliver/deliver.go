@@ -410,9 +410,10 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 			default:
 				o.Status, o.Class = "failed", r.Class.String()
 				mu.Lock()
-				if r.Class == provider.Credential {
+				switch r.Class { //nolint:exhaustive // only these two are reported
+				case provider.Credential:
 					credentialRefused = r.Detail
-				} else if r.Class == provider.BadRequest {
+				case provider.BadRequest:
 					badRequests++
 					badDetail = r.Detail
 				}
