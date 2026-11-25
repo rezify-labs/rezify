@@ -1,0 +1,22 @@
+openapi: 3.1.0
+info:
+  title: Rezify API
+  version: 0.1.0
+  description: "Rezify open source notification platform. Authenticate with a service key as `Authorization: Bearer rzf_live_...` or `rzf_test_...`."
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8080
+security:
+  - serviceKey: []
+components:
+  securitySchemes:
+    serviceKey:
+      type: http
+      scheme: bearer
+      description: Service API key (rzf_live_... or rzf_test_...).

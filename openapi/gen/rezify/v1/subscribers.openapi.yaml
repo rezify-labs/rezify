@@ -1,0 +1,444 @@
+openapi: 3.1.0
+info:
+  title: rezify.v1
+  version: 0.1.0
+  description: "API documentation for rezify.v1"
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8080
+security:
+  - serviceKey: []
+components:
+  securitySchemes:
+    serviceKey:
+      type: http
+      scheme: bearer
+      description: Service API key (rzf_live_... or rzf_test_...).
+  schemas:
+    google.protobuf.Any:
+      type: object
+      properties:
+        '@type':
+          type: string
+          description: A URL/resource name that uniquely identifies the type of the serialized message.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.ListValue:
+      type: array
+      items:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: A JSON array whose elements may be any JSON value.
+    google.protobuf.NullValue:
+      type: "null"
+      title: NullValue
+      description: The JSON `null` value.
+    google.protobuf.Struct:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: A JSON object whose property values may be any JSON value.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    google.protobuf.Value:
+      oneOf:
+        - type: "null"
+        - type: number
+        - type: string
+        - type: boolean
+        - type: array
+        - type: object
+          additionalProperties: true
+      description: 'Any JSON value: `null`, number, string, boolean, array, or object.'
+    google.rpc.Status:
+      type: object
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: The status code, which should be an enum value of google.rpc.Code.
+        message:
+          type: string
+          description: A developer-facing error message.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Any'
+          description: A list of messages that carry the error details.
+      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.DeactivateDeviceRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        provider:
+          title: provider
+          $ref: '#/components/schemas/rezify.v1.Provider'
+        token:
+          type: string
+          title: token
+      title: DeactivateDeviceRequest
+      additionalProperties: false
+    rezify.v1.DeactivateDeviceResponse:
+      type: object
+      properties:
+        deactivated:
+          type: boolean
+          title: deactivated
+      title: DeactivateDeviceResponse
+      additionalProperties: false
+    rezify.v1.Device:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        subscriberExternalId:
+          type: string
+          title: subscriber_external_id
+        platform:
+          title: platform
+          $ref: '#/components/schemas/rezify.v1.Platform'
+        provider:
+          title: provider
+          $ref: '#/components/schemas/rezify.v1.Provider'
+        active:
+          type: boolean
+          title: active
+        lastSeenAt:
+          title: last_seen_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Device
+      additionalProperties: false
+    rezify.v1.GetSubscriberRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        externalId:
+          type: string
+          title: external_id
+      title: GetSubscriberRequest
+      additionalProperties: false
+    rezify.v1.GetSubscriberResponse:
+      type: object
+      properties:
+        subscriber:
+          title: subscriber
+          $ref: '#/components/schemas/rezify.v1.Subscriber'
+      title: GetSubscriberResponse
+      additionalProperties: false
+    rezify.v1.Platform:
+      type: string
+      title: Platform
+      enum:
+        - PLATFORM_UNSPECIFIED
+        - PLATFORM_ANDROID
+        - PLATFORM_IOS
+        - PLATFORM_WEB
+    rezify.v1.Provider:
+      type: string
+      title: Provider
+      enum:
+        - PROVIDER_UNSPECIFIED
+        - PROVIDER_FCM
+        - PROVIDER_APNS
+        - PROVIDER_WEBPUSH
+        - PROVIDER_HMS
+    rezify.v1.RegisterDeviceRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        subscriberExternalId:
+          type: string
+          title: subscriber_external_id
+          description: 'Optional: the subscriber the device belongs to. Anonymous devices are allowed.'
+        platform:
+          title: platform
+          $ref: '#/components/schemas/rezify.v1.Platform'
+        provider:
+          title: provider
+          $ref: '#/components/schemas/rezify.v1.Provider'
+        token:
+          type: string
+          title: token
+          description: The push token from the provider. Never logged.
+        appVersion:
+          type: string
+          title: app_version
+        manufacturer:
+          type: string
+          title: manufacturer
+      title: RegisterDeviceRequest
+      additionalProperties: false
+    rezify.v1.RegisterDeviceResponse:
+      type: object
+      properties:
+        device:
+          title: device
+          $ref: '#/components/schemas/rezify.v1.Device'
+      title: RegisterDeviceResponse
+      additionalProperties: false
+    rezify.v1.Subscriber:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        externalId:
+          type: string
+          title: external_id
+        locale:
+          type: string
+          title: locale
+        timezone:
+          type: string
+          title: timezone
+        attributes:
+          title: attributes
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updatedAt:
+          title: updated_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Subscriber
+      additionalProperties: false
+    rezify.v1.UpsertSubscriberRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        externalId:
+          type: string
+          title: external_id
+          description: Your own user id. 1 to 255 characters.
+        locale:
+          type: string
+          title: locale
+          description: BCP 47 tag such as "bn-BD". Empty keeps the current value.
+        timezone:
+          type: string
+          title: timezone
+          description: IANA name such as "Asia/Dhaka". Empty keeps the current value.
+        attributes:
+          title: attributes
+          $ref: '#/components/schemas/google.protobuf.Struct'
+      title: UpsertSubscriberRequest
+      additionalProperties: false
+    rezify.v1.UpsertSubscriberResponse:
+      type: object
+      properties:
+        subscriber:
+          title: subscriber
+          $ref: '#/components/schemas/rezify.v1.Subscriber'
+      title: UpsertSubscriberResponse
+      additionalProperties: false
+paths:
+  /v1/environments/{environmentId}/devices:
+    post:
+      tags:
+        - rezify.v1.SubscriberService
+      summary: RegisterDevice
+      description: Registers a push token. A token already registered moves to this subscriber.
+      operationId: rezify.v1.SubscriberService.RegisterDevice
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subscriberExternalId:
+                  type: string
+                  title: subscriber_external_id
+                  description: 'Optional: the subscriber the device belongs to. Anonymous devices are allowed.'
+                platform:
+                  title: platform
+                  $ref: '#/components/schemas/rezify.v1.Platform'
+                provider:
+                  title: provider
+                  $ref: '#/components/schemas/rezify.v1.Provider'
+                token:
+                  type: string
+                  title: token
+                  description: The push token from the provider. Never logged.
+                appVersion:
+                  type: string
+                  title: app_version
+                manufacturer:
+                  type: string
+                  title: manufacturer
+              title: RegisterDeviceRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                title: device
+                $ref: '#/components/schemas/rezify.v1.Device'
+  /v1/environments/{environmentId}/devices:deactivate:
+    post:
+      tags:
+        - rezify.v1.SubscriberService
+      summary: DeactivateDevice
+      description: Stops sending to a token, for example after logout or uninstall.
+      operationId: rezify.v1.SubscriberService.DeactivateDevice
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provider:
+                  title: provider
+                  $ref: '#/components/schemas/rezify.v1.Provider'
+                token:
+                  type: string
+                  title: token
+              title: DeactivateDeviceRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.DeactivateDeviceResponse'
+  /v1/environments/{environmentId}/subscribers/{externalId}:
+    get:
+      tags:
+        - rezify.v1.SubscriberService
+      summary: GetSubscriber
+      operationId: rezify.v1.SubscriberService.GetSubscriber
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: externalId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: external_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                title: subscriber
+                $ref: '#/components/schemas/rezify.v1.Subscriber'
+    put:
+      tags:
+        - rezify.v1.SubscriberService
+      summary: UpsertSubscriber
+      description: Creates the subscriber or updates it. Attributes are merged into existing ones.
+      operationId: rezify.v1.SubscriberService.UpsertSubscriber
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: externalId
+          in: path
+          description: Your own user id. 1 to 255 characters.
+          required: true
+          schema:
+            type: string
+            title: external_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                locale:
+                  type: string
+                  title: locale
+                  description: BCP 47 tag such as "bn-BD". Empty keeps the current value.
+                timezone:
+                  type: string
+                  title: timezone
+                  description: IANA name such as "Asia/Dhaka". Empty keeps the current value.
+                attributes:
+                  title: attributes
+                  $ref: '#/components/schemas/google.protobuf.Struct'
+              title: UpsertSubscriberRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                title: subscriber
+                $ref: '#/components/schemas/rezify.v1.Subscriber'
+tags:
+  - name: rezify.v1.SubscriberService
+    description: |-
+      SubscriberService manages the people a backend sends notifications to and their
+       devices. Every call names an environment, and the service key must cover it.
