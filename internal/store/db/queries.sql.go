@@ -90,9 +90,8 @@ const claimForPlanning = `-- name: ClaimForPlanning :one
 UPDATE notifications SET status = 'planning', planner_id = $1::uuid,
     planner_until = now() + make_interval(secs => $2::double precision)
 WHERE env_id = $3::uuid AND id = $4::uuid AND created_at = $5::timestamptz
-  AND (status = 'accepted'
-       OR (status = 'planning' AND (planner_until < now() OR planner_id = $1::uuid)))
-RETURNING id, env_id, service_id, api_key_id, lane, audience, content, status, idempotency_key, created_at, planner_id, planner_until, plan_cursor, plan_upper, plan_seq, planned_at
+  AND (status = 'accepted' OR (status = 'planning' AND planner_until < now()))
+RETURNING id, env_id, service_id, api_key_id, lane, audience, content, status, idempotency_key, created_at, planner_id, planner_until, plan_cursor, plan_upper, plan_pending, plan_seq, planned_at
 `
 
 type ClaimForPlanningParams struct {
@@ -103,8 +102,9 @@ type ClaimForPlanningParams struct {
 	CreatedAt    time.Time
 }
 
-// Takes a notification for planning: a fresh one, or one whose planner's lease expired,
-// or one this planner already holds (a redelivered job resumes).
+// Takes a notification for planning: a fresh one, or one whose lease has lapsed. The
+// planner token belongs to one delivery of a plan job, so even two deliveries in one
+// process cannot both hold it.
 func (q *Queries) ClaimForPlanning(ctx context.Context, arg ClaimForPlanningParams) (Notification, error) {
 	row := q.db.QueryRow(ctx, claimForPlanning,
 		arg.Planner,
@@ -129,6 +129,7 @@ func (q *Queries) ClaimForPlanning(ctx context.Context, arg ClaimForPlanningPara
 		&i.PlannerUntil,
 		&i.PlanCursor,
 		&i.PlanUpper,
+		&i.PlanPending,
 		&i.PlanSeq,
 		&i.PlannedAt,
 	)
@@ -450,6 +451,50 @@ func (q *Queries) ExpireIDVSecretsBeyond(ctx context.Context, arg ExpireIDVSecre
 	return err
 }
 
+const failAbandonedPlans = `-- name: FailAbandonedPlans :execrows
+UPDATE notifications SET status = 'failed', planner_until = NULL
+WHERE env_id = $1::uuid AND status IN ('accepted', 'planning')
+  AND (planner_until IS NULL OR planner_until < now())
+  AND created_at <= now() - make_interval(secs => $2::double precision)
+`
+
+type FailAbandonedPlansParams struct {
+	EnvID         uuid.UUID
+	GiveUpSeconds float64
+}
+
+// Gives up on notifications that could not be planned within the give-up age.
+func (q *Queries) FailAbandonedPlans(ctx context.Context, arg FailAbandonedPlansParams) (int64, error) {
+	result, err := q.db.Exec(ctx, failAbandonedPlans, arg.EnvID, arg.GiveUpSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failPlanning = `-- name: FailPlanning :exec
+UPDATE notifications SET status = 'failed', planner_until = NULL
+WHERE env_id = $1::uuid AND id = $2::uuid AND created_at = $3::timestamptz
+  AND status = 'planning' AND planner_id = $4::uuid
+`
+
+type FailPlanningParams struct {
+	EnvID     uuid.UUID
+	ID        uuid.UUID
+	CreatedAt time.Time
+	Planner   uuid.UUID
+}
+
+func (q *Queries) FailPlanning(ctx context.Context, arg FailPlanningParams) error {
+	_, err := q.db.Exec(ctx, failPlanning,
+		arg.EnvID,
+		arg.ID,
+		arg.CreatedAt,
+		arg.Planner,
+	)
+	return err
+}
+
 const finishPlanning = `-- name: FinishPlanning :execrows
 UPDATE notifications SET status = 'planned', planned_at = now(), planner_until = NULL
 WHERE env_id = $1::uuid AND id = $2::uuid AND created_at = $3::timestamptz
@@ -614,7 +659,7 @@ func (q *Queries) GetIdempotentNotificationID(ctx context.Context, arg GetIdempo
 }
 
 const getNotification = `-- name: GetNotification :one
-SELECT id, env_id, service_id, api_key_id, lane, audience, content, status, idempotency_key, created_at, planner_id, planner_until, plan_cursor, plan_upper, plan_seq, planned_at FROM notifications WHERE env_id = $1 AND id = $2 AND created_at = $3
+SELECT id, env_id, service_id, api_key_id, lane, audience, content, status, idempotency_key, created_at, planner_id, planner_until, plan_cursor, plan_upper, plan_pending, plan_seq, planned_at FROM notifications WHERE env_id = $1 AND id = $2 AND created_at = $3
 `
 
 type GetNotificationParams struct {
@@ -641,6 +686,7 @@ func (q *Queries) GetNotification(ctx context.Context, arg GetNotificationParams
 		&i.PlannerUntil,
 		&i.PlanCursor,
 		&i.PlanUpper,
+		&i.PlanPending,
 		&i.PlanSeq,
 		&i.PlannedAt,
 	)
@@ -1048,6 +1094,56 @@ func (q *Queries) ListStaleOutbox(ctx context.Context, arg ListStaleOutboxParams
 	return items, nil
 }
 
+const listStalledPlans = `-- name: ListStalledPlans :many
+SELECT id, created_at, lane FROM notifications
+WHERE env_id = $1::uuid AND status IN ('accepted', 'planning')
+  AND (planner_until IS NULL OR planner_until < now())
+  AND created_at < now() - make_interval(secs => $2::double precision)
+  AND created_at > now() - make_interval(secs => $3::double precision)
+ORDER BY created_at
+LIMIT $4::integer
+`
+
+type ListStalledPlansParams struct {
+	EnvID         uuid.UUID
+	GraceSeconds  float64
+	GiveUpSeconds float64
+	MaxRows       int32
+}
+
+type ListStalledPlansRow struct {
+	ID        uuid.UUID
+	CreatedAt time.Time
+	Lane      string
+}
+
+// Notifications that should be planning but nobody is: accepted or paused, past their
+// lease, older than the grace the API and planners get, younger than the give-up age.
+func (q *Queries) ListStalledPlans(ctx context.Context, arg ListStalledPlansParams) ([]ListStalledPlansRow, error) {
+	rows, err := q.db.Query(ctx, listStalledPlans,
+		arg.EnvID,
+		arg.GraceSeconds,
+		arg.GiveUpSeconds,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListStalledPlansRow
+	for rows.Next() {
+		var i ListStalledPlansRow
+		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.Lane); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTLSCacheNeedingRewrap = `-- name: ListTLSCacheNeedingRewrap :many
 SELECT name, sealed FROM tls_cache WHERE key_version <> $1::integer ORDER BY name
 `
@@ -1271,15 +1367,16 @@ func (q *Queries) RewrapTLSCache(ctx context.Context, arg RewrapTLSCacheParams) 
 }
 
 const savePlanProgress = `-- name: SavePlanProgress :execrows
-UPDATE notifications SET plan_cursor = $1, plan_upper = $2, plan_seq = $3::integer,
-    planner_until = now() + make_interval(secs => $4::double precision)
-WHERE env_id = $5::uuid AND id = $6::uuid AND created_at = $7::timestamptz
-  AND status = 'planning' AND planner_id = $8::uuid
+UPDATE notifications SET plan_cursor = $1, plan_upper = $2, plan_pending = $3, plan_seq = $4::integer,
+    planner_until = now() + make_interval(secs => $5::double precision)
+WHERE env_id = $6::uuid AND id = $7::uuid AND created_at = $8::timestamptz
+  AND status = 'planning' AND planner_id = $9::uuid
 `
 
 type SavePlanProgressParams struct {
 	PlanCursor   *uuid.UUID
 	PlanUpper    *uuid.UUID
+	PlanPending  *uuid.UUID
 	PlanSeq      int32
 	LeaseSeconds float64
 	EnvID        uuid.UUID
@@ -1293,6 +1390,7 @@ func (q *Queries) SavePlanProgress(ctx context.Context, arg SavePlanProgressPara
 	result, err := q.db.Exec(ctx, savePlanProgress,
 		arg.PlanCursor,
 		arg.PlanUpper,
+		arg.PlanPending,
 		arg.PlanSeq,
 		arg.LeaseSeconds,
 		arg.EnvID,

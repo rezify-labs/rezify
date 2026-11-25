@@ -99,6 +99,7 @@ type Notification struct {
 	PlannerUntil   *time.Time
 	PlanCursor     *uuid.UUID
 	PlanUpper      *uuid.UUID
+	PlanPending    *uuid.UUID
 	PlanSeq        int32
 	PlannedAt      *time.Time
 }

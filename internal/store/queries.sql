@@ -261,13 +261,13 @@ UPDATE leader_leases SET expires_at = now() WHERE name = @name::text AND holder 
 
 
 -- name: ClaimForPlanning :one
--- Takes a notification for planning: a fresh one, or one whose planner's lease expired,
--- or one this planner already holds (a redelivered job resumes).
+-- Takes a notification for planning: a fresh one, or one whose lease has lapsed. The
+-- planner token belongs to one delivery of a plan job, so even two deliveries in one
+-- process cannot both hold it.
 UPDATE notifications SET status = 'planning', planner_id = @planner::uuid,
     planner_until = now() + make_interval(secs => @lease_seconds::double precision)
 WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz
-  AND (status = 'accepted'
-       OR (status = 'planning' AND (planner_until < now() OR planner_id = @planner::uuid)))
+  AND (status = 'accepted' OR (status = 'planning' AND planner_until < now()))
 RETURNING *;
 
 -- name: LastSubscriberID :one
@@ -280,7 +280,7 @@ ORDER BY id OFFSET @size_minus_one::integer LIMIT 1;
 
 -- name: SavePlanProgress :execrows
 -- Records progress and renews the lease; 0 rows means the lease was lost.
-UPDATE notifications SET plan_cursor = @plan_cursor, plan_upper = @plan_upper, plan_seq = @plan_seq::integer,
+UPDATE notifications SET plan_cursor = @plan_cursor, plan_upper = @plan_upper, plan_pending = @plan_pending, plan_seq = @plan_seq::integer,
     planner_until = now() + make_interval(secs => @lease_seconds::double precision)
 WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz
   AND status = 'planning' AND planner_id = @planner::uuid;
@@ -290,6 +290,29 @@ WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::ti
 UPDATE notifications SET planner_until = now()
 WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz
   AND status = 'planning' AND planner_id = @planner::uuid;
+
+-- name: FailPlanning :exec
+UPDATE notifications SET status = 'failed', planner_until = NULL
+WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz
+  AND status = 'planning' AND planner_id = @planner::uuid;
+
+-- name: ListStalledPlans :many
+-- Notifications that should be planning but nobody is: accepted or paused, past their
+-- lease, older than the grace the API and planners get, younger than the give-up age.
+SELECT id, created_at, lane FROM notifications
+WHERE env_id = @env_id::uuid AND status IN ('accepted', 'planning')
+  AND (planner_until IS NULL OR planner_until < now())
+  AND created_at < now() - make_interval(secs => @grace_seconds::double precision)
+  AND created_at > now() - make_interval(secs => @give_up_seconds::double precision)
+ORDER BY created_at
+LIMIT @max_rows::integer;
+
+-- name: FailAbandonedPlans :execrows
+-- Gives up on notifications that could not be planned within the give-up age.
+UPDATE notifications SET status = 'failed', planner_until = NULL
+WHERE env_id = @env_id::uuid AND status IN ('accepted', 'planning')
+  AND (planner_until IS NULL OR planner_until < now())
+  AND created_at <= now() - make_interval(secs => @give_up_seconds::double precision);
 
 -- name: FinishPlanning :execrows
 UPDATE notifications SET status = 'planned', planned_at = now(), planner_until = NULL
