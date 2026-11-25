@@ -61,6 +61,18 @@ func NewKey(live bool) (key string, hash [32]byte, display string) {
 	return key, sha256.Sum256([]byte(key)), key[:len(prefix)+displayLen]
 }
 
+// NewPublicKey returns an environment's public key for client SDKs. It is not a secret:
+// it only names the environment; client calls also need identity verification.
+func NewPublicKey(production bool) string {
+	prefix := "pk_test_"
+	if production {
+		prefix = "pk_live_"
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return prefix + new(big.Int).SetBytes(b).Text(62)
+}
+
 // HashKey checks a key's shape and returns its hash and whether it is a live key.
 func HashKey(key string) (hash [32]byte, live bool, err error) {
 	var secret string
