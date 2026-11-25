@@ -61,17 +61,18 @@ type Delivery struct {
 }
 
 type Device struct {
-	ID           uuid.UUID
-	EnvID        uuid.UUID
-	SubscriberID *uuid.UUID
-	Platform     string
-	Provider     string
-	Token        string
-	AppVersion   *string
-	Manufacturer *string
-	Active       bool
-	LastSeenAt   time.Time
-	CreatedAt    time.Time
+	ID             uuid.UUID
+	EnvID          uuid.UUID
+	SubscriberID   *uuid.UUID
+	Platform       string
+	Provider       string
+	Token          string
+	AppVersion     *string
+	Manufacturer   *string
+	Active         bool
+	LastSeenAt     time.Time
+	CreatedAt      time.Time
+	InstallationID *string
 }
 
 type Environment struct {
