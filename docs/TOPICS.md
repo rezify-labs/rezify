@@ -220,7 +220,14 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Code:** `internal/api/notifications.go`, `internal/pipeline`, `internal/scheduler`, migration 00007, `proto/rezify/v1/notifications.proto`.
 - **Statuses:** `ACCEPTED` → `PLANNING` → `PLANNED`, or `FAILED` (an unreadable audience, or unplanned for 7 days).
 - **Delivery outcomes:** `GetNotification` returns `deliveries {sent, invalid, failed}`, counted from the `deliveries` rows (1.7a).
-- **Providers:** FCM ✅ (branch `feat/phase-1.7a-provider-workers` 🚧). APNs, Web Push and HMS are 📋 (1.7b).
+- **Providers:**
+  - FCM ✅;
+  - APNs, Web Push, HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush 📋 (1.7c–f). UnifiedPush is off until an admin trust-reviews each push server.
+- **One identity per phone** 🚧 (1.7b):
+  - devices sharing an `installation_id` are one phone, sent once through its best identity with a provider worker;
+  - the others are fallback;
+  - an identity that cannot deliver is recorded as `replaced`.
+  - Guide: `docs/operations/providers.md`.
 - **Upgrade note:** migration 00009 builds `subscribers_by_env_id` `CONCURRENTLY`, outside a transaction. If it is interrupted, drop the invalid index and run `rezify migrate` again.
 
 ### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋

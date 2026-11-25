@@ -1,6 +1,18 @@
 # Push providers
 
-The worker role sends notifications through push providers: FCM now; APNs, Web Push and HMS are planned.
+The worker role sends notifications through push providers.
+- **Built:** FCM.
+- **Planned:** APNs, Web Push, HMS (Huawei), the Chinese OEM services (Xiaomi, OPPO/OnePlus/realme, vivo, Honor) and UnifiedPush (de-Googled phones).
+
+## Phones with several identities
+
+- **Why a phone has several:** a Xiaomi or Huawei phone often has both an FCM token and its vendor's own token, and the vendor's service is the one its system keeps alive.
+- **Register every identity with one `installation_id`:** a stable id for the app installation, of up to 128 characters, sent with each registration.
+- **What Rezify does:**
+  - It sends each notification **once per phone**, through the best identity that has a provider worker. The order is APNs, HMS, Xiaomi, OPPO, vivo, Honor, FCM, Web Push: a vendor's own service comes before FCM.
+  - If that identity cannot deliver (its token is gone, its credential was refused or is missing, the message was refused, or its retries ran out), Rezify sends through the phone's next identity. The first is recorded as `replaced`, or `invalid` when its token is gone, so the counts show the phone as delivered, not failed.
+  - A vendor token can be registered today. Until that vendor's provider worker exists, the phone is reached through FCM.
+- **Without an installation id,** each device is treated as a phone of its own, and a phone with two identities gets the notification twice.
 
 ## FCM (Android, and iOS or web through Firebase)
 
