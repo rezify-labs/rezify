@@ -349,3 +349,44 @@ func TestServerDevicesPerSubscriberAreCapped(t *testing.T) {
 		t.Fatalf("%d active devices, want %d", active, api.MaxServerDevicesPerSubscriber)
 	}
 }
+
+func TestVendorProvidersAndInstallationIDs(t *testing.T) {
+	f := setup(t)
+	k := f.key(t, f.dev, auth.ScopeSubscribersWrite)
+	url := f.url + "/v1/environments/" + f.dev.String() + "/devices"
+	reg := func(provider, platform, inst string) int {
+		code, _ := call(t, http.MethodPost, url, k, fmt.Sprintf(`{"subscriberExternalId":"u","platform":"%s","provider":"%s","token":"%s","installationId":"%s"}`, platform, provider, provider+"-tok", inst))
+		return code
+	}
+	for _, p := range []string{"PROVIDER_XIAOMI", "PROVIDER_OPPO", "PROVIDER_VIVO", "PROVIDER_HONOR"} {
+		if c := reg(p, "PLATFORM_ANDROID", "phone-1"); c != 200 {
+			t.Errorf("%s on android: %d", p, c)
+		}
+		if c := reg(p, "PLATFORM_IOS", "phone-1"); c != 400 {
+			t.Errorf("%s on ios: %d, want 400", p, c)
+		}
+	}
+	if c := reg("PROVIDER_FCM", "PLATFORM_ANDROID", strings.Repeat("i", 129)); c != 400 {
+		t.Errorf("installation id over 128 characters: %d", c)
+	}
+	ctx := context.Background()
+	var d db.Device
+	_ = f.st.InEnv(ctx, f.dev, func(q *db.Queries) error {
+		var err error
+		d, err = q.GetDeviceByToken(ctx, db.GetDeviceByTokenParams{EnvID: f.dev, Provider: "xiaomi", Token: "PROVIDER_XIAOMI-tok"})
+		return err
+	})
+	if d.InstallationID == nil || *d.InstallationID != "phone-1" {
+		t.Fatalf("installation id stored as %v", d.InstallationID)
+	}
+	// Registering again without an installation id keeps it.
+	reg("PROVIDER_XIAOMI", "PLATFORM_ANDROID", "")
+	_ = f.st.InEnv(ctx, f.dev, func(q *db.Queries) error {
+		var err error
+		d, err = q.GetDeviceByToken(ctx, db.GetDeviceByTokenParams{EnvID: f.dev, Provider: "xiaomi", Token: "PROVIDER_XIAOMI-tok"})
+		return err
+	})
+	if d.InstallationID == nil {
+		t.Fatal("a registration without an installation id cleared it")
+	}
+}

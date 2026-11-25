@@ -84,6 +84,12 @@ const (
 	Provider_PROVIDER_APNS        Provider = 2
 	Provider_PROVIDER_WEBPUSH     Provider = 3
 	Provider_PROVIDER_HMS         Provider = 4
+	// Chinese OEM push services (Android). Until Rezify can send through them, a phone
+	// registered with one is reached through its other identities (see installation_id).
+	Provider_PROVIDER_XIAOMI Provider = 5
+	Provider_PROVIDER_OPPO   Provider = 6 // HeyTap: OPPO, OnePlus, realme
+	Provider_PROVIDER_VIVO   Provider = 7
+	Provider_PROVIDER_HONOR  Provider = 8
 )
 
 // Enum value maps for Provider.
@@ -94,6 +100,10 @@ var (
 		2: "PROVIDER_APNS",
 		3: "PROVIDER_WEBPUSH",
 		4: "PROVIDER_HMS",
+		5: "PROVIDER_XIAOMI",
+		6: "PROVIDER_OPPO",
+		7: "PROVIDER_VIVO",
+		8: "PROVIDER_HONOR",
 	}
 	Provider_value = map[string]int32{
 		"PROVIDER_UNSPECIFIED": 0,
@@ -101,6 +111,10 @@ var (
 		"PROVIDER_APNS":        2,
 		"PROVIDER_WEBPUSH":     3,
 		"PROVIDER_HMS":         4,
+		"PROVIDER_XIAOMI":      5,
+		"PROVIDER_OPPO":        6,
+		"PROVIDER_VIVO":        7,
+		"PROVIDER_HONOR":       8,
 	}
 )
 
@@ -534,11 +548,15 @@ type RegisterDeviceRequest struct {
 	Platform             Platform `protobuf:"varint,3,opt,name=platform,proto3,enum=rezify.v1.Platform" json:"platform,omitempty"`
 	Provider             Provider `protobuf:"varint,4,opt,name=provider,proto3,enum=rezify.v1.Provider" json:"provider,omitempty"`
 	// The push token from the provider. Never logged.
-	Token         string `protobuf:"bytes,5,opt,name=token,proto3" json:"token,omitempty"`
-	AppVersion    string `protobuf:"bytes,6,opt,name=app_version,json=appVersion,proto3" json:"app_version,omitempty"`
-	Manufacturer  string `protobuf:"bytes,7,opt,name=manufacturer,proto3" json:"manufacturer,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Token        string `protobuf:"bytes,5,opt,name=token,proto3" json:"token,omitempty"`
+	AppVersion   string `protobuf:"bytes,6,opt,name=app_version,json=appVersion,proto3" json:"app_version,omitempty"`
+	Manufacturer string `protobuf:"bytes,7,opt,name=manufacturer,proto3" json:"manufacturer,omitempty"`
+	// Optional: a stable id for this app installation. Register every push identity of one
+	// phone (FCM and a vendor service, say) with the same id, and each notification goes
+	// through one of them, with the others as fallback, instead of arriving twice.
+	InstallationId string `protobuf:"bytes,8,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RegisterDeviceRequest) Reset() {
@@ -616,6 +634,13 @@ func (x *RegisterDeviceRequest) GetAppVersion() string {
 func (x *RegisterDeviceRequest) GetManufacturer() string {
 	if x != nil {
 		return x.Manufacturer
+	}
+	return ""
+}
+
+func (x *RegisterDeviceRequest) GetInstallationId() string {
+	if x != nil {
+		return x.InstallationId
 	}
 	return ""
 }
@@ -815,7 +840,7 @@ const file_rezify_v1_subscribers_proto_rawDesc = "" +
 	"\bprovider\x18\x04 \x01(\x0e2\x13.rezify.v1.ProviderR\bprovider\x12\x16\n" +
 	"\x06active\x18\x05 \x01(\bR\x06active\x12<\n" +
 	"\flast_seen_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"lastSeenAt\"\xb1\x02\n" +
+	"lastSeenAt\"\xda\x02\n" +
 	"\x15RegisterDeviceRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x124\n" +
 	"\x16subscriber_external_id\x18\x02 \x01(\tR\x14subscriberExternalId\x12/\n" +
@@ -824,7 +849,8 @@ const file_rezify_v1_subscribers_proto_rawDesc = "" +
 	"\x05token\x18\x05 \x01(\tR\x05token\x12\x1f\n" +
 	"\vapp_version\x18\x06 \x01(\tR\n" +
 	"appVersion\x12\"\n" +
-	"\fmanufacturer\x18\a \x01(\tR\fmanufacturer\"C\n" +
+	"\fmanufacturer\x18\a \x01(\tR\fmanufacturer\x12'\n" +
+	"\x0finstallation_id\x18\b \x01(\tR\x0einstallationId\"C\n" +
 	"\x16RegisterDeviceResponse\x12)\n" +
 	"\x06device\x18\x01 \x01(\v2\x11.rezify.v1.DeviceR\x06device\"\x87\x01\n" +
 	"\x17DeactivateDeviceRequest\x12%\n" +
@@ -837,13 +863,17 @@ const file_rezify_v1_subscribers_proto_rawDesc = "" +
 	"\x14PLATFORM_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10PLATFORM_ANDROID\x10\x01\x12\x10\n" +
 	"\fPLATFORM_IOS\x10\x02\x12\x10\n" +
-	"\fPLATFORM_WEB\x10\x03*q\n" +
+	"\fPLATFORM_WEB\x10\x03*\xc0\x01\n" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fPROVIDER_FCM\x10\x01\x12\x11\n" +
 	"\rPROVIDER_APNS\x10\x02\x12\x14\n" +
 	"\x10PROVIDER_WEBPUSH\x10\x03\x12\x10\n" +
-	"\fPROVIDER_HMS\x10\x042\xa0\x05\n" +
+	"\fPROVIDER_HMS\x10\x04\x12\x13\n" +
+	"\x0fPROVIDER_XIAOMI\x10\x05\x12\x11\n" +
+	"\rPROVIDER_OPPO\x10\x06\x12\x11\n" +
+	"\rPROVIDER_VIVO\x10\a\x12\x12\n" +
+	"\x0ePROVIDER_HONOR\x10\b2\xa0\x05\n" +
 	"\x11SubscriberService\x12\xaf\x01\n" +
 	"\x10UpsertSubscriber\x12\".rezify.v1.UpsertSubscriberRequest\x1a#.rezify.v1.UpsertSubscriberResponse\"R\x82\xd3\xe4\x93\x02L:\x01*b\n" +
 	"subscriber\x1a;/v1/environments/{environment_id}/subscribers/{external_id}\x12\xa3\x01\n" +
