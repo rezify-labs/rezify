@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -75,8 +76,8 @@ func TestClassifiesAnswers(t *testing.T) {
 	if r := s.Send(context.Background(), provider.Target{Token: token}, msg); r.Class != provider.Invalid {
 		t.Fatalf("410 Unregistered: %+v", r)
 	}
-	if r := s.Send(context.Background(), provider.Target{Token: "not-hex"}, msg); r.Class != provider.BadRequest {
-		t.Fatalf("a malformed token: %+v", r)
+	if r := s.Send(context.Background(), provider.Target{Token: "not-hex"}, msg); r.Class != provider.Invalid {
+		t.Fatalf("a token that can never be an APNs token: %+v, want invalid", r)
 	}
 	_, busy := fake(t, fakeproviders.Behavior{FailureRate: 1})
 	if r := newSender(t, busy, nil).Send(context.Background(), provider.Target{Token: token}, msg); r.Class != provider.Retryable {
@@ -166,6 +167,7 @@ func TestEnvironmentMismatchDeactivatesNothing(t *testing.T) {
 		"TopicDisallowed":        provider.Credential,
 		"InvalidProviderToken":   provider.Credential,
 		"TooManyRequests":        provider.Retryable,
+		"IdleTimeout":            provider.Retryable,
 	} {
 		code := http.StatusBadRequest
 		switch reason {
@@ -272,5 +274,82 @@ func TestEverySignatureVerifies(t *testing.T) {
 		if !validJWT(jwt, key) {
 			t.Fatalf("signature %d does not verify", i)
 		}
+	}
+}
+
+// Each credential gets its own HTTP/2 connection: Apple refuses tokens of several keys or
+// teams on one connection, which a pool shared by every tenant would mix.
+func TestEachCredentialHasItsOwnConnection(t *testing.T) {
+	var mu sync.Mutex
+	conns := map[string]map[string]bool{} // remote address -> key ids seen on it
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.TrimPrefix(r.Header.Get("authorization"), "bearer "), ".")
+		h, _ := base64.RawURLEncoding.DecodeString(parts[0])
+		mu.Lock()
+		if conns[r.RemoteAddr] == nil {
+			conns[r.RemoteAddr] = map[string]bool{}
+		}
+		conns[r.RemoteAddr][string(h)] = true
+		mu.Unlock()
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	base := srv.Client().Transport.(*http.Transport)
+	factory := New(Options{Endpoint: srv.URL, Transport: base})
+	key := func(id string) []byte {
+		k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		der, _ := x509.MarshalPKCS8PrivateKey(k)
+		b, _ := json.Marshal(Credential{KeyID: id, TeamID: "TEAM" + id[4:], BundleID: "com.example.app",
+			PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))})
+		return b
+	}
+	a, _ := factory(key("AAAA111111"))
+	b, _ := factory(key("BBBB222222"))
+	for range 3 {
+		a.Send(context.Background(), provider.Target{Token: token}, msg)
+		b.Send(context.Background(), provider.Target{Token: token}, msg)
+	}
+	for addr, keys := range conns {
+		if len(keys) > 1 {
+			t.Fatalf("connection %s carried tokens of %d keys", addr, len(keys))
+		}
+	}
+	if len(conns) < 2 {
+		t.Fatalf("%d connections for two credentials, want one each", len(conns))
+	}
+}
+
+// A credential Apple refused is not sent again for a minute.
+func TestRefusedCredentialStopsSending(t *testing.T) {
+	cred, _ := credential(t, false)
+	var n atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"reason":"InvalidProviderToken"}`))
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	s, _ := New(Options{Endpoint: srv.URL, Client: srv.Client()})(cred)
+	for range 50 {
+		if r := s.Send(context.Background(), provider.Target{Token: token}, msg); r.Class != provider.Credential {
+			t.Fatalf("send: %+v", r)
+		}
+	}
+	if n.Load() != 1 {
+		t.Fatalf("%d requests through a refused credential, want 1", n.Load())
+	}
+}
+
+func TestCollapseID(t *testing.T) {
+	cred, _ := credential(t, false)
+	var got http.Request
+	srv := answering(t, nil, http.StatusOK, "", &got, nil)
+	s, _ := New(Options{Endpoint: srv.URL, Client: srv.Client()})(cred)
+	s.Send(context.Background(), provider.Target{Token: token, CollapseID: "notif-1"}, msg)
+	if got.Header.Get("apns-collapse-id") != "notif-1" {
+		t.Fatalf("collapse id %q", got.Header.Get("apns-collapse-id"))
 	}
 }

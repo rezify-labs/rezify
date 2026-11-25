@@ -42,7 +42,8 @@ type Result struct {
 type Target struct {
 	Token         string
 	Platform      string
-	Transactional bool // send with high priority
+	Transactional bool   // send with high priority
+	CollapseID    string // the notification: a copy delivered twice replaces the first
 }
 
 // Sender sends one message to one device. It must be safe for concurrent use and must

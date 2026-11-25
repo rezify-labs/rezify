@@ -46,8 +46,28 @@ const tokenLife = 40 * time.Minute
 // Options configures the sender; tests point it at the fake APNs.
 type Options struct {
 	Endpoint string // overrides the production or sandbox endpoint the credential picks
-	Client   *http.Client
-	Now      func() time.Time
+	// Transport is cloned for each sender (nil: http.DefaultTransport). Each credential
+	// gets its own connections: Apple refuses tokens from several keys or teams on one
+	// HTTP/2 connection, which a shared pool would mix.
+	Transport *http.Transport
+	Client    *http.Client // tests only: one client shared by every sender
+	Now       func() time.Time
+}
+
+// refusedFor is how long a credential Apple refused fails sends without asking again, so
+// a broadcast through a revoked key does not send a million refused requests.
+const refusedFor = time.Minute
+
+// client builds a sender's own HTTP client: its own connection pool, HTTP/2 over TLS,
+// and pings that find a half-open connection instead of waiting out each request.
+func client(base *http.Transport) *http.Client {
+	if base == nil {
+		base = http.DefaultTransport.(*http.Transport) //nolint:forcetypeassert // the standard library's
+	}
+	t := base.Clone()
+	t.ForceAttemptHTTP2 = true
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 10 * time.Second}
+	return &http.Client{Transport: t, Timeout: 10 * time.Second}
 }
 
 // Credential is an APNs token-auth key and the app it sends for.
@@ -99,9 +119,6 @@ func Fingerprint(c Credential) string {
 
 // New returns a factory for APNs senders.
 func New(o Options) provider.Factory {
-	if o.Client == nil {
-		o.Client = &http.Client{Timeout: 10 * time.Second} // HTTP/2 is negotiated over TLS
-	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -117,7 +134,11 @@ func New(o Options) provider.Factory {
 				endpoint = Sandbox
 			}
 		}
-		return &sender{o: o, c: c, key: key, endpoint: endpoint}, nil
+		hc := o.Client
+		if hc == nil {
+			hc = client(o.Transport)
+		}
+		return &sender{o: o, c: c, key: key, endpoint: endpoint, http: hc}, nil
 	}
 }
 
@@ -126,10 +147,12 @@ type sender struct {
 	c        Credential
 	key      *ecdsa.PrivateKey
 	endpoint string
+	http     *http.Client
 
-	mu     sync.Mutex
-	token  string
-	minted time.Time
+	mu      sync.Mutex
+	token   string
+	minted  time.Time
+	refused time.Time
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -197,10 +220,27 @@ func validToken(t string) bool {
 	return err == nil && len(t) >= 64 && len(t) <= 200
 }
 
+func (s *sender) wasRefused() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.o.Now().Sub(s.refused) < refusedFor
+}
+
+func (s *sender) refuse() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refused = s.o.Now()
+}
+
 // Send implements provider.Sender.
 func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message) provider.Result {
 	if !validToken(t.Token) {
-		return provider.Result{Class: provider.BadRequest, Detail: "the device token is not an APNs token"}
+		// Checked here, before Apple: a token that is not hex can never work, whatever
+		// the configuration, so the device is gone.
+		return provider.Result{Class: provider.Invalid, Detail: "the device token is not an APNs token"}
+	}
+	if s.wasRefused() {
+		return provider.Result{Class: provider.Credential, Detail: "Apple refused this credential within the last minute"}
 	}
 	jwt, minted, err := s.providerToken()
 	if err != nil {
@@ -215,7 +255,10 @@ func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message
 	} else {
 		req.Header.Set("apns-priority", "5")
 	}
-	resp, err := s.o.Client.Do(req)
+	if t.CollapseID != "" && len(t.CollapseID) <= 64 {
+		req.Header.Set("apns-collapse-id", t.CollapseID)
+	}
+	resp, err := s.http.Do(req)
 	if err != nil {
 		return provider.Result{Class: provider.Retryable, Detail: "request failed"}
 	}
@@ -238,10 +281,12 @@ func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message
 			return provider.Result{Class: provider.Credential, Detail: detail}
 		}
 		return provider.Result{Class: provider.Retryable, Detail: detail}
-	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 || e.Reason == "IdleTimeout":
 		return provider.Result{Class: provider.Retryable, RetryAfter: retryAfter(resp.Header.Get("Retry-After")), Detail: detail}
-	case resp.StatusCode == http.StatusForbidden || e.Reason == "DeviceTokenNotForTopic" ||
-		e.Reason == "TopicDisallowed" || e.Reason == "BadTopic" || e.Reason == "MissingTopic":
+	case resp.StatusCode == http.StatusForbidden:
+		s.refuse() // the key, team or certificate: every send through it would be refused
+		return provider.Result{Class: provider.Credential, Detail: detail}
+	case e.Reason == "DeviceTokenNotForTopic" || e.Reason == "TopicDisallowed" || e.Reason == "BadTopic" || e.Reason == "MissingTopic":
 		return provider.Result{Class: provider.Credential, Detail: detail}
 	default: // BadDeviceToken included: see the package comment
 		return provider.Result{Class: provider.BadRequest, Detail: detail}
