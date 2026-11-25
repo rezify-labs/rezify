@@ -114,7 +114,9 @@ func (s *Service) Rotate(ctx context.Context, actor string) (int, error) {
 		after := uuid.Nil
 		for {
 			var page []db.ListCredentialsNeedingRewrapRow
+			pageDone, pageFailed := 0, 0 // counted only once the page's transaction commits
 			err := s.st.InEnv(ctx, env, func(q *db.Queries) error {
+				pageDone, pageFailed = 0, 0
 				var err error
 				page, err = q.ListCredentialsNeedingRewrap(ctx, db.ListCredentialsNeedingRewrapParams{
 					EnvID: env, CurrentVersion: current, AfterID: after, Limit: 100,
@@ -125,40 +127,39 @@ func (s *Service) Rotate(ctx context.Context, actor string) (int, error) {
 				for _, c := range page {
 					sealed, changed, err := s.keys.Rewrap(c.Sealed, aad(env, c.Provider))
 					if err != nil {
-						failed++
+						pageFailed++
 						continue
 					}
 					if !changed {
 						continue
 					}
 					n, err := q.RewrapProviderCredential(ctx, db.RewrapProviderCredentialParams{
-						ID: c.ID, Sealed: sealed, KeyVersion: current, OldVersion: c.KeyVersion,
+						ID: c.ID, Sealed: sealed, KeyVersion: current, OldSealed: c.Sealed,
 					})
 					if err != nil {
 						return err
 					}
-					total += int(n)
+					pageDone += int(n)
 				}
-				return nil
+				if pageDone == 0 {
+					return nil
+				}
+				// Audited in the same transaction as the change it records.
+				meta, _ := json.Marshal(map[string]any{"rewrapped": pageDone, "to_version": current})
+				return q.AppendAudit(ctx, db.AppendAuditParams{
+					ID: uuid.Must(uuid.NewV7()), ActorType: "system", ActorID: actor,
+					Action: "master_key.rotated", Target: "master_key", EnvID: &env, Meta: meta,
+				})
 			})
 			if err != nil {
 				return total, err
 			}
+			total += pageDone
+			failed += pageFailed
 			if len(page) < 100 {
 				break
 			}
 			after = page[len(page)-1].ID
-		}
-	}
-	if total > 0 {
-		meta, _ := json.Marshal(map[string]any{"rewrapped": total, "to_version": current})
-		if err := s.st.Admin(ctx, func(q *db.Queries) error {
-			return q.AppendAudit(ctx, db.AppendAuditParams{
-				ID: uuid.Must(uuid.NewV7()), ActorType: "member", ActorID: actor,
-				Action: "master_key.rotated", Target: "master_key", Meta: meta,
-			})
-		}); err != nil {
-			return total, err
 		}
 	}
 	if failed > 0 {

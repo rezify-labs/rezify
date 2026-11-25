@@ -90,6 +90,7 @@ func TestBlobCopiedToAnotherEnvironmentDoesNotOpen(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { removeCredential(t, prod, "fcm") })
 	if _, err := s.Load(ctx, prod, "fcm"); !errors.Is(err, secrets.ErrDecrypt) {
 		t.Fatalf("copied blob: err = %v, want ErrDecrypt", err)
 	}
@@ -108,13 +109,12 @@ func TestRotateMovesEverySecretToTheNewKey(t *testing.T) {
 		}
 	}
 	during := New(st, ring(t, "2:"+newKey+",1:"+oldKey))
-	// The shared database may hold deliberately broken rows from other tests, so
-	// ErrIncomplete is allowed here; TestBrokenCredentialDoesNotBlockRotation covers it.
+	// Tests that plant broken rows remove them, so a clean run must report no failures.
 	n, err := during.Rotate(ctx, "test")
-	if (err != nil && !errors.Is(err, ErrIncomplete)) || n < 4 {
-		t.Fatalf("Rotate = %d, %v; want at least this test's 4 secrets", n, err)
+	if err != nil || n < 4 {
+		t.Fatalf("Rotate = %d, %v; want at least this test's 4 secrets and no error", n, err)
 	}
-	if n, err := during.Rotate(ctx, "test"); (err != nil && !errors.Is(err, ErrIncomplete)) || n != 0 {
+	if n, err := during.Rotate(ctx, "test"); err != nil || n != 0 {
 		t.Fatalf("second Rotate = %d, %v; want 0", n, err)
 	}
 	after := New(st, ring(t, "2:"+newKey)) // the old key is retired
@@ -169,6 +169,7 @@ func TestBrokenCredentialDoesNotBlockRotation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { removeCredential(t, prod, "apns") })
 	_, err := New(st, ring(t, "2:"+newKey+",1:"+oldKey)).Rotate(ctx, "test")
 	if !errors.Is(err, ErrIncomplete) {
 		t.Fatalf("err = %v, want ErrIncomplete", err)
@@ -180,4 +181,90 @@ func TestBrokenCredentialDoesNotBlockRotation(t *testing.T) {
 	if err != nil || string(got) != "good" {
 		t.Fatalf("the good credential was not rotated: %q, %v", got, err)
 	}
+}
+
+// removeCredential deletes a deliberately broken row so it cannot affect other tests.
+func removeCredential(t *testing.T, env uuid.UUID, provider string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := storetest.Get(t).InEnv(ctx, env, func(q *db.Queries) error {
+		_, err := q.DeleteProviderCredential(ctx, db.DeleteProviderCredentialParams{EnvID: env, Provider: provider})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Security review finding: rotation read a blob, an instance still on the old key list
+// saved a replacement under the same version, and rotation then wrote the old secret back.
+func TestRewrapNeverOverwritesANewerSave(t *testing.T) {
+	st := storetest.Get(t)
+	ctx := context.Background()
+	dev, _ := storetest.NewEnvs(t, st)
+	staleInstance := New(st, ring(t, "1:"+oldKey))
+	if err := staleInstance.Save(ctx, dev, "fcm", []byte("OLD-COMPROMISED"), "fp1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	var read db.ProviderCredential
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		var err error
+		read, err = q.GetProviderCredential(ctx, db.GetProviderCredentialParams{EnvID: dev, Provider: "fcm"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Rotation has read and re-wrapped the old blob; meanwhile the stale instance saves.
+	rotating := ring(t, "2:"+newKey+",1:"+oldKey)
+	rewrapped, _, err := rotating.Rewrap(read.Sealed, aad(dev, "fcm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staleInstance.Save(ctx, dev, "fcm", []byte("NEW-REPLACEMENT"), "fp2", "test"); err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		n, err = q.RewrapProviderCredential(ctx, db.RewrapProviderCredentialParams{
+			ID: read.ID, Sealed: rewrapped, KeyVersion: 2, OldSealed: read.Sealed,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("rotation overwrote a newer save")
+	}
+	got, err := New(st, rotating).Load(ctx, dev, "fcm")
+	if err != nil || string(got) != "NEW-REPLACEMENT" {
+		t.Fatalf("Load = %q, %v; want the replacement", got, err)
+	}
+}
+
+func TestRotationIsAuditedAsSystem(t *testing.T) {
+	st := storetest.Get(t)
+	ctx := context.Background()
+	dev, _ := storetest.NewEnvs(t, st)
+	if err := New(st, ring(t, "1:"+oldKey)).Save(ctx, dev, "webpush", []byte("vapid"), "fp", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(st, ring(t, "2:"+newKey+",1:"+oldKey)).Rotate(ctx, "cli"); err != nil {
+		t.Fatal(err)
+	}
+	var entries []db.AuditLog
+	if err := st.Admin(ctx, func(q *db.Queries) error {
+		var err error
+		entries, err = q.ListAuditByTarget(ctx, "master_key")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.EnvID != nil && *e.EnvID == dev {
+			if e.ActorType != "system" || e.ActorID != "cli" {
+				t.Fatalf("rotation audited as %s/%s, want system/cli", e.ActorType, e.ActorID)
+			}
+			return
+		}
+	}
+	t.Fatal("no rotation audit entry for this environment")
 }

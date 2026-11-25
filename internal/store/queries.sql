@@ -87,8 +87,14 @@ ORDER BY id
 LIMIT $2;
 
 -- name: RewrapProviderCredential :execrows
+-- Compare-and-swap on the exact blob that was read: a Save in between (even one sealed
+-- under the same key version by an instance not yet restarted) must win, or rotation
+-- would silently bring back a credential that was just replaced.
 UPDATE provider_credentials SET sealed = $2, key_version = $3, updated_at = now()
-WHERE id = $1 AND key_version = @old_version::integer;
+WHERE id = $1 AND sealed = @old_sealed::bytea;
+
+-- name: DeleteProviderCredential :execrows
+DELETE FROM provider_credentials WHERE env_id = $1 AND provider = $2;
 
 -- name: AppendAudit :exec
 INSERT INTO audit_log (id, actor_type, actor_id, action, target, env_id, ip, meta)

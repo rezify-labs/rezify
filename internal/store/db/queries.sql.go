@@ -172,6 +172,23 @@ func (q *Queries) DeactivateDevice(ctx context.Context, arg DeactivateDevicePara
 	return result.RowsAffected(), nil
 }
 
+const deleteProviderCredential = `-- name: DeleteProviderCredential :execrows
+DELETE FROM provider_credentials WHERE env_id = $1 AND provider = $2
+`
+
+type DeleteProviderCredentialParams struct {
+	EnvID    uuid.UUID
+	Provider string
+}
+
+func (q *Queries) DeleteProviderCredential(ctx context.Context, arg DeleteProviderCredentialParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteProviderCredential, arg.EnvID, arg.Provider)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
 SELECT id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at, revoked_at, last_used_at, created_at FROM api_keys WHERE key_hash = $1
 `
@@ -462,22 +479,25 @@ func (q *Queries) RevokeAPIKey(ctx context.Context, id uuid.UUID) (int64, error)
 
 const rewrapProviderCredential = `-- name: RewrapProviderCredential :execrows
 UPDATE provider_credentials SET sealed = $2, key_version = $3, updated_at = now()
-WHERE id = $1 AND key_version = $4::integer
+WHERE id = $1 AND sealed = $4::bytea
 `
 
 type RewrapProviderCredentialParams struct {
 	ID         uuid.UUID
 	Sealed     []byte
 	KeyVersion int32
-	OldVersion int32
+	OldSealed  []byte
 }
 
+// Compare-and-swap on the exact blob that was read: a Save in between (even one sealed
+// under the same key version by an instance not yet restarted) must win, or rotation
+// would silently bring back a credential that was just replaced.
 func (q *Queries) RewrapProviderCredential(ctx context.Context, arg RewrapProviderCredentialParams) (int64, error) {
 	result, err := q.db.Exec(ctx, rewrapProviderCredential,
 		arg.ID,
 		arg.Sealed,
 		arg.KeyVersion,
-		arg.OldVersion,
+		arg.OldSealed,
 	)
 	if err != nil {
 		return 0, err
