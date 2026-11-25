@@ -146,3 +146,49 @@ func TestAdminSetAPNsCredential(t *testing.T) {
 		t.Fatalf("output: %q", out.String())
 	}
 }
+
+func TestAdminGenerateAndSetVAPID(t *testing.T) {
+	st := storetest.Get(t)
+	key := secrets.GenerateKey()
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", storetest.URL(t))
+	t.Setenv("REZIFY_MASTER_KEYS", "1:"+key)
+	dev, _ := storetest.NewEnvs(t, st)
+	file := filepath.Join(t.TempDir(), "vapid.json")
+	var out bytes.Buffer
+	if err := Run(context.Background(), []string{"admin", "generate-vapid", "mailto:ops@example.com", file}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(file) //nolint:gosec // the test's own file
+	var c struct {
+		PublicKey  string `json:"public_key"`
+		PrivateKey string `json:"private_key"`
+	}
+	_ = json.Unmarshal(raw, &c)
+	if c.PrivateKey == "" || strings.Contains(out.String(), c.PrivateKey) || !strings.Contains(out.String(), c.PublicKey) {
+		t.Fatalf("output must show the public key and never the private one: %q", out.String())
+	}
+	if fi, _ := os.Stat(file); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode %v, want 0600", fi.Mode().Perm())
+	}
+	if err := Run(context.Background(), []string{"admin", "generate-vapid", "mailto:ops@example.com", file}, io.Discard, io.Discard); err == nil {
+		t.Fatal("overwrote an existing key file")
+	}
+	if after, _ := os.ReadFile(file); !bytes.Equal(after, raw) { //nolint:gosec // the test's own file
+		t.Fatal("the existing key file changed")
+	}
+	if err := Run(context.Background(), []string{"admin", "generate-vapid", "ops@example.com", filepath.Join(t.TempDir(), "x.json")}, io.Discard, io.Discard); err == nil {
+		t.Fatal("generated a key with a subject that is not a URL")
+	}
+	out.Reset()
+	if err := Run(context.Background(), []string{"admin", "set-credential", dev.String(), "webpush", file}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), c.PublicKey) || strings.Contains(out.String(), c.PrivateKey) {
+		t.Fatalf("output: %q", out.String())
+	}
+	ring, _ := secrets.ParseKeyRing("1:" + key)
+	if got, err := credentials.New(st, ring).Load(context.Background(), dev, "webpush"); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("stored credential differs: %v", err)
+	}
+}

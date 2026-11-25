@@ -20,6 +20,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/idv"
 	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
+	"github.com/rezify-labs/rezify/internal/provider/webpush"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 )
@@ -33,6 +34,8 @@ const adminUsage = `usage:
   rezify admin idv-required ENVIRONMENT_ID true|false   (development environments only)
   rezify admin set-credential ENVIRONMENT_ID fcm SERVICE_ACCOUNT_JSON_FILE
   rezify admin set-credential ENVIRONMENT_ID apns APNS_KEY_JSON_FILE   ({"key_id","team_id","bundle_id","private_key","sandbox"})
+  rezify admin generate-vapid SUBJECT FILE   (SUBJECT: mailto:you@example.com or https://example.com; FILE: new, 0600)
+  rezify admin set-credential ENVIRONMENT_ID webpush VAPID_JSON_FILE
 
 Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.ScopeSubscribersRead + ", " +
 	auth.ScopeTemplatesWrite + ", " + auth.ScopeAnalyticsRead
@@ -42,6 +45,12 @@ Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.Sco
 func admin(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) < 2 {
 		return errors.New(adminUsage)
+	}
+	if args[0] == "generate-vapid" {
+		if len(args) != 3 {
+			return errors.New(adminUsage)
+		}
+		return generateVAPID(args[1], args[2], stdout)
 	}
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
@@ -168,7 +177,7 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		parse, ok := credentialParsers[args[2]]
 		if !ok {
-			return errors.New("only fcm and apns credentials can be set in this build")
+			return errors.New("only fcm, apns and webpush credentials can be set in this build")
 		}
 		if cfg.MasterKeys == nil {
 			return errors.New("set-credential seals the credential: it needs REZIFY_MASTER_KEYS (or REZIFY_MASTER_KEYS_FILE)")
@@ -212,6 +221,35 @@ var credentialParsers = map[string]func([]byte) (string, error){
 		c, _, err := apns.Parse(b)
 		return apns.Fingerprint(c), err
 	},
+	"webpush": func(b []byte) (string, error) {
+		c, _, err := webpush.ParseCredential(b)
+		return webpush.Fingerprint(c), err
+	},
+}
+
+// generateVAPID writes a new VAPID key pair to a new file, readable only by its owner,
+// and prints the public key: the private key never reaches the terminal.
+func generateVAPID(subject, path string, stdout io.Writer) error {
+	c, err := webpush.Generate(subject)
+	if err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(c, "", "  ")                               //nolint:gosec // the key file itself, written only to a new 0600 file
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the operator names the file
+	if err != nil {
+		return errors.New("the file cannot be created (it must not exist yet)")
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		_ = f.Close()
+		return errors.New("the file cannot be written")
+	}
+	if err := f.Close(); err != nil {
+		return errors.New("the file cannot be written")
+	}
+	_, err = fmt.Fprintf(stdout, "VAPID key written to %s\n\npublic key (the web apps' applicationServerKey):\n%s\n\n"+
+		"Save it with: rezify admin set-credential ENVIRONMENT_ID webpush %s\n"+
+		"Changing the key later means every browser subscribes again.\n", path, c.PublicKey, path)
+	return err
 }
 
 func environmentExists(ctx context.Context, st *store.Store, env uuid.UUID) error {

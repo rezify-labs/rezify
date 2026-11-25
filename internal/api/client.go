@@ -317,7 +317,8 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 	if !providerPlatforms[provider][platform] {
 		return nil, invalid("provider cannot deliver to this platform")
 	}
-	if err := validToken(req.GetToken()); err != nil {
+	token, err := deviceToken(provider, req.GetToken())
+	if err != nil {
 		return nil, err
 	}
 	if len(req.GetAppVersion()) > 64 || len(req.GetManufacturer()) > 64 || hasNUL(req.GetAppVersion()) || hasNUL(req.GetManufacturer()) {
@@ -327,7 +328,7 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 	if err != nil {
 		return nil, err
 	}
-	if err := c.deviceLimit(ctx, who.env, providerNames[provider], req.GetToken()); err != nil {
+	if err := c.deviceLimit(ctx, who.env, providerNames[provider], token); err != nil {
 		return nil, err
 	}
 	env := who.env
@@ -335,7 +336,7 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 		if who.subscriber == "" {
 			_, err := q.UpsertAnonymousDevice(ctx, db.UpsertAnonymousDeviceParams{
 				ID: uuid.Must(uuid.NewV7()), EnvID: env, Platform: platformNames[platform], Provider: providerNames[provider],
-				Token: req.GetToken(), AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()), InstallationID: inst,
+				Token: token, AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()), InstallationID: inst,
 			})
 			if errors.Is(err, pgx.ErrNoRows) { // the token is a logged-in user's: left alone
 				return nil
@@ -350,7 +351,7 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 		}
 		if _, err = q.UpsertDevice(ctx, db.UpsertDeviceParams{
 			ID: uuid.Must(uuid.NewV7()), EnvID: env, SubscriberID: &sub.ID,
-			Platform: platformNames[platform], Provider: providerNames[provider], Token: req.GetToken(),
+			Platform: platformNames[platform], Provider: providerNames[provider], Token: token,
 			AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()), InstallationID: inst,
 		}); err != nil {
 			return err
@@ -374,19 +375,20 @@ func (c *clientDevices) DeactivateDevice(ctx context.Context, req *rezifyv1.Clie
 	if !ok {
 		return nil, invalid("provider is required")
 	}
-	if err := validToken(req.GetToken()); err != nil {
+	token, err := storedToken(req.GetProvider(), req.GetToken())
+	if err != nil {
 		return nil, err
 	}
-	if err := c.deviceLimit(ctx, who.env, name, req.GetToken()); err != nil {
+	if err := c.deviceLimit(ctx, who.env, name, token); err != nil {
 		return nil, err
 	}
 	err = c.subs.st.InEnv(ctx, who.env, func(q *db.Queries) error {
 		if who.subscriber == "" {
-			_, err := q.DeactivateAnonymousDevice(ctx, db.DeactivateAnonymousDeviceParams{EnvID: who.env, Provider: name, Token: req.GetToken()})
+			_, err := q.DeactivateAnonymousDevice(ctx, db.DeactivateAnonymousDeviceParams{EnvID: who.env, Provider: name, Token: token})
 			return err
 		}
 		_, err := q.DeactivateSubscriberDevice(ctx, db.DeactivateSubscriberDeviceParams{
-			EnvID: who.env, Provider: name, Token: req.GetToken(), ExternalID: who.subscriber,
+			EnvID: who.env, Provider: name, Token: token, ExternalID: who.subscriber,
 		})
 		return err
 	})

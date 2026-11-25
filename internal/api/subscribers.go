@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
+	"github.com/rezify-labs/rezify/internal/provider/webpush"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 )
@@ -182,6 +183,38 @@ func validToken(token string) error {
 	return nil
 }
 
+// deviceToken checks a token being registered and returns the form it is stored in. A
+// web push token is a subscription naming the URL Rezify will send to, so it must be on
+// a known push service; it is stored in one canonical form so the same subscription is
+// one device.
+func deviceToken(provider rezifyv1.Provider, token string) (string, error) {
+	if err := validToken(token); err != nil {
+		return "", err
+	}
+	if provider != rezifyv1.Provider_PROVIDER_WEBPUSH {
+		return token, nil
+	}
+	n, err := webpush.Normalize(token)
+	if err != nil {
+		return "", invalid("a web push token must be the browser's push subscription JSON, with an https endpoint on a known push service")
+	}
+	return n, nil
+}
+
+// storedToken finds the stored form of a token being deactivated. A web push
+// subscription that no longer passes the checks is still looked up, as given.
+func storedToken(provider rezifyv1.Provider, token string) (string, error) {
+	if err := validToken(token); err != nil {
+		return "", err
+	}
+	if provider == rezifyv1.Provider_PROVIDER_WEBPUSH {
+		if n, err := webpush.Normalize(token); err == nil {
+			return n, nil
+		}
+	}
+	return token, nil
+}
+
 func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.RegisterDeviceRequest) (*rezifyv1.RegisterDeviceResponse, error) {
 	env, err := environment(ctx, req.GetEnvironmentId())
 	if err != nil {
@@ -191,7 +224,8 @@ func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.Register
 	if !providerPlatforms[provider][platform] {
 		return nil, invalid("provider cannot deliver to this platform")
 	}
-	if err := validToken(req.GetToken()); err != nil {
+	token, err := deviceToken(provider, req.GetToken())
+	if err != nil {
 		return nil, err
 	}
 	if ext := req.GetSubscriberExternalId(); ext != "" {
@@ -220,7 +254,7 @@ func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.Register
 		}
 		row, err = q.UpsertDevice(ctx, db.UpsertDeviceParams{
 			ID: uuid.Must(uuid.NewV7()), EnvID: env, SubscriberID: subID,
-			Platform: platformNames[platform], Provider: providerNames[provider], Token: req.GetToken(),
+			Platform: platformNames[platform], Provider: providerNames[provider], Token: token,
 			AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()), InstallationID: inst,
 		})
 		if err != nil || subID == nil {
@@ -248,12 +282,13 @@ func (s *subscribers) DeactivateDevice(ctx context.Context, req *rezifyv1.Deacti
 	if !ok {
 		return nil, invalid("provider is required")
 	}
-	if err := validToken(req.GetToken()); err != nil {
+	token, err := storedToken(req.GetProvider(), req.GetToken())
+	if err != nil {
 		return nil, err
 	}
 	var n int64
 	err = s.st.InEnv(ctx, env, func(q *db.Queries) error {
-		n, err = q.DeactivateDevice(ctx, db.DeactivateDeviceParams{EnvID: env, Provider: name, Token: req.GetToken()})
+		n, err = q.DeactivateDevice(ctx, db.DeactivateDeviceParams{EnvID: env, Provider: name, Token: token})
 		return err
 	})
 	if err != nil {

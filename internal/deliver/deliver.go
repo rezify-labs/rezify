@@ -354,7 +354,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 	var retry []pipeline.DeliveryDevice
 	var wait time.Duration
 	var handedKeys []string
-	credentialRefused := ""
+	credentialRefused, refusals := "", 0
 	badRequests, badDetail := 0, "" // a provider refusing most of a job's messages is a setup problem
 	sem := make(chan struct{}, w.o.SendConcurrency)
 	var wg sync.WaitGroup
@@ -413,6 +413,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 				switch r.Class { //nolint:exhaustive // only these two are reported
 				case provider.Credential:
 					credentialRefused = r.Detail
+					refusals++
 				case provider.BadRequest:
 					badRequests++
 					badDetail = r.Detail
@@ -436,7 +437,9 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 		}()
 	}
 	wg.Wait()
-	if credentialRefused != "" {
+	// A web push subscription made with another key is refused alone, and anyone can
+	// register one: only most of a job refused points at the environment's credential.
+	if refusals > 0 && refusals*2 >= len(devices) {
 		log.Error("deliver: the provider refused this environment's credential", "detail", credentialRefused)
 	}
 	// One bad request is a bad message or token; most of a job's sends refused usually
