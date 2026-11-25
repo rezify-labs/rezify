@@ -31,6 +31,10 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_MASTER_KEYS` / `REZIFY_MASTER_KEYS_FILE` | | `version:base64key[,…]`, current first; never both |
 | `REZIFY_SHUTDOWN_TIMEOUT` | `30s` | Grace period for in-flight requests on SIGTERM |
 | `REZIFY_TLS_*` | | See 1.6 |
+| `REZIFY_TRUSTED_PROXIES` | | Proxies whose `X-Forwarded-For` is believed (IPs or CIDRs, or `none`); required with `REZIFY_TLS_BEHIND_PROXY=true`. See 1.10 |
+| `REZIFY_RATE_LIMIT_PER_IP` | `2000,4000` | `RATE,BURST` or `off`. See 1.10 |
+| `REZIFY_RATE_LIMIT_AUTH_FAILURES` | `2,20` | `RATE,BURST` or `off`. See 1.10 |
+| `REZIFY_RATE_LIMIT_PER_KEY` | `1000,2000` | `RATE,BURST` or `off`. See 1.10 |
 
 ### 1.2 Roles and process layout ✅ (api only) / 📋 (others)
 `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`). Only `api` runs today; the others log "not built yet". Code: `internal/cli/roles.go`, `serve.go`. Spec section 4.
@@ -62,7 +66,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - `revoke-key ID` revokes a key.
 - All of these are audited. Code: `internal/cli/admin.go`.
 
-### 1.6 TLS 🚧 (branch `feat/tls`)
+### 1.6 TLS ✅
 `REZIFY_TLS_MODE`:
 
 | Mode | Needs |
@@ -74,7 +78,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Policy:** TLS 1.2+ (1.3 preferred) and AEAD ciphers only on 1.2. HTTP/2 is negotiated through ALPN, which gRPC needs.
 - **HSTS:** `max-age=63072000`, without `includeSubDomains`.
 - **ACME limits:** handshakes for unknown names are refused before any certificate or database work. Entries that cannot be opened are re-issued. Instances that start at the same moment each order once. With more than about 3 instances, terminate TLS at the load balancer to stay inside the CA's rate limits.
-- **Container image:** sets `REZIFY_HTTP_ADDR=:8080` and refuses to start until TLS or a proxy is declared.
+- **Container image:** sets `REZIFY_HTTP_ADDR=:8080` and refuses to start until TLS or a proxy (with `REZIFY_TRUSTED_PROXIES`) is declared.
 - **Code:** `internal/tlsserve`, `internal/config` (`loadTLS`), `internal/cli/serve.go` (`tlsConfig`), `migrations/00005_tls_cache.sql`.
 
 ### 1.7 Health and readiness ✅
@@ -95,13 +99,29 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Files:** `.goreleaser.yaml`, `Dockerfile`, `.github/workflows/release.yml`.
 - **Verifying a release:** `SECURITY.md`.
 
+### 1.10 Rate limits and client addresses 🚧 (branch `feat/phase-1.5b-rate-limits`)
+- **Three limits:**
+  - per client address, before authentication;
+  - failed authentications per address, charged only on failure and checked before the key is looked up;
+  - per API key.
+- **Refusals:** HTTP 429 / `ResourceExhausted` with `Retry-After` in whole seconds, over REST and gRPC alike.
+- **Redis:** with Redis configured, limits are shared by every instance on Redis's clock. If Redis fails, each instance falls back to its own memory budget instead of switching limits off.
+- **IPv6:** limited per /64.
+- **Behind a proxy:** `REZIFY_TRUSTED_PROXIES`. `X-Forwarded-For` is read right to left; only `X-Forwarded-For` is supported, not `Forwarded`.
+- **To document:**
+  - a misconfigured service exhausting the failed-login allowance also blocks good keys from the same address;
+  - N instances without Redis allow N times the limit.
+- **Load test (1.8):** each call costs up to three Redis round trips (address, failed logins, key). Measure them at 50k rps, and consider merging the first two into one script.
+- **Guide:** `docs/operations/rate-limits.md`.
+- **Code:** `internal/ratelimit`, `internal/clientip`, `internal/api/api.go` (`authenticate`), `internal/cli/serve.go` (`rateLimiter`).
+
 ## 2. API reference
 
 ### 2.1 Protocols and contract ✅
 - **Contract:** `proto/rezify/v1` is the source of truth.
 - **Protocols:** one port serves REST (`/v1/...`, through Vanguard), gRPC, gRPC-Web and Connect (`/rezify.v1.<Service>/<Method>`).
 - **Generated OpenAPI:** `openapi/gen/`.
-- **Errors:** the `google.rpc.Status` shape `{code, message, details}`. HTTP mapping: 401 Unauthenticated, 403 PermissionDenied, 400 InvalidArgument, 404 NotFound, 429 ResourceExhausted (body too large).
+- **Errors:** the `google.rpc.Status` shape `{code, message, details}`. HTTP mapping: 401 Unauthenticated, 403 PermissionDenied, 400 InvalidArgument, 404 NotFound, 429 ResourceExhausted (body too large, or a rate limit with `Retry-After`).
 - **Decision record:** `docs/spikes/2026-11-25-api-contract.md`.
 
 ### 2.2 Authentication and scopes ✅
@@ -123,7 +143,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - Code: `internal/api/subscribers.go`.
 
 ### 2.4 Client SDK access 📋 (1.5b)
-Public environment keys (`pk_live_` / `pk_test_`, already generated) plus identity verification (HMAC or JWT), and per-key rate limits.
+Public environment keys (`pk_live_` / `pk_test_`, already generated) plus identity verification (HMAC or JWT), with per-address and per-device rate limits on top of 1.10.
 
 ### 2.5 Sending notifications 📋 (1.6–1.7)
 Trigger API, workflows, fan-out, FCM/APNs/Web Push delivery, retries, token cleanup.
@@ -140,7 +160,8 @@ Design: spec section 4.1.
 | Envelope encryption: per-secret data keys, versioned master keys, AAD per row, compare-and-swap rotation | ✅ | `internal/secrets`, `internal/credentials` |
 | API keys: SHA-256 only, display prefix, uniform failures, bad-key cache, throttled `last_used_at` | ✅ | `internal/auth` |
 | Input limits and error hygiene: no ids or input echoed; NUL bytes, body sizes, attribute limits | ✅ | `internal/api` |
-| TLS policy, HSTS, refusal of plain HTTP on public addresses | 🚧 | `internal/tlsserve` |
+| TLS policy, HSTS, refusal of plain HTTP on public addresses | ✅ | `internal/tlsserve` |
+| Rate limits (address, failed logins, key); spoof-resistant client addresses behind trusted proxies | 🚧 | `internal/ratelimit`, `internal/clientip`, `docs/operations/rate-limits.md` |
 | Supply chain: SHA-pinned actions, 14-day cooldown (security fixes excepted), signed releases, SBOM, govulncheck | ✅ | `.github/`, `CONTRIBUTING.md` |
 | Independent security reviews and their findings | ✅ | each phase plan in `docs/plans/` |
 
@@ -149,6 +170,7 @@ Design: spec section 4.1.
 | Topic | Status | Where |
 |---|---|---|
 | Overall design, roles, data model, scalability targets | ✅ design | `docs/specs/2026-11-25-rezify-core-design.md` |
+| Rate limiter contract (memory, Redis Lua GCRA, Redis-with-fallback) | 🚧 | `internal/ratelimit/ratelimittest` |
 | Queue contract (21 cases), memory driver, Redis Streams driver (Lua fetch, per-delivery deadlines) | ✅ | `internal/queue`, `docs/plans/2026-11-25-phase-1.2-redis-queue.md` |
 | Store: goose migrations, sqlc queries, `InEnv`/`Admin` | ✅ | `internal/store`, `make sqlc-generate` |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
