@@ -334,7 +334,7 @@ ORDER BY id;
 -- name: ListActiveDeviceRefsPage :many
 -- A batch's active devices without their tokens, one page at a time in (subscriber, id)
 -- order, so a subscriber with very many devices cannot make one batch load them all.
-SELECT id, subscriber_id, provider, installation_id FROM devices
+SELECT id, subscriber_id, provider, installation_id, last_seen_at FROM devices
 WHERE env_id = @env_id::uuid AND subscriber_id = ANY(@subscriber_ids::uuid[]) AND active
   AND (subscriber_id, id) > (@after_subscriber::uuid, @after_id::uuid)
 ORDER BY subscriber_id, id

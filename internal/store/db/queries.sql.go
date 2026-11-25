@@ -984,7 +984,7 @@ func (q *Queries) LastSubscriberID(ctx context.Context, envID uuid.UUID) (uuid.U
 }
 
 const listActiveDeviceRefsPage = `-- name: ListActiveDeviceRefsPage :many
-SELECT id, subscriber_id, provider, installation_id FROM devices
+SELECT id, subscriber_id, provider, installation_id, last_seen_at FROM devices
 WHERE env_id = $1::uuid AND subscriber_id = ANY($2::uuid[]) AND active
   AND (subscriber_id, id) > ($3::uuid, $4::uuid)
 ORDER BY subscriber_id, id
@@ -1004,6 +1004,7 @@ type ListActiveDeviceRefsPageRow struct {
 	SubscriberID   *uuid.UUID
 	Provider       string
 	InstallationID *string
+	LastSeenAt     time.Time
 }
 
 // A batch's active devices without their tokens, one page at a time in (subscriber, id)
@@ -1028,6 +1029,7 @@ func (q *Queries) ListActiveDeviceRefsPage(ctx context.Context, arg ListActiveDe
 			&i.SubscriberID,
 			&i.Provider,
 			&i.InstallationID,
+			&i.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}
