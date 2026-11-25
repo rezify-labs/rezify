@@ -13,6 +13,7 @@ import (
 const usage = `Usage: rezify <command> [flags]
 
 Commands:
+  serve     Run Rezify roles (flag: --roles, default all)
   version   Print the build version
   help      Show this help
 `
@@ -20,18 +21,20 @@ Commands:
 // Run executes one rezify command and returns when it finishes or ctx is cancelled.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage)
 		return errors.New("no command given")
 	}
 	switch args[0] {
 	case "version":
-		fmt.Fprintln(stdout, "rezify", buildinfo.String())
-		return nil
+		_, err := fmt.Fprintln(stdout, "rezify", buildinfo.String())
+		return err
+	case "serve":
+		return serve(ctx, args[1:], stderr)
 	case "help", "-h", "--help":
-		fmt.Fprint(stdout, usage)
-		return nil
+		_, err := fmt.Fprint(stdout, usage)
+		return err
 	default:
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
