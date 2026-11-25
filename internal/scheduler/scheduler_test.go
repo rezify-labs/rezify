@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -115,22 +116,46 @@ func TestSweepKeepsRowsWhileTheQueueIsDown(t *testing.T) {
 func TestOnlyOneLeader(t *testing.T) {
 	st := storetest.Get(t)
 	ctx := context.Background()
-	a, ok, err := st.TryLead(ctx, LockKey)
-	if err != nil || !ok {
-		t.Fatalf("first TryLead = %v, %v", ok, err)
+	q := memqueue.New()
+	var logs [2]syncLog
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = Run(ctx, Options{Store: st, Queue: q, Log: slog.New(slog.NewTextHandler(&logs[i], nil)), SweepEvery: 20 * time.Millisecond, RetryLeadEvery: 20 * time.Millisecond})
+		}()
 	}
-	if !a.Alive(ctx) {
-		t.Fatal("a fresh leader is not alive")
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	wg.Wait()
+	leaders := 0
+	for i := range logs {
+		if strings.Contains(logs[i].String(), "scheduler: leading") {
+			leaders++
+		}
 	}
-	if _, ok, _ := st.TryLead(ctx, LockKey); ok {
-		t.Fatal("a second instance became leader")
+	if leaders != 1 {
+		t.Fatalf("%d of 2 schedulers led at once, want 1", leaders)
 	}
-	a.Release(ctx)
-	b, ok, err := st.TryLead(ctx, LockKey)
-	if err != nil || !ok {
-		t.Fatalf("TryLead after release = %v, %v", ok, err)
-	}
-	b.Release(ctx)
+}
+
+type syncLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncLog) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncLog) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // The end-to-end promise of spec 5.1: a notification accepted while the queue was down
@@ -156,21 +181,23 @@ func TestRunQueuesWhatTheAPICouldNot(t *testing.T) {
 	if _, ok := drain(t, q)[id]; !ok {
 		t.Fatal("the scheduler never queued the plan job")
 	}
-	// Leadership was released on shutdown.
-	l, ok, _ := st.TryLead(context.Background(), LockKey)
-	if !ok {
+	// Leadership was released on shutdown, so another instance need not wait for expiry.
+	probe := st.NewLease(LeaseName, time.Minute)
+	if ok, _ := probe.Acquire(context.Background()); !ok {
 		t.Fatal("leadership was not released when Run returned")
 	}
-	l.Release(context.Background())
+	_ = probe.Release(context.Background())
+
 }
 
 func TestMaintainPrunesOldIdempotencyKeys(t *testing.T) {
 	st := storetest.Get(t)
 	dev, _ := storetest.NewEnvs(t, st)
+	svc := storetest.NewService(t, st)
 	ctx := context.Background()
 	claim := func(key string) {
 		if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
-			_, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{EnvID: dev, IdempotencyKey: key, NotificationID: uuid.Must(uuid.NewV7())})
+			_, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{EnvID: dev, ServiceID: svc, IdempotencyKey: key, NotificationID: uuid.Must(uuid.NewV7())})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -180,7 +207,7 @@ func TestMaintainPrunesOldIdempotencyKeys(t *testing.T) {
 	held := func() bool {
 		var err error
 		_ = st.InEnv(ctx, dev, func(q *db.Queries) error {
-			_, err = q.GetIdempotentNotificationID(ctx, db.GetIdempotentNotificationIDParams{EnvID: dev, IdempotencyKey: "k1"})
+			_, err = q.GetIdempotentNotificationID(ctx, db.GetIdempotentNotificationIDParams{EnvID: dev, ServiceID: svc, IdempotencyKey: "k1"})
 			return nil
 		})
 		return err == nil
@@ -192,4 +219,3 @@ func TestMaintainPrunesOldIdempotencyKeys(t *testing.T) {
 		t.Fatalf("a key older than 24h was kept: %v", err)
 	}
 }
-
