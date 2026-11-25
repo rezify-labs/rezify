@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -31,6 +32,25 @@ type Config struct {
 	MigrationURL    string // owner role, used only by `rezify migrate`
 	MasterKeys      *secrets.KeyRing
 	ShutdownTimeout time.Duration
+	TLS             TLS
+}
+
+// TLS modes.
+const (
+	TLSOff  = "off"  // plain HTTP: only on loopback, or behind a TLS proxy
+	TLSFile = "file" // certificate and key from files, reloaded when they change
+	TLSACME = "acme" // certificates from an ACME CA (Let's Encrypt by default)
+)
+
+// TLS configures how Rezify encrypts its own traffic.
+type TLS struct {
+	Mode          string
+	CertFile      string
+	KeyFile       string
+	Domains       []string
+	ACMEEmail     string
+	ACMEDirectory string
+	BehindProxy   bool
 }
 
 // Load reads settings through getenv and reports every problem at once, so an operator
@@ -38,7 +58,7 @@ type Config struct {
 // because values such as REZIFY_REDIS_URL can hold passwords.
 func Load(getenv func(string) string) (Config, error) {
 	c := Config{
-		HTTPAddr:        ":8080",
+		HTTPAddr:        "127.0.0.1:8080", // listening wider needs TLS or a declared proxy
 		LogLevel:        slog.LevelInfo,
 		QueueDriver:     QueueRedis,
 		ShutdownTimeout: 30 * time.Second,
@@ -86,6 +106,7 @@ func Load(getenv func(string) string) (Config, error) {
 	} else {
 		c.MasterKeys = ring
 	}
+	c.TLS, errs = loadTLS(getenv, c, errs)
 	if v := getenv("REZIFY_SHUTDOWN_TIMEOUT"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 {
@@ -120,4 +141,73 @@ func loadMasterKeys(getenv func(string) string) (*secrets.KeyRing, error) {
 		return nil, errors.New("REZIFY_MASTER_KEYS: " + strings.TrimPrefix(err.Error(), "secrets: "))
 	}
 	return ring, nil
+}
+
+// loadTLS reads REZIFY_TLS_* and refuses to serve plain HTTP beyond this machine unless
+// the operator declares a TLS proxy in front: otherwise API keys would cross the network
+// in clear text.
+func loadTLS(getenv func(string) string, c Config, errs []error) (TLS, []error) {
+	t := TLS{
+		Mode:          strings.ToLower(getenv("REZIFY_TLS_MODE")),
+		CertFile:      getenv("REZIFY_TLS_CERT_FILE"),
+		KeyFile:       getenv("REZIFY_TLS_KEY_FILE"),
+		ACMEEmail:     getenv("REZIFY_TLS_ACME_EMAIL"),
+		ACMEDirectory: getenv("REZIFY_TLS_ACME_DIRECTORY"),
+		BehindProxy:   getenv("REZIFY_TLS_BEHIND_PROXY") == "true",
+	}
+	if t.Mode == "" {
+		t.Mode = TLSOff
+	}
+	for _, d := range strings.Split(getenv("REZIFY_TLS_DOMAINS"), ",") {
+		if d = strings.TrimSpace(d); d != "" {
+			t.Domains = append(t.Domains, d)
+		}
+	}
+	switch t.Mode {
+	case TLSOff:
+		if !t.BehindProxy && !loopbackOnly(c.HTTPAddr) {
+			errs = append(errs, errors.New("REZIFY_HTTP_ADDR listens beyond this machine without TLS: set REZIFY_TLS_MODE to file or acme, or REZIFY_TLS_BEHIND_PROXY=true if a TLS proxy is in front"))
+		}
+	case TLSFile:
+		if t.CertFile == "" || t.KeyFile == "" {
+			errs = append(errs, errors.New("REZIFY_TLS_MODE=file needs REZIFY_TLS_CERT_FILE and REZIFY_TLS_KEY_FILE"))
+		}
+	case TLSACME:
+		if len(t.Domains) == 0 {
+			errs = append(errs, errors.New("REZIFY_TLS_MODE=acme needs REZIFY_TLS_DOMAINS"))
+		}
+		for _, d := range t.Domains {
+			if strings.ContainsAny(d, "*/: ") {
+				errs = append(errs, errors.New("REZIFY_TLS_DOMAINS takes plain host names (no wildcards, ports or schemes)"))
+				break
+			}
+		}
+		if getenv("REZIFY_TLS_ACME_ACCEPT_TOS") != "true" {
+			errs = append(errs, errors.New("REZIFY_TLS_MODE=acme needs REZIFY_TLS_ACME_ACCEPT_TOS=true: you must accept the CA's terms of service"))
+		}
+		if c.DatabaseURL == "" || c.MasterKeys == nil {
+			errs = append(errs, errors.New("REZIFY_TLS_MODE=acme stores certificates in the database, sealed: it needs REZIFY_DATABASE_URL and REZIFY_MASTER_KEYS"))
+		}
+		if t.ACMEDirectory != "" {
+			if u, err := url.Parse(t.ACMEDirectory); err != nil || u.Scheme != "https" {
+				errs = append(errs, errors.New("REZIFY_TLS_ACME_DIRECTORY must be an https:// URL"))
+			}
+		}
+	default:
+		errs = append(errs, errors.New("REZIFY_TLS_MODE must be off, file or acme"))
+	}
+	return t, errs
+}
+
+// loopbackOnly reports whether addr accepts connections from this machine only.
+func loopbackOnly(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

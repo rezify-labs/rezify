@@ -11,6 +11,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
+	"github.com/rezify-labs/rezify/internal/tlsserve"
 )
 
 const keysUsage = `usage:
@@ -50,6 +51,13 @@ func rotateKeys(ctx context.Context, stdout io.Writer) error {
 	defer st.Close()
 	n, err := credentials.New(st, cfg.MasterKeys).Rotate(ctx, "cli")
 	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d credential(s) to master key version %d\n", n, cfg.MasterKeys.Current()); werr != nil {
+		return werr
+	}
+	if err != nil {
+		return err
+	}
+	m, err := tlsserve.NewDBCache(st, cfg.MasterKeys).Rotate(ctx)
+	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d TLS cache entr(ies)\n", m); werr != nil {
 		return werr
 	}
 	return err
