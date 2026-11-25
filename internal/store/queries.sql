@@ -146,6 +146,16 @@ UPDATE idv_secrets SET expires_at = $2 WHERE env_id = $1 AND expires_at IS NULL;
 UPDATE idv_secrets SET expires_at = @expires_at::timestamptz
 WHERE env_id = $1 AND expires_at > @expires_at::timestamptz;
 
+-- name: ExpireIDVSecretsBeyond :exec
+-- Keeps the newest secrets valid (MaxValidSecrets in internal/idv) and ends the rest now,
+-- so verification never silently skips a secret that is still meant to work.
+UPDATE idv_secrets SET expires_at = now()
+WHERE env_id = @env_id::uuid AND (expires_at IS NULL OR expires_at > now())
+  AND id NOT IN (
+      SELECT s.id FROM idv_secrets s WHERE s.env_id = @env_id::uuid
+      ORDER BY s.created_at DESC, s.id DESC LIMIT @keep::integer
+  );
+
 -- name: DeleteExpiredIDVSecrets :exec
 DELETE FROM idv_secrets WHERE env_id = $1 AND expires_at <= now();
 
@@ -189,3 +199,14 @@ WHERE env_id = $1 AND provider = $2 AND token = $3 AND active AND subscriber_id 
 
 -- name: GetDeviceByToken :one
 SELECT * FROM devices WHERE env_id = $1 AND provider = $2 AND token = $3;
+
+-- name: DeactivateExcessDevices :exec
+-- Keeps a subscriber's most recently seen active devices and deactivates the rest.
+UPDATE devices SET active = false
+WHERE env_id = @env_id::uuid AND subscriber_id = @subscriber_id::uuid AND active
+  AND id NOT IN (
+      SELECT d.id FROM devices d
+      WHERE d.env_id = @env_id::uuid AND d.subscriber_id = @subscriber_id::uuid AND d.active
+      ORDER BY d.last_seen_at DESC, d.id DESC
+      LIMIT @keep::integer
+  );

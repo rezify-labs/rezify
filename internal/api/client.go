@@ -33,6 +33,10 @@ const (
 	HeaderSubscriberHash = "X-Rezify-Subscriber-Hash"
 )
 
+// MaxDevicesPerSubscriber is how many devices a subscriber can have active through the
+// client API; registering another deactivates the least recently seen.
+const MaxDevicesPerSubscriber = 20
+
 // clientPrefixes are the paths of the client SDK API.
 var clientPrefixes = []string{"/v1/client/", "/" + rezifyv1connect.ClientServiceName + "/"}
 
@@ -236,10 +240,10 @@ func clientAuthenticate(cache *envCache, lim *limits, log *slog.Logger) connect.
 				return connect.NewError(connect.CodeInternal, "internal error")
 			}
 			client := clientip.Key(clientip.From(ctx))
-			if d := lim.check(ctx, false, bucketIP+client, lim.o.PerIP); !d.Allowed {
+			if d := lim.check(ctx, false, bucketClientIP+client, lim.o.ClientPerIP); !d.Allowed {
 				return tooMany(info, d, "too many requests from this address")
 			}
-			if d := lim.check(ctx, true, bucketAuthFail+client, lim.o.AuthFailures); !d.Allowed {
+			if d := lim.check(ctx, true, bucketClientAuthFail+client, lim.o.ClientAuthFailures); !d.Allowed {
 				return tooMany(info, d, "too many failed authentications from this address")
 			}
 			h := info.RequestHeader()
@@ -253,8 +257,12 @@ func clientAuthenticate(cache *envCache, lim *limits, log *slog.Logger) connect.
 				return connect.NewError(connect.CodeUnavailable, "authentication is temporarily unavailable")
 			}
 			if !found {
-				lim.charge(ctx, bucketAuthFail+client, lim.o.AuthFailures)
+				lim.charge(ctx, bucketClientAuthFail+client, lim.o.ClientAuthFailures)
 				return connect.NewError(connect.CodeUnauthenticated, "invalid app key")
+			}
+			// One app's traffic, from every address: bounds what its public key can write.
+			if d := lim.check(ctx, false, bucketClientEnv+env.id.String(), lim.o.ClientPerEnv); !d.Allowed {
+				return tooMany(info, d, "this app has exceeded its request rate")
 			}
 			ext, hash := h.Get(HeaderSubscriberID), h.Get(HeaderSubscriberHash)
 			switch {
@@ -267,7 +275,7 @@ func clientAuthenticate(cache *envCache, lim *limits, log *slog.Logger) connect.
 				// Where verification is relaxed (development only) a hash is still checked
 				// when sent, so an SDK's signing is tested before it reaches production.
 				if (env.idvRequired || hash != "") && !idv.Verify(env.secrets, ext, hash) {
-					lim.charge(ctx, bucketAuthFail+client, lim.o.AuthFailures)
+					lim.charge(ctx, bucketClientAuthFail+client, lim.o.ClientAuthFailures)
 					return connect.NewError(connect.CodeUnauthenticated, "identity verification failed")
 				}
 			}
@@ -293,7 +301,7 @@ func clientFrom(ctx context.Context) (clientCaller, error) {
 // deviceLimit applies the per-device limit, keyed by a hash so tokens never reach Redis.
 func (c *clientDevices) deviceLimit(ctx context.Context, env uuid.UUID, provider, token string) error {
 	sum := sha256.Sum256([]byte(env.String() + "\x00" + provider + "\x00" + token))
-	if d := c.lim.check(ctx, false, bucketDevice+hex.EncodeToString(sum[:16]), c.lim.o.PerDevice); !d.Allowed {
+	if d := c.lim.checkOn(c.lim.o.DeviceLimiter, ctx, false, bucketDevice+hex.EncodeToString(sum[:16]), c.lim.o.PerDevice); !d.Allowed {
 		info, _ := connect.CallInfoForServerContext(ctx)
 		return tooMany(info, d, "too many requests for this device")
 	}
@@ -336,12 +344,16 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 		if err != nil {
 			return err
 		}
-		_, err = q.UpsertDevice(ctx, db.UpsertDeviceParams{
+		if _, err = q.UpsertDevice(ctx, db.UpsertDeviceParams{
 			ID: uuid.Must(uuid.NewV7()), EnvID: env, SubscriberID: &sub.ID,
 			Platform: platformNames[platform], Provider: providerNames[provider], Token: req.GetToken(),
 			AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()),
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		// A user registering made-up tokens would turn every notification to them into
+		// that many provider sends: only the most recently seen devices stay active.
+		return q.DeactivateExcessDevices(ctx, db.DeactivateExcessDevicesParams{EnvID: env, SubscriberID: sub.ID, Keep: MaxDevicesPerSubscriber})
 	})
 	if err != nil {
 		return nil, c.subs.dbError("client register device", err)

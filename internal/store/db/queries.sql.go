@@ -192,6 +192,29 @@ func (q *Queries) DeactivateDevice(ctx context.Context, arg DeactivateDevicePara
 	return result.RowsAffected(), nil
 }
 
+const deactivateExcessDevices = `-- name: DeactivateExcessDevices :exec
+UPDATE devices SET active = false
+WHERE env_id = $1::uuid AND subscriber_id = $2::uuid AND active
+  AND id NOT IN (
+      SELECT d.id FROM devices d
+      WHERE d.env_id = $1::uuid AND d.subscriber_id = $2::uuid AND d.active
+      ORDER BY d.last_seen_at DESC, d.id DESC
+      LIMIT $3::integer
+  )
+`
+
+type DeactivateExcessDevicesParams struct {
+	EnvID        uuid.UUID
+	SubscriberID uuid.UUID
+	Keep         int32
+}
+
+// Keeps a subscriber's most recently seen active devices and deactivates the rest.
+func (q *Queries) DeactivateExcessDevices(ctx context.Context, arg DeactivateExcessDevicesParams) error {
+	_, err := q.db.Exec(ctx, deactivateExcessDevices, arg.EnvID, arg.SubscriberID, arg.Keep)
+	return err
+}
+
 const deactivateSubscriberDevice = `-- name: DeactivateSubscriberDevice :execrows
 UPDATE devices d SET active = false
 WHERE d.env_id = $1::uuid AND d.provider = $2::text AND d.token = $3::text AND d.active
@@ -265,6 +288,27 @@ type ExpireCurrentIDVSecretParams struct {
 // The current secret becomes the previous one, valid until expires_at.
 func (q *Queries) ExpireCurrentIDVSecret(ctx context.Context, arg ExpireCurrentIDVSecretParams) error {
 	_, err := q.db.Exec(ctx, expireCurrentIDVSecret, arg.EnvID, arg.ExpiresAt)
+	return err
+}
+
+const expireIDVSecretsBeyond = `-- name: ExpireIDVSecretsBeyond :exec
+UPDATE idv_secrets SET expires_at = now()
+WHERE env_id = $1::uuid AND (expires_at IS NULL OR expires_at > now())
+  AND id NOT IN (
+      SELECT s.id FROM idv_secrets s WHERE s.env_id = $1::uuid
+      ORDER BY s.created_at DESC, s.id DESC LIMIT $2::integer
+  )
+`
+
+type ExpireIDVSecretsBeyondParams struct {
+	EnvID uuid.UUID
+	Keep  int32
+}
+
+// Keeps the newest secrets valid (MaxValidSecrets in internal/idv) and ends the rest now,
+// so verification never silently skips a secret that is still meant to work.
+func (q *Queries) ExpireIDVSecretsBeyond(ctx context.Context, arg ExpireIDVSecretsBeyondParams) error {
+	_, err := q.db.Exec(ctx, expireIDVSecretsBeyond, arg.EnvID, arg.Keep)
 	return err
 }
 

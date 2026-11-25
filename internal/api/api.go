@@ -60,8 +60,18 @@ type Options struct {
 	PerIP        ratelimit.Limit    // every request, before authentication
 	AuthFailures ratelimit.Limit    // failed authentications per client address
 	PerKey       ratelimit.Limit    // every request, per API key
-	PerDevice    ratelimit.Limit    // client SDK calls, per push token
 	Proxies      *clientip.Resolver // nil: the connection's address is the client's
+
+	// Client SDK limits have their own buckets: phones share addresses behind carrier
+	// NAT, so one bad app user must not lock out a backend calling from the same
+	// address, and backends' limits must not be sized for crowds of phones.
+	ClientPerIP        ratelimit.Limit // client calls per address
+	ClientAuthFailures ratelimit.Limit // failed client authentications per address
+	ClientPerEnv       ratelimit.Limit // client calls per environment, all addresses together
+	PerDevice          ratelimit.Limit // client calls per push token
+	// DeviceLimiter holds the per-device buckets. Tokens are chosen by callers, so in
+	// memory they must not crowd out the address and failed-login buckets. nil: Limiter.
+	DeviceLimiter ratelimit.Limiter
 
 	// IDVKeys opens identity verification secrets. Without it client SDK calls can only
 	// be anonymous.
@@ -73,6 +83,9 @@ type Options struct {
 func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (http.Handler, error) {
 	if o.Proxies == nil {
 		o.Proxies = clientip.New(nil)
+	}
+	if o.DeviceLimiter == nil {
+		o.DeviceLimiter = o.Limiter
 	}
 	if o.ClientCacheTTL <= 0 {
 		o.ClientCacheTTL = defaultClientCacheTTL
@@ -161,12 +174,16 @@ type limits struct {
 func newLimits(o Options, log *slog.Logger) *limits { return &limits{o: o, log: log} }
 
 func (l *limits) check(ctx context.Context, peek bool, key string, lim ratelimit.Limit) ratelimit.Decision {
-	if l.o.Limiter == nil || !lim.Valid() {
+	return l.checkOn(l.o.Limiter, ctx, peek, key, lim)
+}
+
+func (l *limits) checkOn(limiter ratelimit.Limiter, ctx context.Context, peek bool, key string, lim ratelimit.Limit) ratelimit.Decision { //nolint:revive // the limiter is what varies
+	if limiter == nil || !lim.Valid() {
 		return ratelimit.Decision{Allowed: true}
 	}
-	op := l.o.Limiter.Allow
+	op := limiter.Allow
 	if peek {
-		op = l.o.Limiter.Peek
+		op = limiter.Peek
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limiterTimeout)
 	defer cancel()
@@ -214,6 +231,10 @@ const (
 	bucketAuthFail = "authfail:"
 	bucketKey      = "key:"
 	bucketDevice   = "device:"
+	// Client SDK buckets, apart from the server API's.
+	bucketClientIP       = "cip:"
+	bucketClientAuthFail = "cauthfail:"
+	bucketClientEnv      = "cenv:"
 )
 
 func authenticate(a *auth.Authenticator, log *slog.Logger, lim *limits) connect.ServerInterceptor {

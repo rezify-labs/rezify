@@ -24,7 +24,13 @@ import (
 )
 
 // slow allows a burst and then nothing for the rest of the test.
-func slow(burst int) ratelimit.Limit { return ratelimit.Limit{Rate: 0.001, Burst: burst} }
+func slow(burst int) ratelimit.Limit {
+	l := ratelimit.Limit{Rate: 0.001, Burst: burst}
+	if !l.Valid() { // an invalid limit is switched off, which would make a test pass vacuously
+		panic("slow: burst too large for a valid limit")
+	}
+	return l
+}
 
 func do(t *testing.T, method, url, key string, hdr map[string]string) (int, http.Header, string) {
 	t.Helper()

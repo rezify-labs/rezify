@@ -300,7 +300,7 @@ func TestRotatedSecretTakesEffectAfterTheCache(t *testing.T) {
 }
 
 func TestClientLimits(t *testing.T) {
-	f := clientSetup(t, api.Options{Limiter: ratelimit.NewMemory(1000), PerDevice: slow(1), AuthFailures: slow(2)})
+	f := clientSetup(t, api.Options{Limiter: ratelimit.NewMemory(1000), PerDevice: slow(1), ClientAuthFailures: slow(2)})
 	pk := storetest.PublicKey(t, f.st, f.prod)
 	sec := f.secret(t, f.prod)
 	tok := token()
@@ -365,5 +365,80 @@ func TestClientValidation(t *testing.T) {
 		if code, _, b := clientCall(t, f, "/v1/client/devices", pk, nil, body); code != 400 {
 			t.Errorf("%s: %d %s, want 400", name, code, b)
 		}
+	}
+}
+
+// Phones share addresses behind carrier NAT: failed client logins must not lock out a
+// backend calling the server API from the same address, nor the reverse.
+func TestClientAndServerFailuresAreCountedApart(t *testing.T) {
+	f := clientSetup(t, api.Options{Limiter: ratelimit.NewMemory(1000), ClientAuthFailures: slow(2), AuthFailures: slow(2)})
+	pk := storetest.PublicKey(t, f.st, f.dev)
+	good := f.key(t, f.dev, auth.ScopeSubscribersWrite)
+	for range 2 {
+		register(t, f, "pk_test_"+strings.Repeat("z", 32), nil, token())
+	}
+	if code, _ := register(t, f, pk, nil, token()); code != 429 {
+		t.Fatalf("client call after the client allowance: %d, want 429", code)
+	}
+	if code, _, body := do(t, http.MethodPut, f.subURL(f.dev, "u"), good, nil); code != 200 {
+		t.Fatalf("server API locked out by client failures: %d %s", code, body)
+	}
+}
+
+func TestClientPerEnvironmentLimit(t *testing.T) {
+	f := clientSetup(t, api.Options{Limiter: ratelimit.NewMemory(1000), ClientPerEnv: slow(2)})
+	dev, prod := storetest.PublicKey(t, f.st, f.dev), storetest.PublicKey(t, f.st, f.prod)
+	for range 2 {
+		if code, _ := register(t, f, dev, nil, token()); code != 200 {
+			t.Fatalf("within the environment's allowance: %d", code)
+		}
+	}
+	if code, _ := register(t, f, dev, nil, token()); code != 429 {
+		t.Fatalf("beyond the environment's allowance: %d, want 429", code)
+	}
+	if code, _ := register(t, f, prod, nil, token()); code != 200 {
+		t.Fatalf("another environment limited: %d", code)
+	}
+}
+
+func TestDevicesPerSubscriberAreCapped(t *testing.T) {
+	f := clientSetup(t, api.Options{})
+	pk := storetest.PublicKey(t, f.st, f.prod)
+	sec := f.secret(t, f.prod)
+	alice := &identity{"alice", idv.Sign(sec, "alice")}
+	var toks []string
+	for range api.MaxDevicesPerSubscriber + 5 {
+		tok := token()
+		toks = append(toks, tok)
+		if code, _ := register(t, f, pk, alice, tok); code != 200 {
+			t.Fatalf("register: %d", code)
+		}
+	}
+	active := 0
+	for i, tok := range toks {
+		_, on := owner(t, f, f.prod, tok)
+		if on {
+			active++
+		}
+		if i < 5 && on {
+			t.Errorf("device %d, among the least recently seen, is still active", i)
+		}
+	}
+	if active != api.MaxDevicesPerSubscriber {
+		t.Fatalf("%d active devices, want %d", active, api.MaxDevicesPerSubscriber)
+	}
+}
+
+// Callers choose tokens, so per-device buckets live in their own limiter and cannot push
+// address or failed-login buckets out of a memory limiter.
+func TestDeviceBucketsUseTheirOwnLimiter(t *testing.T) {
+	main, devices := ratelimit.NewMemory(1000), ratelimit.NewMemory(1000)
+	f := clientSetup(t, api.Options{Limiter: main, DeviceLimiter: devices, PerDevice: slow(5), ClientPerIP: ratelimit.Limit{Rate: 1, Burst: 100}})
+	pk := storetest.PublicKey(t, f.st, f.dev)
+	for range 10 {
+		register(t, f, pk, nil, token())
+	}
+	if devices.Len() != 10 || main.Len() != 1 {
+		t.Fatalf("device limiter holds %d keys (want 10), main limiter %d (want 1, the address)", devices.Len(), main.Len())
 	}
 }
