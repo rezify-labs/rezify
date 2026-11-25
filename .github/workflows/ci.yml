@@ -59,6 +59,7 @@ jobs:
       - name: generated protobuf code and OpenAPI match the contract
         run: |
           go tool -modfile=tools/buf/go.mod buf generate
+          go tool -modfile=tools/buf/go.mod buf generate --template buf.gen.client.yaml --path proto/rezify/v1/client.proto
           # porcelain also catches new, untracked generated files
           test -z "$(git status --porcelain -- internal/gen openapi/gen)"
   openapi:

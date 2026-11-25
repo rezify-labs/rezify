@@ -45,6 +45,7 @@ BUF := $(GO) tool -modfile=tools/buf/go.mod buf
 proto-generate:
 	$(BUF) lint
 	$(BUF) generate
+	$(BUF) generate --template buf.gen.client.yaml --path proto/rezify/v1/client.proto
 
 proto-check: proto-generate
 	test -z "$$(git status --porcelain -- internal/gen openapi/gen)"

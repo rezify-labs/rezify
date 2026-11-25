@@ -1,0 +1,24 @@
+# Base for the client SDK API document (buf.gen.client.yaml). Keep in step with base.yaml.
+openapi: 3.1.0
+info:
+  title: Rezify API
+  version: 0.1.0
+  description: "Rezify client SDK API, called by apps rather than backends. Authenticate with the environment's public key in `X-Rezify-App-Key`; for a logged-in user add `X-Rezify-Subscriber-Id` and `X-Rezify-Subscriber-Hash` (hex HMAC-SHA256 of the id under the environment's identity verification secret, computed by your backend)."
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8080
+security:
+  - appKey: []
+components:
+  securitySchemes:
+    appKey:
+      type: apiKey
+      in: header
+      name: X-Rezify-App-Key
+      description: "Client SDK calls (ClientService, /v1/client/...) use the environment's public key (pk_live_... or pk_test_...) instead of a service key, plus X-Rezify-Subscriber-Id and X-Rezify-Subscriber-Hash for a logged-in user."

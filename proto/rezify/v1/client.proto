@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package rezify.v1;
+
+import "google/api/annotations.proto";
+import "rezify/v1/subscribers.proto";
+
+option go_package = "github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1";
+
+// ClientService is called by apps (client SDKs), not by backends. It does not take a
+// service key. Every call sends the environment's public key in the X-Rezify-App-Key
+// header (pk_live_... or pk_test_...).
+//
+// A call made on behalf of a logged-in user also sends:
+// - X-Rezify-Subscriber-Id: the user's external id;
+// - X-Rezify-Subscriber-Hash: hex(HMAC-SHA256(identity verification secret, external id)),
+//   computed by the developer's backend.
+// Production environments always require the hash. Without these headers the device is
+// anonymous.
+//
+// Responses never reveal whether a subscriber, device or token exists.
+service ClientService {
+  // RegisterDevice records the app's push token. With a verified subscriber, the token
+  // moves to that subscriber. Anonymously, a new token is recorded as anonymous, and a
+  // token in use by a logged-in user is left with that user.
+  rpc RegisterDevice(ClientServiceRegisterDeviceRequest) returns (ClientServiceRegisterDeviceResponse) {
+    option (google.api.http) = {
+      post: "/v1/client/devices"
+      body: "*"
+    };
+  }
+
+  // DeactivateDevice stops sending to a token, for example when the user logs out. A
+  // verified subscriber can deactivate only its own devices; an anonymous caller only
+  // anonymous ones. The response is the same either way.
+  rpc DeactivateDevice(ClientServiceDeactivateDeviceRequest) returns (ClientServiceDeactivateDeviceResponse) {
+    option (google.api.http) = {
+      post: "/v1/client/devices:deactivate"
+      body: "*"
+    };
+  }
+}
+
+message ClientServiceRegisterDeviceRequest {
+  Platform platform = 1;
+  Provider provider = 2;
+  // The push token from the provider. Never logged.
+  string token = 3;
+  string app_version = 4;
+  string manufacturer = 5;
+}
+
+message ClientServiceRegisterDeviceResponse {}
+
+message ClientServiceDeactivateDeviceRequest {
+  Provider provider = 1;
+  string token = 2;
+}
+
+message ClientServiceDeactivateDeviceResponse {}
