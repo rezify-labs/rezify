@@ -20,6 +20,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/store/db"
+	"github.com/rezify-labs/rezify/internal/store/storetest"
 )
 
 func (f fixture) laneKey(t *testing.T, env uuid.UUID, lane string, scopes ...string) string {
@@ -221,6 +222,11 @@ func TestSendNotificationValidation(t *testing.T) {
 		locales[i] = fmt.Sprintf(`"x%c%c":{"title":"t"}`, 'a'+i/26, 'a'+i%26)
 	}
 	aud := `"audience":{"all":true}`
+	long := make([]string, 300)
+	for i := range long {
+		long[i] = `"` + fmt.Sprint(i) + strings.Repeat("x", 250) + `"`
+	}
+	longIDs := strings.Join(long, ",")
 	for name, body := range map[string]string{
 		"no audience":           `{"content":{"title":"t"}}`,
 		"all false":             `{"audience":{"all":false},"content":{"title":"t"}}`,
@@ -239,9 +245,16 @@ func TestSendNotificationValidation(t *testing.T) {
 		"NUL in title":          `{` + aud + `,"content":{"title":"a\u0000b"}}`,
 		"long idempotency key":  `{` + aud + `,"content":{"title":"t"},"idempotencyKey":"` + strings.Repeat("k", 256) + `"}`,
 		"unknown lane":          `{"lane":7,` + aud + `,"content":{"title":"t"}}`,
+		"all on transactional":  `{"lane":"LANE_TRANSACTIONAL",` + aud + `,"content":{"title":"t"}}`,
+		"audience too large":    `{"audience":{"subscribers":{"externalIds":[` + longIDs + `]}},"content":{"title":"t"}}`,
+		"locale key too long":   `{` + aud + `,"content":{"title":"t","localized":{"` + "aa-" + strings.Repeat("abcdefgh-", 4) + `xy":{"title":"x"}}}}`, // valid shape, 41 characters
 	} {
-		if code, _, raw := send(t, f, k, body); code != 400 {
+		code, _, raw := send(t, f, k, body)
+		if code != 400 {
 			t.Errorf("%s: %d %s, want 400", name, code, raw)
+		}
+		if name == "audience too large" && !strings.Contains(raw, "60,000 bytes") {
+			t.Errorf("an oversized audience reached the database instead of being refused up front: %s", raw)
 		}
 	}
 }
@@ -285,7 +298,24 @@ func TestInsertOutsidePartitionsIsDetectable(t *testing.T) {
 		})
 	})
 	var pg *pgconn.PgError
-	if !errors.As(err, &pg) || pg.Code != "23514" || !strings.Contains(pg.Message, "no partition") {
+	if !errors.As(err, &pg) || pg.Code != "23514" || pg.TableName != "notifications" || pg.ConstraintName != "" {
 		t.Fatalf("insert three years ahead: %v; the API's noPartition check would miss it", err)
+	}
+}
+
+// Idempotency keys belong to a service: another backend in the same environment cannot
+// claim a key first and so swallow this service's sends.
+func TestIdempotencyKeysAreScopedToTheService(t *testing.T) {
+	f := setupWith(t, api.Options{})
+	mine := f.key(t, f.dev, auth.ScopeSend)
+	other := f.svc
+	f.svc = storetest.NewService(t, f.st)
+	theirs := f.key(t, f.dev, auth.ScopeSend)
+	f.svc = other
+	body := `{"audience":{"subscribers":{"externalIds":["u"]}},"content":{"title":"t"},"idempotencyKey":"otp-u"}`
+	_, a, _ := send(t, f, theirs, body)
+	code, b, raw := send(t, f, mine, body)
+	if code != 200 || b.Duplicate || b.Notification.ID == a.Notification.ID {
+		t.Fatalf("another service's key swallowed this send: %d %s", code, raw)
 	}
 }

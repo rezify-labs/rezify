@@ -28,6 +28,8 @@ import (
 // cap payloads at about 4 KB, and the rest is left for their envelope.
 const (
 	maxAudienceIDs   = 1000
+	maxAudienceBytes = 60_000 // the stored audience is capped at 64 KiB
+	maxLocaleLen     = 35
 	maxVariantBytes  = 3500
 	maxLocales       = 50
 	maxDataKeys      = 30
@@ -35,6 +37,7 @@ const (
 	maxImageURLLen   = 1024
 	maxIdempotencyLn = 255
 	enqueueTimeout   = 2 * time.Second
+	outboxTimeout    = 2 * time.Second
 )
 
 // Keys FCM reserves in a message's data.
@@ -92,7 +95,7 @@ func content(c *rezifyv1.Content) (pipeline.Content, error) {
 	}
 	locales := []string{""}
 	for loc, v := range c.GetLocalized() {
-		if !localeRE.MatchString(loc) {
+		if len(loc) > maxLocaleLen || !localeRE.MatchString(loc) {
 			return out, invalid("localized keys must be BCP 47 locales such as bn-BD")
 		}
 		if v.GetTitle() == "" && v.GetBody() == "" && v.GetImageUrl() == "" {
@@ -130,9 +133,13 @@ func audience(a *rezifyv1.Audience) (pipeline.Audience, error) {
 		}
 		seen := make(map[string]bool, len(ids))
 		out := make([]string, 0, len(ids))
+		size := 0
 		for _, id := range ids {
 			if err := validExternalID(id); err != nil {
 				return pipeline.Audience{}, err
+			}
+			if size += len(id) + 3; size > maxAudienceBytes { // quotes and a comma each
+				return pipeline.Audience{}, invalid("audience.subscribers must total at most 60,000 bytes")
 			}
 			if !seen[id] {
 				seen[id] = true
@@ -168,10 +175,11 @@ func toNotification(n db.Notification) *rezifyv1.Notification {
 }
 
 // noPartition reports an insert outside every partition, which happens only if the
-// scheduler has not run for months.
+// scheduler has not run for months: a check violation on notifications that names no
+// constraint (the message text is translated, so it is not used).
 func noPartition(err error) bool {
 	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23514" && strings.Contains(pg.Message, "no partition")
+	return errors.As(err, &pg) && pg.Code == "23514" && pg.TableName == "notifications" && pg.ConstraintName == ""
 }
 
 func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.SendNotificationRequest) (*rezifyv1.SendNotificationResponse, error) {
@@ -190,6 +198,11 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 	aud, err := audience(req.GetAudience())
 	if err != nil {
 		return nil, err
+	}
+	// Lanes are shared by every environment and transactional work always goes first:
+	// a broadcast there would delay every tenant's one-time codes (spec 5.2).
+	if aud.All && lane == "transactional" {
+		return nil, invalid("an audience of all subscribers must use the bulk lane")
 	}
 	body, err := content(req.GetContent())
 	if err != nil {
@@ -210,13 +223,13 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 		duplicate = false
 		return n.st.InEnv(ctx, env, func(q *db.Queries) error {
 			if key != "" {
-				claimed, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{EnvID: env, IdempotencyKey: key, NotificationID: id})
+				claimed, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{EnvID: env, ServiceID: who.principal.ServiceID, IdempotencyKey: key, NotificationID: id})
 				if err != nil {
 					return err
 				}
 				if claimed == 0 {
 					duplicate = true
-					earlier, err := q.GetIdempotentNotificationID(ctx, db.GetIdempotentNotificationIDParams{EnvID: env, IdempotencyKey: key})
+					earlier, err := q.GetIdempotentNotificationID(ctx, db.GetIdempotentNotificationIDParams{EnvID: env, ServiceID: who.principal.ServiceID, IdempotencyKey: key})
 					if err != nil {
 						return err
 					}
@@ -258,11 +271,14 @@ func (n *notifications) dispatch(ctx context.Context, j pipeline.PlanJob, lane q
 	if n.q == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enqueueTimeout)
-	defer cancel()
-	err := pipeline.EnqueuePlan(ctx, n.q, j, lane)
-	if err == nil {
-		err = n.st.Admin(ctx, func(q *db.Queries) error { return q.DeleteOutbox(ctx, j.NotificationID) })
+	base := context.WithoutCancel(ctx)
+	qctx, cancel := context.WithTimeout(base, enqueueTimeout)
+	err := pipeline.EnqueuePlan(qctx, n.q, j, lane)
+	cancel()
+	if err == nil { // its own time: a slow enqueue must not leave the row to be queued again
+		dctx, cancel := context.WithTimeout(base, outboxTimeout)
+		err = n.st.Admin(dctx, func(q *db.Queries) error { return q.DeleteOutbox(dctx, j.NotificationID) })
+		cancel()
 	}
 	if err != nil && n.queued.ok() {
 		n.log.Warn("api: plan job left to the outbox sweeper", "err", err)
