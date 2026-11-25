@@ -73,7 +73,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 
 - **Policy:** TLS 1.2+ (1.3 preferred) and AEAD ciphers only on 1.2. HTTP/2 is negotiated through ALPN, which gRPC needs.
 - **HSTS:** `max-age=63072000`, without `includeSubDomains`.
-- **ACME limits:** certificates are only requested for the configured names. With more than about 3 instances, terminate TLS at the load balancer to stay inside the CA's rate limits.
+- **ACME limits:** handshakes for unknown names are refused before any certificate or database work. Entries that cannot be opened are re-issued. Instances that start at the same moment each order once. With more than about 3 instances, terminate TLS at the load balancer to stay inside the CA's rate limits.
+- **Container image:** sets `REZIFY_HTTP_ADDR=:8080` and refuses to start until TLS or a proxy is declared.
 - **Code:** `internal/tlsserve`, `internal/config` (`loadTLS`), `internal/cli/serve.go` (`tlsConfig`), `migrations/00005_tls_cache.sql`.
 
 ### 1.7 Health and readiness ✅

@@ -18,7 +18,9 @@ REZIFY_TLS_ACME_EMAIL=ops@example.com    # optional; expiry notices from the CA
 - Validation uses **TLS-ALPN-01**, so the domain must point at Rezify and Rezify must answer on **port 443**.
 - Certificates and the ACME account key are stored **in PostgreSQL, sealed with the master keys**. Every instance shares them, so a second instance does not request a new certificate. `REZIFY_DATABASE_URL` and `REZIFY_MASTER_KEYS` are therefore required.
 - Certificates are requested **only for the configured names**. Made-up server names in a TLS handshake cannot spend your CA rate limit.
-- With more than about three instances, terminate TLS at your load balancer instead. Each instance renews on its own schedule, and many instances can reach the CA's limits.
+- Handshakes for any other name are refused before any certificate or database work.
+- If a cached entry cannot be opened, Rezify requests a new certificate instead of failing. That happens when the master key was replaced or lost.
+- With more than about three instances, terminate TLS at your load balancer instead. Instances that start at the same moment each place one order, and each instance renews on its own schedule.
 
 ### `file`: your own certificate
 
@@ -29,7 +31,7 @@ REZIFY_TLS_CERT_FILE=/etc/rezify/tls/fullchain.pem
 REZIFY_TLS_KEY_FILE=/etc/rezify/tls/privkey.pem
 ```
 
-- **Renewal:** renewed files are picked up within a minute without a restart. Write them atomically (to a temp file, then rename).
+- **Renewal:** renewed files are picked up within a minute without a restart. Changes are detected by content, not modification time. Still write them atomically (to a temp file, then rename), so a half-written chain is never read.
 - **Broken renewal:** if the new files do not load, Rezify keeps serving the previous certificate and logs an error.
 
 ### `off`: TLS ends in front of Rezify (default)
@@ -37,6 +39,15 @@ REZIFY_TLS_KEY_FILE=/etc/rezify/tls/privkey.pem
 - **On the same machine:** the default `127.0.0.1:8080` is fine, for example behind nginx or Caddy.
 - **On a wider address:** a Kubernetes ingress or a load balancer is fine, but you must declare it with `REZIFY_TLS_BEHIND_PROXY=true`. Without it, Rezify refuses to start.
 - **gRPC:** Rezify accepts HTTP/2 without TLS (prior knowledge). Configure your proxy to forward gRPC as h2c.
+
+## Containers
+
+The image sets `REZIFY_HTTP_ADDR=:8080`, so it listens on every interface, and it **will not start** until you choose one of these:
+
+- `REZIFY_TLS_MODE=file` or `acme`;
+- `REZIFY_TLS_BEHIND_PROXY=true`, when an ingress or load balancer terminates TLS.
+
+This is deliberate: a container without either would expose API keys in plain text.
 
 ## Policy
 
