@@ -23,7 +23,11 @@ const (
 )
 
 func (c Class) String() string {
-	return [...]string{"sent", "retryable", "invalid", "bad_request", "credential"}[c]
+	names := [...]string{"sent", "retryable", "invalid", "bad_request", "credential"}
+	if c < 0 || int(c) >= len(names) {
+		return "internal"
+	}
+	return names[c]
 }
 
 // Result is a provider's answer to one send.

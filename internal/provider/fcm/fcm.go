@@ -28,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/provider"
 )
@@ -113,11 +115,17 @@ type sender struct {
 	c   Credential
 	key *rsa.PrivateKey
 
+	fetch   singleflight.Group // one token request at a time, which callers wait on with their own ctx
 	mu      sync.Mutex
 	token   string
 	expires time.Time
 	minted  time.Time
+	refused time.Time // when the token endpoint last refused the account: fail fast for a minute
 }
+
+// refusedFor is how long a refused service account fails sends without asking again, so
+// a broadcast through a disabled account does not send one token request per device.
+const refusedFor = time.Minute
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
@@ -140,24 +148,68 @@ func (s *sender) assertion(now time.Time) (string, error) {
 // errCredential means the token endpoint refused the service account itself.
 var errCredential = errors.New("fcm: the service account was refused")
 
+type minted struct {
+	token string
+	at    time.Time
+}
+
 // accessToken returns a cached token, minting one a minute before the old one expires.
+// Minting happens once for all callers, outside the lock, and each caller stops waiting
+// when its own ctx ends.
 func (s *sender) accessToken(ctx context.Context) (string, time.Time, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.o.Now()
-	if s.token != "" && now.Before(s.expires.Add(-time.Minute)) {
-		return s.token, s.minted, nil
+	if now.Sub(s.refused) < refusedFor {
+		s.mu.Unlock()
+		return "", time.Time{}, errCredential
 	}
+	if s.token != "" && now.Before(s.expires.Add(-time.Minute)) {
+		tok, at := s.token, s.minted
+		s.mu.Unlock()
+		return tok, at, nil
+	}
+	s.mu.Unlock()
+	ch := s.fetch.DoChan("token", func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		tok, at, err := s.mint(ctx)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if errors.Is(err, errCredential) {
+			s.refused = s.o.Now()
+		}
+		if err != nil {
+			return nil, err
+		}
+		s.token, s.minted, s.expires = tok.token, at, tok.at
+		return minted{token: tok.token, at: at}, nil
+	})
+	select {
+	case <-ctx.Done():
+		return "", time.Time{}, ctx.Err()
+	case r := <-ch:
+		if r.Err != nil {
+			return "", time.Time{}, r.Err
+		}
+		m := r.Val.(minted) //nolint:forcetypeassert // the flight returns only minted
+		return m.token, m.at, nil
+	}
+}
+
+// mint asks the token endpoint for a new access token; it returns the token with its
+// expiry and the time it was minted.
+func (s *sender) mint(ctx context.Context) (minted, time.Time, error) {
+	now := s.o.Now()
 	a, err := s.assertion(now)
 	if err != nil {
-		return "", time.Time{}, err
+		return minted{}, time.Time{}, err
 	}
 	form := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {a}}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.o.TokenURL, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := s.o.Client.Do(req)
 	if err != nil {
-		return "", time.Time{}, err
+		return minted{}, time.Time{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var tok struct {
@@ -167,15 +219,14 @@ func (s *sender) accessToken(ctx context.Context) (string, time.Time, error) {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	switch {
 	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return "", time.Time{}, errCredential
+		return minted{}, time.Time{}, errCredential
 	case resp.StatusCode != http.StatusOK:
-		return "", time.Time{}, fmt.Errorf("fcm: token endpoint answered %d", resp.StatusCode)
+		return minted{}, time.Time{}, fmt.Errorf("fcm: token endpoint answered %d", resp.StatusCode)
 	}
 	if err := json.Unmarshal(body, &tok); err != nil || tok.AccessToken == "" || tok.ExpiresIn <= 0 {
-		return "", time.Time{}, errors.New("fcm: the token endpoint's answer cannot be read")
+		return minted{}, time.Time{}, errors.New("fcm: the token endpoint's answer cannot be read")
 	}
-	s.token, s.minted, s.expires = tok.AccessToken, now, now.Add(time.Duration(tok.ExpiresIn)*time.Second)
-	return s.token, s.minted, nil
+	return minted{token: tok.AccessToken, at: now.Add(time.Duration(tok.ExpiresIn) * time.Second)}, now, nil
 }
 
 func (s *sender) forget(token string) {
@@ -255,8 +306,14 @@ func (s *sender) classify(resp *http.Response, raw []byte, access string, minted
 	}
 	detail := strconv.Itoa(resp.StatusCode) + " " + e.Error.Status + " " + code
 	switch {
-	case code == "UNREGISTERED" || code == "SENDER_ID_MISMATCH":
+	case code == "UNREGISTERED":
 		return provider.Result{Class: provider.Invalid, Detail: detail}
+	case code == "SENDER_ID_MISMATCH":
+		// The token belongs to another Firebase project. One stray token is possible, but
+		// this is how an environment configured with the wrong project's credential answers
+		// for every device: deactivating them would wipe its devices, so it is a
+		// credential error, never an invalid token.
+		return provider.Result{Class: provider.Credential, Detail: detail}
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return provider.Result{Class: provider.Retryable, RetryAfter: retryAfter(resp.Header.Get("Retry-After")), Detail: detail}
 	case code == "THIRD_PARTY_AUTH_ERROR" || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound:

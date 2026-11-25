@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -239,5 +240,67 @@ func TestParseRefusesBadCredentials(t *testing.T) {
 	}
 	if _, _, err := Parse(good); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A credential from the wrong Firebase project gets SENDER_ID_MISMATCH for every
+// device. That must not read as "token gone", or every device would be deactivated.
+func TestSenderIDMismatchIsACredentialError(t *testing.T) {
+	cred, key := serviceAccount(t, "demo-project")
+	var calls atomic.Int32
+	tok := tokenServer(t, key, "tok", &calls)
+	fcm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"SENDER_ID_MISMATCH"}]}}`))
+	}))
+	defer fcm.Close()
+	s, _ := New(Options{Endpoint: fcm.URL, TokenURL: tok.URL})(cred)
+	if r := s.Send(context.Background(), provider.Target{Token: "t"}, msg); r.Class != provider.Credential {
+		t.Fatalf("SENDER_ID_MISMATCH: %+v, want a credential error", r)
+	}
+}
+
+// A refused service account is remembered for a while: a broadcast through it does not
+// send one token request per device.
+func TestRefusedAccountIsNotAskedAgainAtOnce(t *testing.T) {
+	cred, _ := serviceAccount(t, "demo-project")
+	_, other := serviceAccount(t, "demo-project")
+	var calls atomic.Int32
+	tok := tokenServer(t, other, "x", &calls)
+	s, _ := New(Options{Endpoint: "http://127.0.0.1:1", TokenURL: tok.URL})(cred)
+	for range 50 {
+		if r := s.Send(context.Background(), provider.Target{Token: "t"}, msg); r.Class != provider.Credential {
+			t.Fatalf("send: %+v", r)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("%d token requests for 50 sends with a refused account, want 1", n)
+	}
+}
+
+// A hanging token endpoint holds no one past their own deadline.
+func TestCallersDoNotWaitOnAHangingTokenEndpoint(t *testing.T) {
+	cred, _ := serviceAccount(t, "demo-project")
+	release := make(chan struct{})
+	tok := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer tok.Close()
+	defer close(release)
+	s, _ := New(Options{Endpoint: "http://127.0.0.1:1", TokenURL: tok.URL})(cred)
+	var wg sync.WaitGroup
+	start := time.Now()
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			if r := s.Send(ctx, provider.Target{Token: "t"}, msg); r.Class != provider.Retryable {
+				t.Errorf("send: %+v", r)
+			}
+		}()
+	}
+	wg.Wait()
+	if el := time.Since(start); el > 2*time.Second {
+		t.Fatalf("10 sends with 200ms deadlines took %v behind a hanging token endpoint", el)
 	}
 }
