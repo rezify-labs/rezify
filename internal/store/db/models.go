@@ -95,6 +95,12 @@ type Notification struct {
 	Status         string
 	IdempotencyKey *string
 	CreatedAt      time.Time
+	PlannerID      *uuid.UUID
+	PlannerUntil   *time.Time
+	PlanCursor     *uuid.UUID
+	PlanUpper      *uuid.UUID
+	PlanSeq        int32
+	PlannedAt      *time.Time
 }
 
 type NotificationIdempotency struct {

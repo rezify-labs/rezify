@@ -67,6 +67,74 @@ func (q *Queries) AppendAudit(ctx context.Context, arg AppendAuditParams) error 
 	return err
 }
 
+const batchBoundary = `-- name: BatchBoundary :one
+SELECT id FROM subscribers WHERE env_id = $1::uuid AND id > $2::uuid
+ORDER BY id OFFSET $3::integer LIMIT 1
+`
+
+type BatchBoundaryParams struct {
+	EnvID        uuid.UUID
+	After        uuid.UUID
+	SizeMinusOne int32
+}
+
+// The id that ends the next batch: the size-th subscriber after the cursor.
+func (q *Queries) BatchBoundary(ctx context.Context, arg BatchBoundaryParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, batchBoundary, arg.EnvID, arg.After, arg.SizeMinusOne)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const claimForPlanning = `-- name: ClaimForPlanning :one
+UPDATE notifications SET status = 'planning', planner_id = $1::uuid,
+    planner_until = now() + make_interval(secs => $2::double precision)
+WHERE env_id = $3::uuid AND id = $4::uuid AND created_at = $5::timestamptz
+  AND (status = 'accepted'
+       OR (status = 'planning' AND (planner_until < now() OR planner_id = $1::uuid)))
+RETURNING id, env_id, service_id, api_key_id, lane, audience, content, status, idempotency_key, created_at, planner_id, planner_until, plan_cursor, plan_upper, plan_seq, planned_at
+`
+
+type ClaimForPlanningParams struct {
+	Planner      uuid.UUID
+	LeaseSeconds float64
+	EnvID        uuid.UUID
+	ID           uuid.UUID
+	CreatedAt    time.Time
+}
+
+// Takes a notification for planning: a fresh one, or one whose planner's lease expired,
+// or one this planner already holds (a redelivered job resumes).
+func (q *Queries) ClaimForPlanning(ctx context.Context, arg ClaimForPlanningParams) (Notification, error) {
+	row := q.db.QueryRow(ctx, claimForPlanning,
+		arg.Planner,
+		arg.LeaseSeconds,
+		arg.EnvID,
+		arg.ID,
+		arg.CreatedAt,
+	)
+	var i Notification
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.ServiceID,
+		&i.ApiKeyID,
+		&i.Lane,
+		&i.Audience,
+		&i.Content,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.PlannerID,
+		&i.PlannerUntil,
+		&i.PlanCursor,
+		&i.PlanUpper,
+		&i.PlanSeq,
+		&i.PlannedAt,
+	)
+	return i, err
+}
+
 const claimIdempotencyKey = `-- name: ClaimIdempotencyKey :execrows
 INSERT INTO notification_idempotency (env_id, service_id, idempotency_key, notification_id)
 VALUES ($1, $2, $3, $4)
@@ -382,6 +450,32 @@ func (q *Queries) ExpireIDVSecretsBeyond(ctx context.Context, arg ExpireIDVSecre
 	return err
 }
 
+const finishPlanning = `-- name: FinishPlanning :execrows
+UPDATE notifications SET status = 'planned', planned_at = now(), planner_until = NULL
+WHERE env_id = $1::uuid AND id = $2::uuid AND created_at = $3::timestamptz
+  AND status = 'planning' AND planner_id = $4::uuid
+`
+
+type FinishPlanningParams struct {
+	EnvID     uuid.UUID
+	ID        uuid.UUID
+	CreatedAt time.Time
+	Planner   uuid.UUID
+}
+
+func (q *Queries) FinishPlanning(ctx context.Context, arg FinishPlanningParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishPlanning,
+		arg.EnvID,
+		arg.ID,
+		arg.CreatedAt,
+		arg.Planner,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
 SELECT id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at, revoked_at, last_used_at, created_at FROM api_keys WHERE key_hash = $1
 `
@@ -520,7 +614,7 @@ func (q *Queries) GetIdempotentNotificationID(ctx context.Context, arg GetIdempo
 }
 
 const getNotification = `-- name: GetNotification :one
-SELECT id, env_id, service_id, api_key_id, lane, audience, content, status, idempotency_key, created_at FROM notifications WHERE env_id = $1 AND id = $2 AND created_at = $3
+SELECT id, env_id, service_id, api_key_id, lane, audience, content, status, idempotency_key, created_at, planner_id, planner_until, plan_cursor, plan_upper, plan_seq, planned_at FROM notifications WHERE env_id = $1 AND id = $2 AND created_at = $3
 `
 
 type GetNotificationParams struct {
@@ -543,6 +637,12 @@ func (q *Queries) GetNotification(ctx context.Context, arg GetNotificationParams
 		&i.Status,
 		&i.IdempotencyKey,
 		&i.CreatedAt,
+		&i.PlannerID,
+		&i.PlannerUntil,
+		&i.PlanCursor,
+		&i.PlanUpper,
+		&i.PlanSeq,
+		&i.PlannedAt,
 	)
 	return i, err
 }
@@ -706,6 +806,17 @@ func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) erro
 		arg.NotificationCreatedAt,
 	)
 	return err
+}
+
+const lastSubscriberID = `-- name: LastSubscriberID :one
+SELECT id FROM subscribers WHERE env_id = $1 ORDER BY id DESC LIMIT 1
+`
+
+func (q *Queries) LastSubscriberID(ctx context.Context, envID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lastSubscriberID, envID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const listActiveDevicesForSubscribers = `-- name: ListActiveDevicesForSubscribers :many
@@ -999,6 +1110,30 @@ func (q *Queries) ListValidIDVSecrets(ctx context.Context, envID uuid.UUID) ([]L
 	return items, nil
 }
 
+const pausePlanning = `-- name: PausePlanning :exec
+UPDATE notifications SET planner_until = now()
+WHERE env_id = $1::uuid AND id = $2::uuid AND created_at = $3::timestamptz
+  AND status = 'planning' AND planner_id = $4::uuid
+`
+
+type PausePlanningParams struct {
+	EnvID     uuid.UUID
+	ID        uuid.UUID
+	CreatedAt time.Time
+	Planner   uuid.UUID
+}
+
+// Lets the lease lapse now, so any planner may resume once the job comes back.
+func (q *Queries) PausePlanning(ctx context.Context, arg PausePlanningParams) error {
+	_, err := q.db.Exec(ctx, pausePlanning,
+		arg.EnvID,
+		arg.ID,
+		arg.CreatedAt,
+		arg.Planner,
+	)
+	return err
+}
+
 const pruneIdempotencyKeys = `-- name: PruneIdempotencyKeys :execrows
 DELETE FROM notification_idempotency WHERE env_id = $1 AND created_at < $2::timestamptz
 `
@@ -1128,6 +1263,42 @@ func (q *Queries) RewrapTLSCache(ctx context.Context, arg RewrapTLSCacheParams) 
 		arg.Sealed,
 		arg.KeyVersion,
 		arg.OldSealed,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const savePlanProgress = `-- name: SavePlanProgress :execrows
+UPDATE notifications SET plan_cursor = $1, plan_upper = $2, plan_seq = $3::integer,
+    planner_until = now() + make_interval(secs => $4::double precision)
+WHERE env_id = $5::uuid AND id = $6::uuid AND created_at = $7::timestamptz
+  AND status = 'planning' AND planner_id = $8::uuid
+`
+
+type SavePlanProgressParams struct {
+	PlanCursor   *uuid.UUID
+	PlanUpper    *uuid.UUID
+	PlanSeq      int32
+	LeaseSeconds float64
+	EnvID        uuid.UUID
+	ID           uuid.UUID
+	CreatedAt    time.Time
+	Planner      uuid.UUID
+}
+
+// Records progress and renews the lease; 0 rows means the lease was lost.
+func (q *Queries) SavePlanProgress(ctx context.Context, arg SavePlanProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, savePlanProgress,
+		arg.PlanCursor,
+		arg.PlanUpper,
+		arg.PlanSeq,
+		arg.LeaseSeconds,
+		arg.EnvID,
+		arg.ID,
+		arg.CreatedAt,
+		arg.Planner,
 	)
 	if err != nil {
 		return 0, err

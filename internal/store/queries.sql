@@ -259,3 +259,39 @@ WHERE leader_leases.expires_at < now() OR leader_leases.holder = EXCLUDED.holder
 -- name: ReleaseLease :exec
 UPDATE leader_leases SET expires_at = now() WHERE name = @name::text AND holder = @holder::uuid;
 
+
+-- name: ClaimForPlanning :one
+-- Takes a notification for planning: a fresh one, or one whose planner's lease expired,
+-- or one this planner already holds (a redelivered job resumes).
+UPDATE notifications SET status = 'planning', planner_id = @planner::uuid,
+    planner_until = now() + make_interval(secs => @lease_seconds::double precision)
+WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz
+  AND (status = 'accepted'
+       OR (status = 'planning' AND (planner_until < now() OR planner_id = @planner::uuid)))
+RETURNING *;
+
+-- name: LastSubscriberID :one
+SELECT id FROM subscribers WHERE env_id = $1 ORDER BY id DESC LIMIT 1;
+
+-- name: BatchBoundary :one
+-- The id that ends the next batch: the size-th subscriber after the cursor.
+SELECT id FROM subscribers WHERE env_id = @env_id::uuid AND id > @after::uuid
+ORDER BY id OFFSET @size_minus_one::integer LIMIT 1;
+
+-- name: SavePlanProgress :execrows
+-- Records progress and renews the lease; 0 rows means the lease was lost.
+UPDATE notifications SET plan_cursor = @plan_cursor, plan_upper = @plan_upper, plan_seq = @plan_seq::integer,
+    planner_until = now() + make_interval(secs => @lease_seconds::double precision)
+WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz
+  AND status = 'planning' AND planner_id = @planner::uuid;
+
+-- name: PausePlanning :exec
+-- Lets the lease lapse now, so any planner may resume once the job comes back.
+UPDATE notifications SET planner_until = now()
+WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz
+  AND status = 'planning' AND planner_id = @planner::uuid;
+
+-- name: FinishPlanning :execrows
+UPDATE notifications SET status = 'planned', planned_at = now(), planner_until = NULL
+WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz
+  AND status = 'planning' AND planner_id = @planner::uuid;
