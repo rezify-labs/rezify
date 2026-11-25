@@ -78,6 +78,12 @@ type IdvSecret struct {
 	ExpiresAt  *time.Time
 }
 
+type LeaderLease struct {
+	Name      string
+	Holder    uuid.UUID
+	ExpiresAt time.Time
+}
+
 type Notification struct {
 	ID             uuid.UUID
 	EnvID          uuid.UUID
@@ -93,6 +99,7 @@ type Notification struct {
 
 type NotificationIdempotency struct {
 	EnvID          uuid.UUID
+	ServiceID      uuid.UUID
 	IdempotencyKey string
 	NotificationID uuid.UUID
 	CreatedAt      time.Time

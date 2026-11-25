@@ -27,12 +27,14 @@ CREATE POLICY env_isolation ON notifications
 
 -- A unique constraint on a partitioned table must include the partition key, so the
 -- idempotency key (spec 5.1) lives in its own table. Keys are kept at least 24 hours.
+-- They are scoped per service, so one backend cannot claim another's keys in advance.
 CREATE TABLE notification_idempotency (
     env_id          uuid NOT NULL REFERENCES environments (id) ON DELETE CASCADE,
+    service_id      uuid NOT NULL REFERENCES services (id) ON DELETE CASCADE,
     idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 255),
     notification_id uuid NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (env_id, idempotency_key)
+    PRIMARY KEY (env_id, service_id, idempotency_key)
 );
 
 CREATE INDEX notification_idempotency_age ON notification_idempotency (env_id, created_at);
@@ -58,11 +60,22 @@ CREATE TABLE outbox (
 CREATE INDEX outbox_age ON outbox (created_at);
 
 -- Partitions are DDL, which the runtime role (it owns nothing) cannot run. This function
--- runs as its owner, the migrating role. It takes only a bounded month count, builds
--- every name itself, and fixes its search_path, so a caller cannot steer it.
+-- runs as its owner, the migrating role, so nothing about the caller may steer it:
+-- - it takes only a bounded month count and builds every name itself;
+-- - search_path holds only pg_catalog and pg_temp (last), so a function the caller
+--   planted in public cannot win overload resolution; every table is public.-qualified;
+-- - TimeZone and DateStyle are fixed, so the caller's settings cannot shift the bounds;
+-- - lock_timeout bounds the ACCESS EXCLUSIVE lock it needs: a long transaction on
+--   notifications makes it fail (the scheduler retries hourly, months ahead) instead of
+--   queueing every send behind it.
 -- +goose StatementBegin
 CREATE FUNCTION rezify_ensure_notification_partitions(months_ahead integer) RETURNS integer
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET TimeZone = 'UTC'
+SET DateStyle = 'ISO, YMD'
+SET lock_timeout = '2s'
+AS $$
 DECLARE
     first_month timestamp := date_trunc('month', now() AT TIME ZONE 'UTC');
     m           timestamp;
@@ -79,7 +92,8 @@ BEGIN
         IF to_regclass('public.' || part) IS NULL THEN
             EXECUTE format(
                 'CREATE TABLE public.%I PARTITION OF public.notifications FOR VALUES FROM (%L) TO (%L)',
-                part, (m AT TIME ZONE 'UTC'), ((m + interval '1 month') AT TIME ZONE 'UTC'));
+                part, to_char(m, 'YYYY-MM-DD HH24:MI:SS') || '+00',
+                to_char(m + interval '1 month', 'YYYY-MM-DD HH24:MI:SS') || '+00');
             -- Reached only through the parent; refuse direct access outright.
             EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', part);
             EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', part);
@@ -98,12 +112,22 @@ SELECT rezify_ensure_notification_partitions(3);
 
 -- Notifications are never deleted row by row (old partitions are dropped), so no DELETE.
 GRANT SELECT, INSERT, UPDATE ON notifications TO rezify_runtime;
-GRANT SELECT, INSERT, DELETE ON notification_idempotency TO rezify_runtime;
--- UPDATE only because the sweeper locks rows with FOR UPDATE SKIP LOCKED.
-GRANT SELECT, INSERT, UPDATE, DELETE ON outbox TO rezify_runtime;
+GRANT SELECT, INSERT, DELETE ON notification_idempotency, outbox TO rezify_runtime;
+
+-- Leadership for install-wide roles (the scheduler) as a lease row rather than an
+-- advisory lock: session-level advisory locks do not survive PgBouncer in transaction
+-- mode (spec 7.2), and a lease works through any pooler.
+CREATE TABLE leader_leases (
+    name       text PRIMARY KEY CHECK (length(name) BETWEEN 1 AND 64),
+    holder     uuid NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+
+GRANT SELECT, INSERT, UPDATE ON leader_leases TO rezify_runtime;
 
 -- +goose Down
-REVOKE ALL ON notifications, notification_idempotency, outbox FROM rezify_runtime;
+REVOKE ALL ON notifications, notification_idempotency, outbox, leader_leases FROM rezify_runtime;
+DROP TABLE leader_leases;
 DROP FUNCTION rezify_ensure_notification_partitions(integer);
 DROP TABLE outbox;
 DROP TABLE notification_idempotency;

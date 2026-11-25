@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -29,6 +30,7 @@ var migrationFiles embed.FS
 // Errors for roles Rezify refuses to run as.
 var (
 	ErrUnsafeRole = errors.New("store: the database role is a superuser or has BYPASSRLS, which skips row-level security; connect as the runtime role")
+	ErrCreateRole = errors.New("store: the database role can create objects in a schema, which would let it plant functions and tables; revoke CREATE (PostgreSQL 14 and older grant it on public to everyone: REVOKE CREATE ON SCHEMA public FROM PUBLIC)")
 	ErrOwnerRole  = errors.New("store: the database role owns Rezify's tables, so it could disable row-level security and the audit trigger; connect as the runtime role and use the owner only for migrations")
 )
 
@@ -67,13 +69,16 @@ func open(ctx context.Context, url string, runtime bool) (*Store, error) {
 }
 
 func checkRuntimeRole(ctx context.Context, pool *pgxpool.Pool) error {
-	var super, bypass, owns bool
+	var super, bypass, owns, creates bool
 	err := pool.QueryRow(ctx, `
 		SELECT r.rolsuper, r.rolbypassrls,
 		       EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		               WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-		                 AND pg_has_role(current_user, c.relowner, 'USAGE'))
-		FROM pg_roles r WHERE r.rolname = current_user`).Scan(&super, &bypass, &owns)
+		                 AND pg_has_role(current_user, c.relowner, 'USAGE')),
+		       EXISTS (SELECT 1 FROM pg_namespace n
+		               WHERE n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+		                 AND has_schema_privilege(current_user, n.oid, 'CREATE'))
+		FROM pg_roles r WHERE r.rolname = current_user`).Scan(&super, &bypass, &owns, &creates)
 	if err != nil {
 		return fmt.Errorf("store: check role: %w", err)
 	}
@@ -82,6 +87,8 @@ func checkRuntimeRole(ctx context.Context, pool *pgxpool.Pool) error {
 		return ErrUnsafeRole
 	case owns:
 		return ErrOwnerRole
+	case creates:
+		return ErrCreateRole
 	}
 	return nil
 }
@@ -144,40 +151,35 @@ func (s *Store) Admin(ctx context.Context, fn func(q *db.Queries) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return fn(db.New(tx)) })
 }
 
-// Leadership is a session-level advisory lock held on a dedicated connection. Postgres
-// releases it when the connection ends, so a crashed leader frees it by itself.
-type Leadership struct {
-	conn *pgxpool.Conn
-	key  int64
+// Lease is leadership held as a row with an expiry (table leader_leases). Unlike an
+// advisory lock it works through any connection pooler. The holder renews it; if the
+// holder stops (crash, pause, network loss) another instance takes over once it expires.
+type Lease struct {
+	st     *Store
+	name   string
+	holder uuid.UUID
+	ttl    time.Duration
 }
 
-// TryLead takes the advisory lock key if no other session holds it.
-func (s *Store) TryLead(ctx context.Context, key int64) (*Leadership, bool, error) {
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	var ok bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&ok); err != nil || !ok {
-		conn.Release()
-		return nil, false, err
-	}
-	return &Leadership{conn: conn, key: key}, true, nil
+// NewLease returns a lease on name for a new, random holder.
+func (s *Store) NewLease(name string, ttl time.Duration) *Lease {
+	return &Lease{st: s, name: name, holder: uuid.New(), ttl: ttl}
 }
 
-// Alive reports whether the lock's connection still works; if it does not, Postgres
-// has released the lock and another instance may hold it.
-func (l *Leadership) Alive(ctx context.Context) bool {
-	var held bool
-	err := l.conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()
-		AND objid = ($1::bigint & 4294967295)::oid AND classid = ($1::bigint >> 32)::oid AND granted)`, l.key).Scan(&held)
-	return err == nil && held
+// Acquire takes or renews the lease and reports whether this holder has it.
+func (l *Lease) Acquire(ctx context.Context) (bool, error) {
+	var n int64
+	err := l.st.Admin(ctx, func(q *db.Queries) error {
+		var err error
+		n, err = q.AcquireLease(ctx, db.AcquireLeaseParams{Name: l.name, Holder: l.holder, TtlSeconds: l.ttl.Seconds()})
+		return err
+	})
+	return n == 1, err
 }
 
-// Release gives up the lock and returns the connection.
-func (l *Leadership) Release(ctx context.Context) {
-	if _, err := l.conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, l.key); err != nil {
-		_ = l.conn.Conn().Close(ctx) // a closed connection is dropped by the pool, and with it the lock
-	}
-	l.conn.Release()
+// Release ends the lease if this holder has it, so another instance need not wait.
+func (l *Lease) Release(ctx context.Context) error {
+	return l.st.Admin(ctx, func(q *db.Queries) error {
+		return q.ReleaseLease(ctx, db.ReleaseLeaseParams{Name: l.name, Holder: l.holder})
+	})
 }

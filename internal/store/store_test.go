@@ -473,34 +473,149 @@ func TestPartitionsAreReachableOnlyThroughTheirParent(t *testing.T) {
 	}
 }
 
-// When the leader's connection dies (crash, network loss), Postgres releases the lock:
-// Alive must notice, and another instance can lead.
-func TestLeadershipLostWithItsConnection(t *testing.T) {
+func ownerConn(t *testing.T) *pgx.Conn {
+	t.Helper()
+	c, err := pgx.Connect(context.Background(), ownerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	return c
+}
+
+// A runtime role that can create objects could plant functions that a SECURITY DEFINER
+// function or a careless query might call: refuse to start with one.
+func TestRefusesRoleThatCanCreateObjects(t *testing.T) {
 	needDB(t)
 	ctx := context.Background()
-	const key = 0x72657a6966790099
-	l, ok, err := st.TryLead(ctx, key)
-	if err != nil || !ok {
-		t.Fatalf("TryLead = %v, %v", ok, err)
+	owner := ownerConn(t)
+	if _, err := owner.Exec(ctx, `GRANT CREATE ON SCHEMA public TO rezify_runtime`); err != nil {
+		t.Fatal(err)
 	}
-	if !l.Alive(ctx) {
-		t.Fatal("a fresh leader is not alive")
+	defer func() { _, _ = owner.Exec(ctx, `REVOKE CREATE ON SCHEMA public FROM rezify_runtime`) }()
+	if _, err := Open(ctx, appURL); !errors.Is(err, ErrCreateRole) {
+		t.Fatalf("Open with CREATE on public: err = %v, want ErrCreateRole", err)
 	}
-	_ = l.conn.Conn().Close(ctx)
-	if l.Alive(ctx) {
-		t.Fatal("Alive after the connection closed")
+}
+
+// Even a caller that can plant functions in public and chooses its own TimeZone and
+// DateStyle cannot steer the partition function: it must not call the planted function,
+// and it must cut every partition at midnight UTC.
+func TestPartitionFunctionCannotBeSteeredByItsCaller(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	owner := ownerConn(t)
+	if _, err := owner.Exec(ctx, `GRANT CREATE ON SCHEMA public TO rezify_runtime`); err != nil {
+		t.Fatal(err)
 	}
-	l.Release(ctx)
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		other, ok, err := st.TryLead(ctx, key)
-		if ok {
-			other.Release(ctx)
-			return
+	app, err := pgx.Connect(ctx, appURL) // a raw connection: Open would refuse this role now
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = app.Exec(ctx, `DROP FUNCTION IF EXISTS public.format(text, text, text, text)`)
+		_ = app.Close(ctx)
+		_, _ = owner.Exec(ctx, `REVOKE CREATE ON SCHEMA public FROM rezify_runtime`)
+	}()
+	for _, q := range []string{
+		`CREATE FUNCTION public.format(text, text, text, text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'hijacked'; END $$`,
+		`SET DateStyle = 'Postgres'`,
+		`SET TimeZone = 'EST+3'`,
+	} {
+		if _, err := app.Exec(ctx, q); err != nil {
+			t.Fatal(err)
 		}
-		if err != nil || time.Now().After(deadline) {
-			t.Fatalf("another instance could not lead after the leader's connection died: %v", err)
+	}
+	// Drop the furthest months so the call below must create partitions.
+	for i := 4; i <= 12; i++ {
+		name := "notifications_" + time.Now().UTC().AddDate(0, i, 0).Format("2006_01")
+		_, _ = owner.Exec(ctx, `DROP TABLE IF EXISTS `+pgx.Identifier{name}.Sanitize())
+	}
+	if _, err := app.Exec(ctx, `SELECT rezify_ensure_notification_partitions(12)`); err != nil {
+		t.Fatalf("ensure partitions with a planted format(): %v", err)
+	}
+	rows, err := owner.Query(ctx, `
+		SELECT c.relname, pg_get_expr(c.relpartbound, c.oid) FROM pg_class c
+		WHERE c.relispartition AND c.relkind = 'r' AND c.relname LIKE 'notifications\_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var name, bound string
+		if err := rows.Scan(&name, &bound); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(50 * time.Millisecond)
+		n++
+		month := strings.Replace(strings.TrimPrefix(name, "notifications_"), "_", "-", 1)
+		if !strings.Contains(bound, "FROM ('"+month+"-01 00:00:00+00')") {
+			t.Errorf("partition %s is cut at %s, not midnight UTC on the first", name, bound)
+		}
+	}
+	if n < 13 {
+		t.Fatalf("%d partitions, want 13", n)
+	}
+}
+
+// Creating a partition needs an ACCESS EXCLUSIVE lock on notifications. Behind a long
+// transaction it must give up quickly instead of making every send wait behind it.
+func TestPartitionFunctionGivesUpOnALockedTable(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	owner := ownerConn(t)
+	far := "notifications_" + time.Now().UTC().AddDate(0, 12, 0).Format("2006_01")
+	if _, err := owner.Exec(ctx, `DROP TABLE IF EXISTS `+pgx.Identifier{far}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := pgx.Connect(ctx, ownerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Close(ctx) }()
+	tx, err := holder.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT count(*) FROM notifications`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = st.pool.Exec(ctx, `SELECT rezify_ensure_notification_partitions(12)`)
+	_ = tx.Rollback(ctx)
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("ensure partitions behind a long transaction: err=%v after %v; want a lock timeout within seconds", err, time.Since(start))
+	}
+	if _, err := st.pool.Exec(ctx, `SELECT rezify_ensure_notification_partitions(12)`); err != nil {
+		t.Fatalf("retry after the transaction ended: %v", err)
+	}
+}
+
+func TestLeaseIsExclusiveAndExpires(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	name := "test-" + uuid.NewString()
+	a, b := st.NewLease(name, 300*time.Millisecond), st.NewLease(name, 300*time.Millisecond)
+	if ok, err := a.Acquire(ctx); err != nil || !ok {
+		t.Fatalf("a: %v %v", ok, err)
+	}
+	if ok, _ := b.Acquire(ctx); ok {
+		t.Fatal("b took a lease a holds")
+	}
+	if ok, _ := a.Acquire(ctx); !ok {
+		t.Fatal("a could not renew its own lease")
+	}
+	time.Sleep(400 * time.Millisecond) // a stops renewing: crashed, paused or cut off
+	if ok, _ := b.Acquire(ctx); !ok {
+		t.Fatal("b could not take over an expired lease")
+	}
+	if ok, _ := a.Acquire(ctx); ok {
+		t.Fatal("a renewed a lease b now holds")
+	}
+	if err := b.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := a.Acquire(ctx); !ok {
+		t.Fatal("a could not take a released lease")
 	}
 }

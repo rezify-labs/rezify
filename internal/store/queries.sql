@@ -220,12 +220,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: ClaimIdempotencyKey :execrows
 -- 1 when this request owns the key; 0 when an earlier request already holds it.
-INSERT INTO notification_idempotency (env_id, idempotency_key, notification_id)
-VALUES ($1, $2, $3)
-ON CONFLICT (env_id, idempotency_key) DO NOTHING;
+INSERT INTO notification_idempotency (env_id, service_id, idempotency_key, notification_id)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (env_id, service_id, idempotency_key) DO NOTHING;
 
 -- name: GetIdempotentNotificationID :one
-SELECT notification_id FROM notification_idempotency WHERE env_id = $1 AND idempotency_key = $2;
+SELECT notification_id FROM notification_idempotency WHERE env_id = $1 AND service_id = $2 AND idempotency_key = $3;
 
 -- name: PruneIdempotencyKeys :execrows
 DELETE FROM notification_idempotency WHERE env_id = $1 AND created_at < @before::timestamptz;
@@ -241,10 +241,21 @@ DELETE FROM outbox WHERE notification_id = $1;
 
 -- name: ListStaleOutbox :many
 -- Rows whose plan job may never have been queued: older than the grace the API gets
--- to queue it itself. SKIP LOCKED lets a second sweeper (during a leader change) pass.
+-- to queue it itself. Not locked: the sweeper calls the queue outside any transaction,
+-- and a plan job queued twice is harmless (the planner claims a notification once).
 SELECT * FROM outbox
 WHERE created_at < now() - make_interval(secs => @older_than_seconds::double precision)
 ORDER BY created_at
-LIMIT $1
-FOR UPDATE SKIP LOCKED;
+LIMIT $1;
+
+-- name: AcquireLease :execrows
+-- 1 when holder now holds the lease (newly, or renewed); 0 when another holder's lease
+-- has not expired.
+INSERT INTO leader_leases (name, holder, expires_at)
+VALUES (@name::text, @holder::uuid, now() + make_interval(secs => @ttl_seconds::double precision))
+ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+WHERE leader_leases.expires_at < now() OR leader_leases.holder = EXCLUDED.holder;
+
+-- name: ReleaseLease :exec
+UPDATE leader_leases SET expires_at = now() WHERE name = @name::text AND holder = @holder::uuid;
 

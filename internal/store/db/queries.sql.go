@@ -14,6 +14,29 @@ import (
 	"github.com/google/uuid"
 )
 
+const acquireLease = `-- name: AcquireLease :execrows
+INSERT INTO leader_leases (name, holder, expires_at)
+VALUES ($1::text, $2::uuid, now() + make_interval(secs => $3::double precision))
+ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+WHERE leader_leases.expires_at < now() OR leader_leases.holder = EXCLUDED.holder
+`
+
+type AcquireLeaseParams struct {
+	Name       string
+	Holder     uuid.UUID
+	TtlSeconds float64
+}
+
+// 1 when holder now holds the lease (newly, or renewed); 0 when another holder's lease
+// has not expired.
+func (q *Queries) AcquireLease(ctx context.Context, arg AcquireLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acquireLease, arg.Name, arg.Holder, arg.TtlSeconds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const appendAudit = `-- name: AppendAudit :exec
 INSERT INTO audit_log (id, actor_type, actor_id, action, target, env_id, ip, meta)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -45,20 +68,26 @@ func (q *Queries) AppendAudit(ctx context.Context, arg AppendAuditParams) error 
 }
 
 const claimIdempotencyKey = `-- name: ClaimIdempotencyKey :execrows
-INSERT INTO notification_idempotency (env_id, idempotency_key, notification_id)
-VALUES ($1, $2, $3)
-ON CONFLICT (env_id, idempotency_key) DO NOTHING
+INSERT INTO notification_idempotency (env_id, service_id, idempotency_key, notification_id)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (env_id, service_id, idempotency_key) DO NOTHING
 `
 
 type ClaimIdempotencyKeyParams struct {
 	EnvID          uuid.UUID
+	ServiceID      uuid.UUID
 	IdempotencyKey string
 	NotificationID uuid.UUID
 }
 
 // 1 when this request owns the key; 0 when an earlier request already holds it.
 func (q *Queries) ClaimIdempotencyKey(ctx context.Context, arg ClaimIdempotencyKeyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, claimIdempotencyKey, arg.EnvID, arg.IdempotencyKey, arg.NotificationID)
+	result, err := q.db.Exec(ctx, claimIdempotencyKey,
+		arg.EnvID,
+		arg.ServiceID,
+		arg.IdempotencyKey,
+		arg.NotificationID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -474,16 +503,17 @@ func (q *Queries) GetEnvironmentKinds(ctx context.Context, ids []uuid.UUID) ([]G
 }
 
 const getIdempotentNotificationID = `-- name: GetIdempotentNotificationID :one
-SELECT notification_id FROM notification_idempotency WHERE env_id = $1 AND idempotency_key = $2
+SELECT notification_id FROM notification_idempotency WHERE env_id = $1 AND service_id = $2 AND idempotency_key = $3
 `
 
 type GetIdempotentNotificationIDParams struct {
 	EnvID          uuid.UUID
+	ServiceID      uuid.UUID
 	IdempotencyKey string
 }
 
 func (q *Queries) GetIdempotentNotificationID(ctx context.Context, arg GetIdempotentNotificationIDParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, getIdempotentNotificationID, arg.EnvID, arg.IdempotencyKey)
+	row := q.db.QueryRow(ctx, getIdempotentNotificationID, arg.EnvID, arg.ServiceID, arg.IdempotencyKey)
 	var notification_id uuid.UUID
 	err := row.Scan(&notification_id)
 	return notification_id, err
@@ -871,7 +901,6 @@ SELECT notification_id, env_id, lane, notification_created_at, created_at FROM o
 WHERE created_at < now() - make_interval(secs => $2::double precision)
 ORDER BY created_at
 LIMIT $1
-FOR UPDATE SKIP LOCKED
 `
 
 type ListStaleOutboxParams struct {
@@ -880,7 +909,8 @@ type ListStaleOutboxParams struct {
 }
 
 // Rows whose plan job may never have been queued: older than the grace the API gets
-// to queue it itself. SKIP LOCKED lets a second sweeper (during a leader change) pass.
+// to queue it itself. Not locked: the sweeper calls the queue outside any transaction,
+// and a plan job queued twice is harmless (the planner claims a notification once).
 func (q *Queries) ListStaleOutbox(ctx context.Context, arg ListStaleOutboxParams) ([]Outbox, error) {
 	rows, err := q.db.Query(ctx, listStaleOutbox, arg.Limit, arg.OlderThanSeconds)
 	if err != nil {
@@ -999,6 +1029,20 @@ type PutTLSCacheParams struct {
 
 func (q *Queries) PutTLSCache(ctx context.Context, arg PutTLSCacheParams) error {
 	_, err := q.db.Exec(ctx, putTLSCache, arg.Name, arg.Sealed, arg.KeyVersion)
+	return err
+}
+
+const releaseLease = `-- name: ReleaseLease :exec
+UPDATE leader_leases SET expires_at = now() WHERE name = $1::text AND holder = $2::uuid
+`
+
+type ReleaseLeaseParams struct {
+	Name   string
+	Holder uuid.UUID
+}
+
+func (q *Queries) ReleaseLease(ctx context.Context, arg ReleaseLeaseParams) error {
+	_, err := q.db.Exec(ctx, releaseLease, arg.Name, arg.Holder)
 	return err
 }
 
