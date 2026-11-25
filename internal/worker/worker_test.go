@@ -383,3 +383,36 @@ func TestDevicesAreReadInPages(t *testing.T) {
 		t.Fatalf("%d jobs for %d devices, want 5 (four of 500, one of 100)", len(js), len(want))
 	}
 }
+
+// Devices of providers without workers are recorded as failed, not queued for nobody.
+func TestDevicesWithoutAProviderWorkerAreRecorded(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ps := people(t, st, dev, 2, "", "fcm", "apns")
+	id, at := notification(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext, ps[1].ext}}, content, "")
+	q := memqueue.New()
+	h := Handler(Options{Store: st, Queue: q, Log: quiet, Providers: []string{"fcm"}})
+	if err := h(context.Background(), batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, List: true})); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := q.Depth(context.Background(), pipeline.DeliveryQueue("apns")); n != 0 {
+		t.Fatal("apns jobs queued with no apns worker")
+	}
+	if n, _ := q.Depth(context.Background(), pipeline.DeliveryQueue("fcm")); n != 1 {
+		t.Fatalf("%d fcm jobs, want 1", n)
+	}
+	ctx := context.Background()
+	var failed int64
+	_ = st.InEnv(ctx, dev, func(qq *db.Queries) error {
+		rows, err := qq.CountDeliveries(ctx, db.CountDeliveriesParams{EnvID: dev, NotificationID: id})
+		for _, r := range rows {
+			if r.Status == "failed" {
+				failed = r.N
+			}
+		}
+		return err
+	})
+	if failed != 2 {
+		t.Fatalf("%d apns devices recorded as failed, want 2", failed)
+	}
+}

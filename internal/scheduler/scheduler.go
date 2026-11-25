@@ -184,26 +184,32 @@ func sweepOnce(ctx context.Context, o Options) (int, bool, error) {
 // older than the TTL.
 func Maintain(ctx context.Context, o Options) error {
 	o.defaults()
+	// Each step in its own transaction: a step that times out on a lock (dropping a day
+	// waits for readers of deliveries) must not undo or skip the others.
+	step := func(f func(q *db.Queries) error) error { return o.Store.Admin(ctx, f) }
+	errs := []error{
+		step(func(q *db.Queries) error {
+			_, err := q.EnsureNotificationPartitions(ctx, store.PartitionMonthsAhead)
+			return err
+		}),
+		step(func(q *db.Queries) error {
+			_, err := q.EnsureDeliveryPartitions(ctx, store.PartitionDaysAhead)
+			return err
+		}),
+		step(func(q *db.Queries) error {
+			_, err := q.DropOldDeliveryPartitions(ctx, int32(o.DeliveryRetention.Hours()/24)) //nolint:gosec // days
+			return err
+		}),
+	}
 	var envs []uuid.UUID
-	err := o.Store.Admin(ctx, func(q *db.Queries) error {
-		if _, err := q.EnsureNotificationPartitions(ctx, store.PartitionMonthsAhead); err != nil {
-			return err
-		}
-		if _, err := q.EnsureDeliveryPartitions(ctx, store.PartitionDaysAhead); err != nil {
-			return err
-		}
-		if _, err := q.DropOldDeliveryPartitions(ctx, int32(o.DeliveryRetention.Hours()/24)); err != nil { //nolint:gosec // days
-			return err
-		}
+	if err := step(func(q *db.Queries) error {
 		var err error
 		envs, err = q.ListEnvironmentIDs(ctx)
 		return err
-	})
-	if err != nil {
-		return err
+	}); err != nil {
+		return errors.Join(append(errs, err)...)
 	}
 	before := o.Now().Add(-o.IdempotencyTTL)
-	var errs []error
 	for _, env := range envs {
 		errs = append(errs, o.Store.InEnv(ctx, env, func(q *db.Queries) error {
 			_, err := q.PruneIdempotencyKeys(ctx, db.PruneIdempotencyKeysParams{EnvID: env, Before: before})

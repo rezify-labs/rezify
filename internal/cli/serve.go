@@ -158,7 +158,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		defer closeDedupe()
 		g.Go(func() error {
-			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log}); err != nil {
+			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log, Providers: []string{"fcm"}}); err != nil {
 				return fmt.Errorf("worker: %w", err)
 			}
 			return nil

@@ -38,6 +38,10 @@ type Options struct {
 	Concurrency int           // 8 batches at once
 	Visibility  time.Duration // 5m per batch
 	ChunkSize   int           // pipeline.MaxDevicesPerDelivery devices per delivery job
+	// Providers that have provider workers (nil: all). Devices of other providers are
+	// recorded as failed (no_provider) instead of being queued where nothing would ever
+	// take them, filling Redis and holding back the planner.
+	Providers []string
 }
 
 func (o *Options) defaults() {
@@ -49,6 +53,9 @@ func (o *Options) defaults() {
 	}
 	if o.ChunkSize < 1 || o.ChunkSize > pipeline.MaxDevicesPerDelivery {
 		o.ChunkSize = pipeline.MaxDevicesPerDelivery
+	}
+	if o.Providers == nil {
+		o.Providers = pipeline.Providers
 	}
 }
 
@@ -117,7 +124,7 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 	// is queued as soon as it is full, so memory stays bounded however many devices a
 	// subscriber has. A retry after a failure may find the devices changed and cut
 	// different chunks; their keys follow their contents, so nothing is dropped.
-	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}}
+	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}, unsent: map[string][]pipeline.DeliveryDevice{}}
 	afterSub, afterID := uuid.Nil, uuid.Nil
 	devices := 0
 	for {
@@ -149,6 +156,9 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 	if err := out.flush(ctx); err != nil {
 		return err
 	}
+	if err := out.recordUnsent(ctx); err != nil {
+		return err
+	}
 	log.Debug("worker: batch expanded", "subscribers", len(subs), "devices", devices, "jobs", out.jobs)
 	return nil
 }
@@ -156,15 +166,23 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 // chunker collects devices per provider and queues a delivery job whenever a provider's
 // chunk is full.
 type chunker struct {
-	o    Options
-	b    pipeline.BatchJob
-	lane queue.Lane
-	buf  map[string][]pipeline.DeliveryDevice
-	next map[string]int
-	jobs int
+	o      Options
+	b      pipeline.BatchJob
+	lane   queue.Lane
+	buf    map[string][]pipeline.DeliveryDevice
+	next   map[string]int
+	unsent map[string][]pipeline.DeliveryDevice // devices of providers nobody sends for
+	jobs   int
 }
 
 func (c *chunker) add(ctx context.Context, provider string, d pipeline.DeliveryDevice) error {
+	if !slices.Contains(c.o.Providers, provider) {
+		c.unsent[provider] = append(c.unsent[provider], d)
+		if len(c.unsent[provider]) >= c.o.ChunkSize {
+			return c.recordUnsent(ctx)
+		}
+		return nil
+	}
 	c.buf[provider] = append(c.buf[provider], d)
 	if len(c.buf[provider]) < c.o.ChunkSize {
 		return nil
@@ -194,6 +212,31 @@ func (c *chunker) send(ctx context.Context, provider string) error {
 	c.next[provider]++
 	c.buf[provider] = nil
 	c.jobs++
+	return nil
+}
+
+// recordUnsent records devices of providers without workers as failed (no_provider). A
+// batch delivered twice records them twice; that is a count, not a send.
+func (c *chunker) recordUnsent(ctx context.Context) error {
+	for provider, devs := range c.unsent {
+		if len(devs) == 0 {
+			continue
+		}
+		p := db.InsertDeliveriesParams{EnvID: c.b.EnvID, NotificationID: c.b.NotificationID, Batch: int32(c.b.Seq), Provider: provider} //nolint:gosec // small
+		for _, d := range devs {
+			p.Ids = append(p.Ids, uuid.Must(uuid.NewV7()))
+			p.SubscriberIds = append(p.SubscriberIds, d.SubscriberID)
+			p.DeviceIds = append(p.DeviceIds, d.ID)
+			p.Statuses = append(p.Statuses, "failed")
+			p.ErrorClasses = append(p.ErrorClasses, "no_provider")
+			p.ProviderMessageIds = append(p.ProviderMessageIds, "")
+			p.Attempts = append(p.Attempts, 0)
+		}
+		if err := c.o.Store.InEnv(ctx, c.b.EnvID, func(q *db.Queries) error { return q.InsertDeliveries(ctx, p) }); err != nil {
+			return err
+		}
+		c.unsent[provider] = nil
+	}
 	return nil
 }
 
