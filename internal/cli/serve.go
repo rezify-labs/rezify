@@ -12,14 +12,19 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"sync/atomic"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/rezify-labs/rezify/internal/api"
 	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/buildinfo"
+	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/health"
 	"github.com/rezify-labs/rezify/internal/httpserver"
+	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/tlsserve"
 )
@@ -62,7 +67,18 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		defer st.Close()
 		opts.Checks = append(opts.Checks, health.Check{Name: "database", Run: st.Ping})
-		h, err := api.New(st, auth.New(st), log, api.Options{})
+		limiter, closeLimiter, err := rateLimiter(cfg, log)
+		if err != nil {
+			return err
+		}
+		defer closeLimiter()
+		h, err := api.New(st, auth.New(st), log, api.Options{
+			Limiter:      limiter,
+			PerIP:        cfg.RateLimits.PerIP,
+			AuthFailures: cfg.RateLimits.AuthFailures,
+			PerKey:       cfg.RateLimits.PerKey,
+			Proxies:      clientip.New(cfg.TrustedProxies),
+		})
 		if err != nil {
 			return err
 		}
@@ -117,6 +133,36 @@ func runServer(ctx context.Context, srv *http.Server, ln net.Listener, grace tim
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
 	return nil
+}
+
+// limiterKeys bounds the memory limiter: about 15 MB at most.
+const limiterKeys = 100_000
+
+// rateLimiter shares limits between instances through Redis when REZIFY_REDIS_URL is set.
+// If Redis fails or is slow, each instance limits on its own until it recovers. Without
+// Redis the limits are per instance, which is exact for a single instance.
+func rateLimiter(cfg config.Config, log *slog.Logger) (ratelimit.Limiter, func(), error) {
+	if cfg.RedisURL == "" {
+		log.Info("rate limits", "store", "memory", "note", "limits are per instance")
+		return ratelimit.NewMemory(limiterKeys), func() {}, nil
+	}
+	opts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		return nil, nil, errors.New("REZIFY_REDIS_URL cannot be parsed") // the URL can hold a password: not echoed
+	}
+	rdb := redis.NewClient(opts)
+	var last atomic.Int64
+	log.Info("rate limits", "store", "redis")
+	return &ratelimit.Fallback{
+		Primary:   ratelimit.NewRedis(rdb, "rezify:rl:"),
+		Secondary: ratelimit.NewMemory(limiterKeys),
+		Timeout:   250 * time.Millisecond,
+		OnErr: func(err error) {
+			if now := time.Now().Unix(); last.Load()+10 <= now && last.Swap(now)+10 <= now {
+				log.Warn("rate limits: Redis failed, limiting per instance", "err", err)
+			}
+		},
+	}, func() { _ = rdb.Close() }, nil
 }
 
 // tlsConfig builds the TLS settings for the configured mode, or nil for plain HTTP.

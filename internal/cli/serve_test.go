@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/httpserver"
+	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/secrets"
 )
 
@@ -88,5 +90,38 @@ func TestKeysRotateNeedsConfig(t *testing.T) {
 	err := Run(context.Background(), []string{"keys", "rotate"}, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "REZIFY_MASTER_KEYS") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRateLimiterChoice(t *testing.T) {
+	quiet := slog.New(slog.DiscardHandler)
+	l, done, err := rateLimiter(config.Config{}, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if _, ok := l.(*ratelimit.Memory); !ok {
+		t.Fatalf("without Redis: %T, want *ratelimit.Memory", l)
+	}
+
+	// Nothing listens on port 1: the Redis limiter fails and the memory one takes over.
+	var logs bytes.Buffer
+	l, done, err = rateLimiter(config.Config{RedisURL: "redis://:s3cret@127.0.0.1:1/0"}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	lim := ratelimit.Limit{Rate: 1, Burst: 1}
+	if d, err := l.Allow(context.Background(), "k", lim); err != nil || !d.Allowed {
+		t.Fatalf("first = %+v, %v", d, err)
+	}
+	if d, err := l.Allow(context.Background(), "k", lim); err != nil || d.Allowed {
+		t.Fatalf("second = %+v, %v; want refused by the fallback", d, err)
+	}
+	if n := strings.Count(logs.String(), "Redis failed"); n != 1 {
+		t.Fatalf("logged the Redis failure %d times, want once per 10s:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "s3cret") {
+		t.Fatal("log leaks the Redis password")
 	}
 }
