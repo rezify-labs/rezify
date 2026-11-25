@@ -16,6 +16,7 @@ import (
 
 	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/pipeline"
+	"github.com/rezify-labs/rezify/internal/planner"
 	"github.com/rezify-labs/rezify/internal/provider"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
 	"github.com/rezify-labs/rezify/internal/queue"
@@ -24,6 +25,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 	"github.com/rezify-labs/rezify/internal/store/storetest"
+	batchworker "github.com/rezify-labs/rezify/internal/worker"
 	"github.com/rezify-labs/rezify/test/fakeproviders"
 )
 
@@ -315,5 +317,32 @@ func TestMemoryDeduper(t *testing.T) {
 	}
 	if len(m.keys) > 100 {
 		t.Fatalf("%d keys held, max 100", len(m.keys))
+	}
+}
+
+// The whole pipeline after the API: a notification to everyone is planned, expanded
+// and delivered, each device once, with every outcome recorded.
+func TestPlannedNotificationIsDelivered(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	ds := f.devices(t, 120)
+	f.fake.MarkUnregistered(ds[7].token)
+	id, at := f.notification(t, "")
+	ctx := context.Background()
+	drain := func(queueName string, h queue.Handler) {
+		c, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		defer cancel()
+		_ = f.q.Consume(c, queue.ConsumeOptions{Queue: queueName, Concurrency: 4}, h)
+	}
+	if err := pipeline.EnqueuePlan(ctx, f.q, pipeline.PlanJob{NotificationID: id, EnvID: f.env, CreatedAt: at}, queue.LaneBulk); err != nil {
+		t.Fatal(err)
+	}
+	drain(pipeline.QueuePlan, planner.Handler(planner.Options{Store: f.st, Queue: f.q, Log: quiet, BatchSize: 50, PauseBefore: 10 * time.Millisecond}))
+	drain(pipeline.QueueBatch, batchworker.Handler(batchworker.Options{Store: f.st, Queue: f.q, Log: quiet, ChunkSize: 20}))
+	drain(pipeline.DeliveryQueue("fcm"), Handler(f.o))
+	if n := f.fake.Stats().Accepted.Load(); n != 119 {
+		t.Fatalf("FCM accepted %d, want 119 (120 devices, one unregistered)", n)
+	}
+	if c := f.counts(t, id); c["sent"] != 119 || c["invalid"] != 1 {
+		t.Fatalf("recorded %v", c)
 	}
 }

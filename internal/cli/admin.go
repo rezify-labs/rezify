@@ -16,7 +16,9 @@ import (
 
 	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/config"
+	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/idv"
+	"github.com/rezify-labs/rezify/internal/provider/fcm"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 )
@@ -28,6 +30,7 @@ const adminUsage = `usage:
   rezify admin revoke-key KEY_ID
   rezify admin idv-secret ENVIRONMENT_ID [GRACE, default 24h; 0 ends the old secret at once]
   rezify admin idv-required ENVIRONMENT_ID true|false   (development environments only)
+  rezify admin set-credential ENVIRONMENT_ID fcm SERVICE_ACCOUNT_JSON_FILE
 
 Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.ScopeSubscribersRead + ", " +
 	auth.ScopeTemplatesWrite + ", " + auth.ScopeAnalyticsRead
@@ -155,6 +158,38 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		_, err = fmt.Fprintf(stdout, "identity verification required: %t (instances pick this up within 30s)\n", required)
+		return err
+	case args[0] == "set-credential" && len(args) == 4:
+		env, err := uuid.Parse(args[1])
+		if err != nil {
+			return errors.New("ENVIRONMENT_ID must be a UUID")
+		}
+		if args[2] != "fcm" {
+			return errors.New("only fcm credentials can be set in this build")
+		}
+		if cfg.MasterKeys == nil {
+			return errors.New("set-credential seals the credential: it needs REZIFY_MASTER_KEYS (or REZIFY_MASTER_KEYS_FILE)")
+		}
+		f, err := os.Open(args[3]) //nolint:gosec // the operator names the file
+		if err != nil {
+			return errors.New("the credential file cannot be read")
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, 64<<10+1))
+		_ = f.Close()
+		if err != nil || len(raw) > 64<<10 {
+			return errors.New("the credential file cannot be read, or is over 64 KiB")
+		}
+		c, _, err := fcm.Parse(raw)
+		if err != nil {
+			return err
+		}
+		if err := environmentExists(ctx, st, env); err != nil {
+			return err
+		}
+		if err := credentials.New(st, cfg.MasterKeys).Save(ctx, env, "fcm", raw, fcm.Fingerprint(c), "cli"); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "fcm credential saved (%s); workers use it within a minute\n", fcm.Fingerprint(c))
 		return err
 	default:
 		return errors.New(adminUsage)
