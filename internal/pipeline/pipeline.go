@@ -142,6 +142,9 @@ type DeliveryJob struct {
 	Chunk          int              `json:"chunk"` // within the batch and provider, for logs
 	Provider       string           `json:"provider"`
 	Devices        []DeliveryDevice `json:"devices"`
+	// Attempt counts sends of these devices: 0 for the batch's job, then 1, 2, ... for
+	// the jobs the provider worker queues for devices whose send must be retried.
+	Attempt int `json:"attempt,omitempty"`
 }
 
 // DeliveryDevice is one device and the key of the message it receives (Content.For).
@@ -162,7 +165,10 @@ func deliveryKey(j DeliveryJob) string {
 	}
 	slices.Sort(ids)
 	sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
-	return "deliver:" + j.NotificationID.String() + ":" + strconv.Itoa(j.Seq) + ":" + j.Provider + ":" + hex.EncodeToString(sum[:16])
+	// The attempt is part of the key: a retry of every device of a job must not be
+	// mistaken for that job, which is still pending while it queues the retry.
+	return "deliver:" + j.NotificationID.String() + ":" + strconv.Itoa(j.Seq) + ":" + j.Provider + ":" +
+		strconv.Itoa(j.Attempt) + ":" + hex.EncodeToString(sum[:16])
 }
 
 // EnqueueDelivery queues j. A job already pending with the same devices counts as

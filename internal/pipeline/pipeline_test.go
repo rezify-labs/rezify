@@ -120,4 +120,9 @@ func TestDeliveryKeyFollowsContents(t *testing.T) {
 	if deliveryKey(j(a, b)) == deliveryKey(j(a, c)) {
 		t.Fatal("different devices at the same position share a key")
 	}
+	retry := j(a, b)
+	retry.Attempt = 1
+	if deliveryKey(retry) == deliveryKey(j(a, b)) {
+		t.Fatal("a retry of every device shares its job's key, so it would be dropped as a duplicate")
+	}
 }
