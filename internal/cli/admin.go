@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/config"
+	"github.com/rezify-labs/rezify/internal/idv"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 )
@@ -23,6 +26,8 @@ const adminUsage = `usage:
   rezify admin create-service NAME
   rezify admin create-key SERVICE_ID ENVIRONMENT_ID SCOPE[,SCOPE...] [EXPIRES_IN, e.g. 2160h]
   rezify admin revoke-key KEY_ID
+  rezify admin idv-secret ENVIRONMENT_ID [GRACE, default 24h; 0 ends the old secret at once]
+  rezify admin idv-required ENVIRONMENT_ID true|false   (development environments only)
 
 Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.ScopeSubscribersRead + ", " +
 	auth.ScopeTemplatesWrite + ", " + auth.ScopeAnalyticsRead
@@ -94,9 +99,74 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		_, err = fmt.Fprintln(stdout, "key revoked")
 		return err
+	case args[0] == "idv-secret" && (len(args) == 2 || len(args) == 3):
+		env, err := uuid.Parse(args[1])
+		if err != nil {
+			return errors.New("ENVIRONMENT_ID must be a UUID")
+		}
+		grace := 24 * time.Hour
+		if len(args) == 3 {
+			if grace, err = time.ParseDuration(args[2]); err != nil || grace < 0 || grace > idv.MaxGrace {
+				return errors.New("GRACE must be a duration from 0 to 720h, such as 24h")
+			}
+		}
+		if cfg.MasterKeys == nil {
+			return errors.New("idv-secret seals the secret: it needs REZIFY_MASTER_KEYS (or REZIFY_MASTER_KEYS_FILE)")
+		}
+		if err := environmentExists(ctx, st, env); err != nil {
+			return err
+		}
+		secret, err := idv.New(st, cfg.MasterKeys).Rotate(ctx, env, grace, "cli")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "%s\n\nThis is the only time the secret is shown. Give it to your backend, which signs\n"+
+			"subscriber ids with it: hex(HMAC-SHA256(secret, external_id)).\nAny previous secret keeps working for %s.\n", secret, grace)
+		return err
+	case args[0] == "idv-required" && len(args) == 3 && (args[2] == "true" || args[2] == "false"):
+		env, err := uuid.Parse(args[1])
+		if err != nil {
+			return errors.New("ENVIRONMENT_ID must be a UUID")
+		}
+		required := args[2] == "true"
+		err = st.Admin(ctx, func(q *db.Queries) error {
+			n, err := q.SetIDVRequired(ctx, db.SetIDVRequiredParams{ID: env, IdvRequired: required})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return errNoEnvironment
+			}
+			meta, _ := json.Marshal(map[string]bool{"required": required})
+			return q.AppendAudit(ctx, db.AppendAuditParams{
+				ID: uuid.Must(uuid.NewV7()), ActorType: "system", ActorID: "cli", Action: "idv.required_changed",
+				Target: "environment:" + env.String(), EnvID: &env, Meta: meta,
+			})
+		})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "environments_idv_required_in_production" {
+			return errors.New("production environments always require identity verification")
+		}
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "identity verification required: %t (instances pick this up within 30s)\n", required)
+		return err
 	default:
 		return errors.New(adminUsage)
 	}
+}
+
+var errNoEnvironment = errors.New("no such environment")
+
+func environmentExists(ctx context.Context, st *store.Store, env uuid.UUID) error {
+	return st.Admin(ctx, func(q *db.Queries) error {
+		_, err := q.GetEnvironment(ctx, env)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNoEnvironment
+		}
+		return err
+	})
 }
 
 func audit(ctx context.Context, q *db.Queries, action, target string, env *uuid.UUID) error {

@@ -292,6 +292,25 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash []byte) (ApiKey, 
 	return i, err
 }
 
+const getEnvironment = `-- name: GetEnvironment :one
+SELECT id, app_id, kind, public_key, default_locale, created_at, idv_required FROM environments WHERE id = $1
+`
+
+func (q *Queries) GetEnvironment(ctx context.Context, id uuid.UUID) (Environment, error) {
+	row := q.db.QueryRow(ctx, getEnvironment, id)
+	var i Environment
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Kind,
+		&i.PublicKey,
+		&i.DefaultLocale,
+		&i.CreatedAt,
+		&i.IdvRequired,
+	)
+	return i, err
+}
+
 const getEnvironmentByPublicKey = `-- name: GetEnvironmentByPublicKey :one
 SELECT id, app_id, kind, public_key, default_locale, created_at, idv_required FROM environments WHERE public_key = $1
 `

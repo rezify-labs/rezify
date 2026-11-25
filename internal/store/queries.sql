@@ -4,6 +4,9 @@ INSERT INTO apps (id, name) VALUES ($1, $2) RETURNING *;
 -- name: CreateEnvironment :one
 INSERT INTO environments (id, app_id, kind, public_key) VALUES ($1, $2, $3, $4) RETURNING *;
 
+-- name: GetEnvironment :one
+SELECT * FROM environments WHERE id = $1;
+
 -- name: GetEnvironmentByPublicKey :one
 SELECT * FROM environments WHERE public_key = $1;
 
