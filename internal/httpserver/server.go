@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/rezify-labs/rezify/internal/health"
+	"github.com/rezify-labs/rezify/internal/tlsserve"
 )
 
 // Options configures the HTTP server.
@@ -24,6 +25,7 @@ type Options struct {
 	Checks      []health.Check
 	API         http.Handler // optional; serves every path under APIPrefixes
 	APIPrefixes []string
+	HSTS        bool // set when Rezify terminates TLS itself
 }
 
 // NewRouter builds the routes. Later phases mount the public API under /v1.
@@ -32,6 +34,9 @@ type Options struct {
 func NewRouter(o Options) chi.Router {
 	r := chi.NewRouter()
 	r.Use(requestID)
+	if o.HSTS {
+		r.Use(tlsserve.HSTS)
+	}
 	r.Use(accessLog(o.Logger))
 	r.Use(recoverer(o.Logger)) // inside accessLog, so a panicking request is still logged as a 500
 	r.Method(http.MethodGet, "/healthz", health.Liveness())
@@ -47,9 +52,11 @@ func NewRouter(o Options) chi.Router {
 // New wraps the router in a server with timeouts that protect against slow clients.
 // The realtime role (SSE) will need its own server without WriteTimeout.
 func New(o Options) *http.Server {
-	// gRPC clients speak HTTP/2; behind a TLS-terminating proxy that arrives unencrypted.
+	// gRPC needs HTTP/2: over TLS when Rezify terminates TLS itself, unencrypted behind a
+	// TLS-terminating proxy. Both must be on; setting Protocols disables anything unlisted.
 	p := new(http.Protocols)
 	p.SetHTTP1(true)
+	p.SetHTTP2(true)
 	p.SetUnencryptedHTTP2(true)
 	return &http.Server{
 		Addr:              o.Addr,
