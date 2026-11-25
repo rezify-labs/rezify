@@ -5,7 +5,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"os"
+	"strings"
 	"time"
+
+	"github.com/rezify-labs/rezify/internal/secrets"
 )
 
 // QueueDriver selects the queue implementation (see internal/queue).
@@ -24,6 +28,7 @@ type Config struct {
 	QueueDriver     QueueDriver
 	RedisURL        string
 	DatabaseURL     string // optional until the API needs it; `rezify migrate` requires it
+	MasterKeys      *secrets.KeyRing
 	ShutdownTimeout time.Duration
 }
 
@@ -72,6 +77,11 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, errors.New("REZIFY_DATABASE_URL must be a postgres:// or postgresql:// URL"))
 		}
 	}
+	if ring, err := loadMasterKeys(getenv); err != nil {
+		errs = append(errs, err)
+	} else {
+		c.MasterKeys = ring
+	}
 	if v := getenv("REZIFY_SHUTDOWN_TIMEOUT"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 {
@@ -81,4 +91,29 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	return c, errors.Join(errs...)
+}
+
+// loadMasterKeys reads the master key ring from REZIFY_MASTER_KEYS or, better for
+// production, from the file named by REZIFY_MASTER_KEYS_FILE (for example a mounted
+// Kubernetes secret). It returns nil when neither is set. Errors never contain key material.
+func loadMasterKeys(getenv func(string) string) (*secrets.KeyRing, error) {
+	inline, file := getenv("REZIFY_MASTER_KEYS"), getenv("REZIFY_MASTER_KEYS_FILE")
+	spec := inline
+	switch {
+	case inline != "" && file != "":
+		return nil, errors.New("set REZIFY_MASTER_KEYS or REZIFY_MASTER_KEYS_FILE, not both")
+	case file != "":
+		b, err := os.ReadFile(file) //nolint:gosec // the operator chooses this path
+		if err != nil {
+			return nil, errors.New("REZIFY_MASTER_KEYS_FILE cannot be read")
+		}
+		spec = strings.TrimSpace(string(b))
+	case inline == "":
+		return nil, nil
+	}
+	ring, err := secrets.ParseKeyRing(spec)
+	if err != nil {
+		return nil, errors.New("REZIFY_MASTER_KEYS: " + strings.TrimPrefix(err.Error(), "secrets: "))
+	}
+	return ring, nil
 }

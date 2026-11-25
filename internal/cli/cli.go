@@ -15,6 +15,8 @@ const usage = `Usage: rezify <command> [flags]
 Commands:
   serve     Run Rezify roles (flag: --roles, default all)
   migrate   Apply database migrations (needs REZIFY_DATABASE_URL)
+  keys      Master keys: "keys generate" prints a new key, "keys rotate" re-wraps
+            stored credentials under the current key
   version   Print the build version
   help      Show this help
 `
@@ -33,6 +35,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return serve(ctx, args[1:], stderr)
 	case "migrate":
 		return migrate(ctx, stdout)
+	case "keys":
+		return keys(ctx, args[1:], stdout)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(stdout, usage)
 		return err
