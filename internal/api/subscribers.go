@@ -140,6 +140,10 @@ func (s *subscribers) GetSubscriber(ctx context.Context, req *rezifyv1.GetSubscr
 }
 
 // Which providers can deliver to which platforms.
+// MaxServerDevicesPerSubscriber is how many devices a subscriber keeps active when
+// backends register them; the client API keeps fewer (MaxDevicesPerSubscriber).
+const MaxServerDevicesPerSubscriber = 100
+
 var providerPlatforms = map[rezifyv1.Provider]map[rezifyv1.Platform]bool{
 	rezifyv1.Provider_PROVIDER_FCM:     {rezifyv1.Platform_PLATFORM_ANDROID: true, rezifyv1.Platform_PLATFORM_IOS: true, rezifyv1.Platform_PLATFORM_WEB: true},
 	rezifyv1.Provider_PROVIDER_APNS:    {rezifyv1.Platform_PLATFORM_IOS: true},
@@ -196,7 +200,12 @@ func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.Register
 			Platform: platformNames[platform], Provider: providerNames[provider], Token: req.GetToken(),
 			AppVersion: optional(req.GetAppVersion()), Manufacturer: optional(req.GetManufacturer()),
 		})
-		return err
+		if err != nil || subID == nil {
+			return err
+		}
+		// Bounds what one subscriber costs every send: only the most recently seen
+		// devices stay active.
+		return q.DeactivateExcessDevices(ctx, db.DeactivateExcessDevicesParams{EnvID: env, SubscriberID: *subID, Keep: MaxServerDevicesPerSubscriber})
 	})
 	if err != nil {
 		return nil, s.dbError("register device", err)
