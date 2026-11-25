@@ -1,0 +1,158 @@
+# Documentation topics
+
+The register of everything that will need user-facing documentation. It records:
+
+- what each feature is;
+- where it lives in the code;
+- which settings it reads;
+- the decisions an operator or developer must know.
+
+When the docs site is written, start here instead of auditing the codebase.
+
+**Rule:** every change that adds or alters behaviour updates this file in the same PR (see `CLAUDE.md`).
+
+Status: ✅ built · 🚧 in an open PR · 📋 planned
+
+---
+
+## 1. Operator guide (installing and running Rezify)
+
+### 1.1 Configuration reference ✅
+All settings are `REZIFY_*` environment variables, validated at start-up. Every problem is reported at once, and errors name the variable but never echo its value. Code: `internal/config/config.go`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `REZIFY_HTTP_ADDR` | `127.0.0.1:8080` | Listen address. Anything beyond loopback needs TLS or `REZIFY_TLS_BEHIND_PROXY=true` (1.6) |
+| `REZIFY_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `REZIFY_QUEUE_DRIVER` | `redis` | `redis` or `memory` (tests and local runs only; loses jobs on restart) |
+| `REZIFY_REDIS_URL` | | `redis://` or `rediss://`; required for the redis driver |
+| `REZIFY_DATABASE_URL` | | Runtime role (owns nothing). Without it only health probes are served |
+| `REZIFY_MIGRATION_DATABASE_URL` | | Owner role, used only by `rezify migrate` |
+| `REZIFY_MASTER_KEYS` / `REZIFY_MASTER_KEYS_FILE` | | `version:base64key[,…]`, current first; never both |
+| `REZIFY_SHUTDOWN_TIMEOUT` | `30s` | Grace period for in-flight requests on SIGTERM |
+| `REZIFY_TLS_*` | | See 1.6 |
+
+### 1.2 Roles and process layout ✅ (api only) / 📋 (others)
+`rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`). Only `api` runs today; the others log "not built yet". Code: `internal/cli/roles.go`, `serve.go`. Spec section 4.
+
+### 1.3 Database setup and roles ✅
+- **Two roles:** an owner that migrates, and a runtime role (member of `rezify_runtime`) that owns nothing.
+- **Start-up refuses** a superuser, a `BYPASSRLS` role, or any role that owns tables.
+- Step-by-step setup: `docs/operations/database-roles.md`.
+- **Code:** `internal/store/store.go` (`Open`, `OpenMigrator`), `migrations/00003_runtime_role.sql`.
+- **Migrations:** `rezify migrate` runs them under an advisory lock, so it is safe from several instances.
+- **Supported versions:** PostgreSQL 17 is the tested minimum.
+
+### 1.4 Master keys and rotation ✅
+- **What they protect:** envelope encryption for provider credentials and the TLS cache.
+- **Commands:** `rezify keys generate` and `rezify keys rotate`.
+- **Runbook:**
+  1. Put the new key first in the key list.
+  2. Restart **every** instance.
+  3. Run `rezify keys rotate`.
+  4. Run it again and confirm it reports 0.
+  5. Remove the old key.
+- **Code:** `internal/secrets`, `internal/credentials` (`Rotate`), `internal/tlsserve/acme.go` (`DBCache.Rotate`), `internal/cli/keys.go`.
+- **Docs:** `docs/operations/database-roles.md#master-key-rotation`.
+
+### 1.5 Bootstrap without the dashboard ✅
+- `rezify admin create-app NAME` creates development and production environments, each with a public key.
+- `rezify admin create-service NAME` creates a service.
+- `create-key SERVICE ENV SCOPES [EXPIRES_IN]` issues a key and shows it once.
+- `revoke-key ID` revokes a key.
+- All of these are audited. Code: `internal/cli/admin.go`.
+
+### 1.6 TLS 🚧 (branch `feat/tls`)
+`REZIFY_TLS_MODE`:
+
+| Mode | Needs |
+|---|---|
+| `off` (default) | Loopback only, unless `REZIFY_TLS_BEHIND_PROXY=true` |
+| `file` | `REZIFY_TLS_CERT_FILE`, `REZIFY_TLS_KEY_FILE`; renewed files are picked up within a minute without a restart; a broken renewal keeps the old certificate |
+| `acme` | `REZIFY_TLS_DOMAINS` (plain host names), `REZIFY_TLS_ACME_ACCEPT_TOS=true`, database + master keys; optional `REZIFY_TLS_ACME_EMAIL`, `REZIFY_TLS_ACME_DIRECTORY` (https). Uses TLS-ALPN-01, so Rezify must answer on **port 443** for the domains. Certificates are shared by all instances via the database, sealed |
+
+- **Policy:** TLS 1.2+ (1.3 preferred) and AEAD ciphers only on 1.2. HTTP/2 is negotiated through ALPN, which gRPC needs.
+- **HSTS:** `max-age=63072000`, without `includeSubDomains`.
+- **ACME limits:** certificates are only requested for the configured names. With more than about 3 instances, terminate TLS at the load balancer to stay inside the CA's rate limits.
+- **Code:** `internal/tlsserve`, `internal/config` (`loadTLS`), `internal/cli/serve.go` (`tlsConfig`), `migrations/00005_tls_cache.sql`.
+
+### 1.7 Health and readiness ✅
+- `/healthz` is liveness and checks no dependencies.
+- `/readyz` checks the database when it is configured. It caches the result for 1 s, names failing checks only (never their errors), and returns 503 when something fails.
+- Code: `internal/health`.
+
+### 1.8 Logs ✅
+- **Format:** JSON (slog).
+- **Request ids:** random; a client-sent `X-Request-Id` is ignored.
+- **Access logs:** query strings are dropped, and REST paths are logged as `/v1/…` because they contain customers' user ids. Panics are logged by type only.
+- **Code:** `internal/httpserver/server.go`.
+
+### 1.9 Deployment artefacts ✅
+- **Release:** signed multi-arch releases with cosign keyless signing and an SPDX SBOM.
+- **Image:** distroless, non-root (UID 65532), on `ghcr.io/rezify-labs/rezify`.
+- **Releases are drafts** until the owner publishes them.
+- **Files:** `.goreleaser.yaml`, `Dockerfile`, `.github/workflows/release.yml`.
+- **Verifying a release:** `SECURITY.md`.
+
+## 2. API reference
+
+### 2.1 Protocols and contract ✅
+- **Contract:** `proto/rezify/v1` is the source of truth.
+- **Protocols:** one port serves REST (`/v1/...`, through Vanguard), gRPC, gRPC-Web and Connect (`/rezify.v1.<Service>/<Method>`).
+- **Generated OpenAPI:** `openapi/gen/`.
+- **Errors:** the `google.rpc.Status` shape `{code, message, details}`. HTTP mapping: 401 Unauthenticated, 403 PermissionDenied, 400 InvalidArgument, 404 NotFound, 429 ResourceExhausted (body too large).
+- **Decision record:** `docs/spikes/2026-11-25-api-contract.md`.
+
+### 2.2 Authentication and scopes ✅
+- **Header:** `Authorization: Bearer rzf_live_…|rzf_test_…`. The scheme is case-insensitive; a bare key is not accepted.
+- **Live and test keys:** `rzf_live_` keys work only on production environments, and `rzf_test_` keys only on development ones.
+- **Scopes:** `notifications:send`, `subscribers:write`, `subscribers:read`, `templates:write`, `analytics:read`.
+- **Deny by default:** every method must declare a scope.
+- **Code:** `internal/auth`, `internal/api/api.go` (`procedureScopes`, `environment()`).
+
+### 2.3 Subscribers and devices ✅ (server-to-server)
+- **Subscribers:** `PUT/GET /v1/environments/{env}/subscribers/{external_id}`.
+  - Attributes merge into the stored object.
+  - Limits: 50 keys and about 8 KiB stored; locale in BCP 47; timezone as an IANA name.
+- **Register a device:** `POST /v1/environments/{env}/devices`.
+  - A token moves to the newest subscriber.
+  - The provider must match the platform: apns→ios, webpush→web, hms→android, fcm→any.
+- **Deactivate a device:** `POST …/devices:deactivate`.
+- **Limits:** 1 MiB body, 15 s per call. NUL bytes are rejected.
+- Code: `internal/api/subscribers.go`.
+
+### 2.4 Client SDK access 📋 (1.5b)
+Public environment keys (`pk_live_` / `pk_test_`, already generated) plus identity verification (HMAC or JWT), and per-key rate limits.
+
+### 2.5 Sending notifications 📋 (1.6–1.7)
+Trigger API, workflows, fan-out, FCM/APNs/Web Push delivery, retries, token cleanup.
+
+### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋
+Design: spec section 4.1.
+
+## 3. Security model (for a security page and SECURITY.md)
+
+| Topic | Status | Where |
+|---|---|---|
+| Tenant isolation: `InEnv` scoping, forced RLS, catalog test for every `env_id` table | ✅ | `internal/store`, spec 9.6 |
+| Database role split; runtime role owns nothing; audit log append-only by grants and triggers | ✅ | migrations 00002/00003, `docs/operations/database-roles.md` |
+| Envelope encryption: per-secret data keys, versioned master keys, AAD per row, compare-and-swap rotation | ✅ | `internal/secrets`, `internal/credentials` |
+| API keys: SHA-256 only, display prefix, uniform failures, bad-key cache, throttled `last_used_at` | ✅ | `internal/auth` |
+| Input limits and error hygiene: no ids or input echoed; NUL bytes, body sizes, attribute limits | ✅ | `internal/api` |
+| TLS policy, HSTS, refusal of plain HTTP on public addresses | 🚧 | `internal/tlsserve` |
+| Supply chain: SHA-pinned actions, 14-day cooldown (security fixes excepted), signed releases, SBOM, govulncheck | ✅ | `.github/`, `CONTRIBUTING.md` |
+| Independent security reviews and their findings | ✅ | each phase plan in `docs/plans/` |
+
+## 4. Architecture (for contributors)
+
+| Topic | Status | Where |
+|---|---|---|
+| Overall design, roles, data model, scalability targets | ✅ design | `docs/specs/2026-11-25-rezify-core-design.md` |
+| Queue contract (21 cases), memory driver, Redis Streams driver (Lua fetch, per-delivery deadlines) | ✅ | `internal/queue`, `docs/plans/2026-11-25-phase-1.2-redis-queue.md` |
+| Store: goose migrations, sqlc queries, `InEnv`/`Admin` | ✅ | `internal/store`, `make sqlc-generate` |
+| Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
+| Fake providers for tests and load tests | ✅ | `test/fakeproviders`, `rezify-fakes` |
+| Testing practice: real PostgreSQL/Redis via testcontainers, mutation checks, independent reviews | ✅ | `CONTRIBUTING.md`, phase plans |
+
+## 5. Contributor guide ✅
+`CONTRIBUTING.md`, `make check`, the CLA (📋 text and bot pending), Conventional Commits, and DTO/schema rules in `CLAUDE.md`.
