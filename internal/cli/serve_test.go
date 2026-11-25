@@ -17,6 +17,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/httpserver"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/secrets"
+	"github.com/rezify-labs/rezify/internal/store/storetest"
 )
 
 func TestRunServerServesUntilCancelled(t *testing.T) {
@@ -62,7 +63,7 @@ func TestServeRejectsBadConfig(t *testing.T) {
 func TestServeNeedsAPIRole(t *testing.T) {
 	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
 	err := Run(context.Background(), []string{"serve", "--roles", "worker"}, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "api role") {
+	if err == nil || !strings.Contains(err.Error(), "api and scheduler roles") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -192,4 +193,53 @@ func TestDeviceLimiterIsSeparate(t *testing.T) {
 	if !ok || f.Primary != main.Primary || f.Secondary == main.Secondary || f.Timeout != main.Timeout {
 		t.Fatal("redis: device limiter must share Redis but not the memory fallback")
 	}
+}
+
+// The scheduler role starts, leads and stops cleanly with the process.
+func TestServeRunsTheSchedulerRole(t *testing.T) {
+	url := storetest.URL(t)
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", url)
+	t.Setenv("REZIFY_HTTP_ADDR", "127.0.0.1:0")
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, []string{"serve", "--roles", "scheduler"}, io.Discard, &logs) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), "scheduler: leading") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("serve --roles scheduler: %v\n%s", err, logs.String())
+	}
+	if !strings.Contains(logs.String(), "scheduler: leading") {
+		t.Fatalf("the scheduler never led:\n%s", logs.String())
+	}
+}
+
+func TestSchedulerRoleNeedsADatabase(t *testing.T) {
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", "")
+	err := Run(context.Background(), []string{"serve", "--roles", "scheduler"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "REZIFY_DATABASE_URL") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

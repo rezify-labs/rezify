@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/rezify-labs/rezify/internal/api"
 	"github.com/rezify-labs/rezify/internal/auth"
@@ -24,7 +25,11 @@ import (
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/health"
 	"github.com/rezify-labs/rezify/internal/httpserver"
+	"github.com/rezify-labs/rezify/internal/queue"
+	"github.com/rezify-labs/rezify/internal/queue/memqueue"
+	"github.com/rezify-labs/rezify/internal/queue/redisqueue"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
+	"github.com/rezify-labs/rezify/internal/scheduler"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/tlsserve"
 )
@@ -46,14 +51,17 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	// Phase 0 builds only the api role; the others arrive in Phase 1.
+	runAPI, runScheduler := slices.Contains(roles, RoleAPI), slices.Contains(roles, RoleScheduler)
 	for _, r := range roles {
-		if r != RoleAPI {
+		if r != RoleAPI && r != RoleScheduler {
 			log.Warn("role is not built yet, skipping", "role", string(r))
 		}
 	}
-	if !slices.Contains(roles, RoleAPI) {
-		return errors.New("this build can only run the api role")
+	if !runAPI && !runScheduler {
+		return errors.New("this build can only run the api and scheduler roles")
+	}
+	if runScheduler && cfg.DatabaseURL == "" {
+		return errors.New("the scheduler role needs REZIFY_DATABASE_URL")
 	}
 
 	opts := httpserver.Options{Addr: cfg.HTTPAddr, Logger: log}
@@ -70,12 +78,23 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		if cfg.MasterKeys == nil {
 			log.Warn("REZIFY_MASTER_KEYS is not set; client SDK calls can only register anonymous devices")
 		}
+	}
+	var q queue.Driver
+	if st != nil {
+		var closeQueue func()
+		if q, closeQueue, err = newQueue(cfg, log); err != nil {
+			return err
+		}
+		defer closeQueue()
+	}
+	if st != nil && runAPI {
 		limiter, closeLimiter, err := rateLimiter(cfg, log)
 		if err != nil {
 			return err
 		}
 		defer closeLimiter()
 		h, err := api.New(st, auth.New(st), log, api.Options{
+			Queue:        q,
 			Limiter:      limiter,
 			PerIP:        cfg.RateLimits.PerIP,
 			AuthFailures: cfg.RateLimits.AuthFailures,
@@ -115,7 +134,34 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	srv := httpserver.New(opts)
 	srv.TLSConfig = tlsCfg
 	log.Info("tls", "mode", cfg.TLS.Mode, "behind_proxy", cfg.TLS.BehindProxy)
-	return runServer(ctx, srv, ln, cfg.ShutdownTimeout, log)
+	// Every role serves health probes; a role that fails stops the others.
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
+	if runScheduler {
+		g.Go(func() error {
+			if err := scheduler.Run(gctx, scheduler.Options{Store: st, Queue: q, Log: log}); err != nil {
+				return fmt.Errorf("scheduler: %w", err)
+			}
+			return nil
+		})
+	}
+	return g.Wait()
+}
+
+// newQueue opens the job queue named by REZIFY_QUEUE_DRIVER.
+func newQueue(cfg config.Config, log *slog.Logger) (queue.Driver, func(), error) {
+	if cfg.QueueDriver == config.QueueMemory {
+		log.Warn("REZIFY_QUEUE_DRIVER=memory: jobs live in this process only and are lost on restart; use it for tests and single-process trials")
+		q := memqueue.New()
+		return q, func() { _ = q.Close() }, nil
+	}
+	opts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		return nil, nil, errors.New("REZIFY_REDIS_URL cannot be parsed") // the URL can hold a password: not echoed
+	}
+	rdb := redis.NewClient(opts)
+	q := redisqueue.New(rdb, redisqueue.Options{})
+	return q, func() { _ = q.Close(); _ = rdb.Close() }, nil
 }
 
 // runServer serves until ctx is cancelled, then gives in-flight requests up to grace to finish.
