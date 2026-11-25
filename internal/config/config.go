@@ -246,7 +246,7 @@ func loadProxiesAndLimits(getenv func(string) string, c *Config, errs []error) [
 		}
 		parsed, ok := parseLimit(v)
 		if !ok {
-			errs = append(errs, errors.New(name+" must be RATE,BURST (requests per second, then the largest burst), such as 100,200, or off"))
+			errs = append(errs, errors.New(name+" must be RATE,BURST (requests per second from 0.001 to 100000, then the largest burst, at most a day's worth of requests), such as 100,200, or off"))
 			continue
 		}
 		*l = parsed
@@ -266,7 +266,7 @@ func parseLimit(v string) (ratelimit.Limit, bool) {
 	rate, err1 := strconv.ParseFloat(strings.TrimSpace(r), 64)
 	burst, err2 := strconv.Atoi(strings.TrimSpace(b))
 	l := ratelimit.Limit{Rate: rate, Burst: burst}
-	return l, err1 == nil && err2 == nil && l.Valid() && rate <= 1e6 && burst <= 1e7
+	return l, err1 == nil && err2 == nil && l.Valid()
 }
 
 // validDomain accepts names an ACME CA can issue for and autocert will serve: lower-case

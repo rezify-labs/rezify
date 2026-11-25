@@ -200,7 +200,7 @@ func TestRateLimits(t *testing.T) {
 	if c.RateLimits.PerIP.Valid() || c.RateLimits.AuthFailures.Rate != 0.5 || c.RateLimits.AuthFailures.Burst != 10 || c.RateLimits.PerKey.Rate != 300 || c.RateLimits.PerKey.Burst != 600 {
 		t.Fatalf("parsed limits = %+v", c.RateLimits)
 	}
-	for _, bad := range []string{"100", "0,10", "10,0", "-1,5", "abc,5", "10,5.5", "NaN,5", "Inf,5", "1e9,5", "10,100000000"} {
+	for _, bad := range []string{"100", "0,10", "10,0", "-1,5", "abc,5", "10,5.5", "NaN,5", "Inf,5", "1e9,5", "10,100000000", "1e-10,1", "200000,1", "0.001,87"} {
 		if _, err := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_RATE_LIMIT_PER_KEY": bad})); err == nil || !strings.Contains(err.Error(), "REZIFY_RATE_LIMIT_PER_KEY") {
 			t.Errorf("%q: err = %v", bad, err)
 		}
