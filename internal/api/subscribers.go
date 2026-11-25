@@ -170,7 +170,7 @@ func installationID(id string) (*string, error) {
 		return nil, nil
 	}
 	if len(id) > 128 || !utf8.ValidString(id) || hasNUL(id) {
-		return nil, invalid("installation_id must be at most 128 characters")
+		return nil, invalid("installation_id must be at most 128 bytes")
 	}
 	return &id, nil
 }
