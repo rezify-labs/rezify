@@ -120,8 +120,12 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
+		previous := fmt.Sprintf("Any previous secret keeps working for %s.", grace)
+		if grace == 0 {
+			previous = "Any previous secret has stopped working."
+		}
 		_, err = fmt.Fprintf(stdout, "%s\n\nThis is the only time the secret is shown. Give it to your backend, which signs\n"+
-			"subscriber ids with it: hex(HMAC-SHA256(secret, external_id)).\nAny previous secret keeps working for %s.\n", secret, grace)
+			"subscriber ids with it: hex(HMAC-SHA256(secret, external_id)).\n%s Running instances notice within 30s.\n", secret, previous)
 		return err
 	case args[0] == "idv-required" && len(args) == 3 && (args[2] == "true" || args[2] == "false"):
 		env, err := uuid.Parse(args[1])

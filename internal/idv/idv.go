@@ -31,6 +31,10 @@ const SecretPrefix = "rzf_idv_" //nolint:gosec // a prefix, not a credential
 // MaxGrace bounds how long a replaced secret may keep working.
 const MaxGrace = 30 * 24 * time.Hour
 
+// MaxValidSecrets is how many secrets can be valid at once: the current one and those
+// still in grace. A rotation beyond that ends the oldest at once.
+const MaxValidSecrets = 5
+
 // ErrIncomplete reports that some secrets could not be re-wrapped (tampered, or sealed
 // under a master key that is no longer configured); the old master key must stay.
 var ErrIncomplete = errors.New("idv: some secrets could not be re-wrapped")
@@ -108,6 +112,9 @@ func (s *Service) Rotate(ctx context.Context, env uuid.UUID, grace time.Duration
 		if err := q.InsertIDVSecret(ctx, db.InsertIDVSecretParams{
 			ID: id, EnvID: env, Sealed: sealed, KeyVersion: int32(s.keys.Current()), //nolint:gosec // versions are small positive integers
 		}); err != nil {
+			return err
+		}
+		if err := q.ExpireIDVSecretsBeyond(ctx, db.ExpireIDVSecretsBeyondParams{EnvID: env, Keep: MaxValidSecrets}); err != nil {
 			return err
 		}
 		meta, _ := json.Marshal(map[string]any{"grace_seconds": int64(grace.Seconds())})

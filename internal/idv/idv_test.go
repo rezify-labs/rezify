@@ -125,6 +125,34 @@ func TestGraceNeverExtendsAnOlderSecret(t *testing.T) {
 	}
 }
 
+func TestAtMostFiveSecretsStayValid(t *testing.T) {
+	st := storetest.Get(t)
+	ctx := context.Background()
+	dev, _ := storetest.NewEnvs(t, st)
+	s := New(st, ring(t, "1:"+oldKey))
+	var made []string
+	for range MaxValidSecrets + 2 {
+		x, err := s.Rotate(ctx, dev, time.Hour, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, x)
+	}
+	got, _ := s.Secrets(ctx, dev)
+	if len(got) != MaxValidSecrets || contains(got, made[0]) || contains(got, made[1]) || !contains(got, made[len(made)-1]) {
+		t.Fatalf("got %d secrets; want the newest %d, the two oldest ended", len(got), MaxValidSecrets)
+	}
+	var n int
+	_ = st.InEnv(ctx, dev, func(q *db.Queries) error {
+		rows, err := q.ListIDVSecretsNeedingRewrap(ctx, db.ListIDVSecretsNeedingRewrapParams{EnvID: dev, CurrentVersion: 0})
+		n = len(rows)
+		return err
+	})
+	if n > MaxValidSecrets+2 {
+		t.Fatalf("%d rows stored", n)
+	}
+}
+
 func contains(list [][]byte, s string) bool {
 	for _, x := range list {
 		if string(x) == s {
