@@ -83,6 +83,9 @@ func newEnvCache(ttl time.Duration, load func(context.Context, string) (clientEn
 }
 
 func (c *envCache) get(ctx context.Context, pk string) (clientEnv, bool, error) {
+	if _, ok := validPublicKey(pk); !ok { // never cached: a header can be 64 KiB
+		return clientEnv{}, false, nil
+	}
 	now := time.Now()
 	c.mu.Lock()
 	e, ok := c.entries[pk]
@@ -108,8 +111,8 @@ func (c *envCache) get(ctx context.Context, pk string) (clientEnv, bool, error) 
 func (c *envCache) put(pk string, e cachedEnv) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if old, ok := c.entries[pk]; ok && !old.found {
-		c.misses--
+	if old, ok := c.entries[pk]; ok {
+		c.drop(pk, old) // so a sweep below cannot count it a second time
 	}
 	if !e.found && c.misses >= maxCachedMisses || e.found && len(c.entries)-c.misses >= maxCachedEnvs {
 		c.sweep(e.found)
