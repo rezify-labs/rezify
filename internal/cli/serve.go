@@ -13,6 +13,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rezify-labs/rezify/internal/api"
+	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/buildinfo"
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/health"
@@ -47,21 +49,28 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		return errors.New("this build can only run the api role")
 	}
 
-	var checks []health.Check
-	if cfg.DatabaseURL != "" {
+	opts := httpserver.Options{Addr: cfg.HTTPAddr, Logger: log}
+	if cfg.DatabaseURL == "" {
+		log.Warn("REZIFY_DATABASE_URL is not set; serving health probes only")
+	} else {
 		st, err := store.Open(ctx, cfg.DatabaseURL)
 		if err != nil {
 			return err
 		}
 		defer st.Close()
-		checks = append(checks, health.Check{Name: "database", Run: st.Ping})
+		opts.Checks = append(opts.Checks, health.Check{Name: "database", Run: st.Ping})
+		h, err := api.New(st, auth.New(st), log)
+		if err != nil {
+			return err
+		}
+		opts.API, opts.APIPrefixes = h, api.Prefixes
 	}
 
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen on REZIFY_HTTP_ADDR: %w", err)
 	}
-	srv := httpserver.New(httpserver.Options{Addr: cfg.HTTPAddr, Logger: log, Checks: checks})
+	srv := httpserver.New(opts)
 	return runServer(ctx, srv, ln, cfg.ShutdownTimeout, log)
 }
 
