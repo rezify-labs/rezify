@@ -15,18 +15,20 @@ The worker role sends notifications through push providers: FCM now; APNs, Web P
 3. **Wait up to a minute.** Workers pick up a new or replaced credential within a minute.
 
 - **Token endpoint:** Rezify always asks Google's token endpoint for access tokens. It ignores the file's own `token_uri`.
-- **Token caching:** each access token is reused until a minute before it expires.
+- **Token caching:** each access token is reused until a minute before it expires. The credential is re-read every minute, but a new sender (and a new token) is made only when the credential has changed.
+- **Refused account:** if Google refuses the service account, Rezify does not ask again for a minute.
 
 ## What happens to each device
 
 | Provider answer | Rezify |
 |---|---|
 | Accepted | Recorded as `sent`, with the provider's message id |
-| Token gone (FCM `UNREGISTERED`, `SENDER_ID_MISMATCH`) | The device is deactivated and recorded as `invalid`. It is never retried |
+| Token gone (FCM `UNREGISTERED`) | The device is deactivated and recorded as `invalid`. It is never retried |
 | 429, 5xx, timeout | Retried as a new job after `Retry-After` or a backoff, at most 5 sends, then recorded as `failed` (`retry_exhausted`) |
 | The message was refused (bad request) | `failed` (`bad_request`) |
-| The credential was refused (401 on a fresh token, 403, unknown project) | `failed` (`credential`), and an error is logged. Fix the credential with `set-credential` |
-| No credential stored | `failed` (`no_credential`), with a warning at most once a minute |
+| The credential was refused (401 on a fresh token, 403, unknown project, `SENDER_ID_MISMATCH`) | `failed` (`credential`), with one error logged per job. Fix the credential with `set-credential`. `SENDER_ID_MISMATCH` is how FCM answers every device when the credential belongs to another project, so it never deactivates devices |
+| No credential stored | `failed` (`no_credential`), with a warning at most once a minute per environment |
+| No worker for the provider yet (APNs, Web Push, HMS until 1.7b) | `failed` (`no_provider`); nothing is queued for them |
 
 - **Message priority:** transactional notifications are sent with high priority (Android `HIGH`, APNs `10`); bulk ones with normal priority.
 - **Counts:** `GET /v1/environments/{env}/notifications/{id}` returns `deliveries {sent, invalid, failed}`.
@@ -34,9 +36,10 @@ The worker role sends notifications through push providers: FCM now; APNs, Web P
 ## Duplicates
 
 - **At least once:** queues deliver jobs at least once, so each device is deduplicated per notification.
-- **Claim:** before a send, the device is claimed for 2 minutes. While it is claimed, no other job can send to it at the same moment.
+- **Claim:** before a send, the device is claimed for 2 minutes by its job. While it is claimed, no other job can send to it at the same moment. The same job, delivered again after a timeout or a crash, takes its own claims back, and so do its retries.
 - **Final outcome:** the device is then remembered for 24 hours, so a repeated job does not send again.
-- **Crash:** if a worker dies in the middle of a send, the claim lapses and the job is sent again. This is a rare duplicate; a device is never lost.
+- **Deadline:** no send starts within 30 s of a job's deadline. Devices left over go, unclaimed, to a retry job.
+- **Crash:** if a worker dies in the middle of a send, the job is sent again. This is a rare duplicate; a device is never lost.
 - **Where it is kept:** dedupe lives in Redis, or in process memory with `REZIFY_QUEUE_DRIVER=memory`.
 
 ## Safety

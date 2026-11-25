@@ -48,10 +48,10 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - **Unique keys** hash a job's device ids, so a retried batch never drops a device. A duplicate is possible, and the 1.7 per-device dedupe absorbs it.
   - **Mismatch:** a batch whose kind does not match the stored audience is refused.
 - **Worker (provider step, spec 5.5):** it sends FCM. It needs `REZIFY_MASTER_KEYS` to open credentials, and refuses to start without them.
-  - Each device is deduplicated per notification: a 2-minute in-flight claim, then 24 hours (Redis, or memory with the memory queue).
+  - Each device is deduplicated per notification: a 2-minute in-flight claim owned by its job (and inherited by retries), then 24 hours (Redis, or memory with the memory queue). No send starts within 30 s of a job's deadline.
   - Invalid tokens are deactivated; retryable devices are sent again as new jobs, up to 5 sends.
   - Outcomes go to `deliveries` in one statement per job.
-  - **APNs, Web Push and HMS jobs wait in their queues until 1.7b.**
+  - **APNs, Web Push and HMS:** until 1.7b, the batch worker records their devices as `failed` (`no_provider`) instead of queueing them.
   - Guide: `docs/operations/providers.md`.
   - **Not yet (📋):** preferences, quiet hours, frequency caps, and routing a phone with several push identities to its primary one. Until the last arrives, each identity is sent to.
 - **Planner backpressure** also pauses while the provider queues together hold 20,000 jobs.
