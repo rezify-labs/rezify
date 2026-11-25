@@ -49,6 +49,12 @@ type RateLimits struct {
 	AuthFailures ratelimit.Limit // failed authentications per client address
 	PerKey       ratelimit.Limit // every request, per API key
 	PerDevice    ratelimit.Limit // client SDK calls, per push token
+
+	// Client SDK calls have their own address limits: phones share addresses behind
+	// carrier NAT, so these are looser, and they never lock out the server API.
+	ClientPerIP        ratelimit.Limit
+	ClientAuthFailures ratelimit.Limit
+	ClientPerEnv       ratelimit.Limit // one app's client calls from every address
 }
 
 // TLS modes.
@@ -83,6 +89,10 @@ func Load(getenv func(string) string) (Config, error) {
 			AuthFailures: ratelimit.Limit{Rate: 2, Burst: 20},
 			PerKey:       ratelimit.Limit{Rate: 1000, Burst: 2000},
 			PerDevice:    ratelimit.Limit{Rate: 0.2, Burst: 10},
+
+			ClientPerIP:        ratelimit.Limit{Rate: 10, Burst: 100},
+			ClientAuthFailures: ratelimit.Limit{Rate: 10, Burst: 100},
+			ClientPerEnv:       ratelimit.Limit{Rate: 1000, Burst: 10_000},
 		},
 	}
 	var errs []error
@@ -242,6 +252,10 @@ func loadProxiesAndLimits(getenv func(string) string, c *Config, errs []error) [
 		"REZIFY_RATE_LIMIT_AUTH_FAILURES": &c.RateLimits.AuthFailures,
 		"REZIFY_RATE_LIMIT_PER_KEY":       &c.RateLimits.PerKey,
 		"REZIFY_RATE_LIMIT_PER_DEVICE":    &c.RateLimits.PerDevice,
+
+		"REZIFY_RATE_LIMIT_CLIENT_PER_IP":        &c.RateLimits.ClientPerIP,
+		"REZIFY_RATE_LIMIT_CLIENT_AUTH_FAILURES": &c.RateLimits.ClientAuthFailures,
+		"REZIFY_RATE_LIMIT_CLIENT_PER_ENV":       &c.RateLimits.ClientPerEnv,
 	} {
 		v := getenv(name)
 		if v == "" {

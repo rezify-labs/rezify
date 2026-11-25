@@ -177,3 +177,19 @@ func TestRateLimiterCutsOffAHungRedis(t *testing.T) {
 		t.Fatalf("50 calls against a hung Redis took %v; want each cut off at 250ms", el)
 	}
 }
+
+func TestDeviceLimiterIsSeparate(t *testing.T) {
+	quiet := slog.New(slog.DiscardHandler)
+	mem, done, _ := rateLimiter(config.Config{}, quiet)
+	done()
+	if d := deviceLimiter(mem); d == mem {
+		t.Fatal("memory: device limiter shares the main limiter's memory")
+	}
+	red, done, _ := rateLimiter(config.Config{RedisURL: "redis://127.0.0.1:1/0"}, quiet)
+	defer done()
+	f, ok := deviceLimiter(red).(*ratelimit.Fallback)
+	main := red.(*ratelimit.Fallback) //nolint:forcetypeassert // rateLimiter returns a Fallback with Redis
+	if !ok || f.Primary != main.Primary || f.Secondary == main.Secondary || f.Timeout != main.Timeout {
+		t.Fatal("redis: device limiter must share Redis but not the memory fallback")
+	}
+}
