@@ -1,0 +1,26 @@
+# Owner's private notes (internal context, never published)
+.private/
+
+# Local env and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.p8
+*-service-account*.json
+
+# Go
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Dashboard
+node_modules/
+dashboard/dist/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

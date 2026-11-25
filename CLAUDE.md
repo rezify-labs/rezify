@@ -1,0 +1,39 @@
+# Rezify
+
+Open source, self-hosted notification platform: push, in-app, email, SMS and chat from many apps and many backend services, configured from a web dashboard. Written in Go. Server is AGPL-3.0, SDKs are Apache-2.0.
+
+- Repo: `github.com/rezify-labs/rezify` (private until v1.0)
+- Go module: `github.com/rezify-labs/rezify`
+- npm scope: `@rezify-labs` (unscoped `rezify` is kept for the CLI)
+- Image: `ghcr.io/rezify-labs/rezify`
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `docs/specs/2026-11-25-rezify-core-design.md` | **Core design: read this first.** Tenancy, pipeline, data model, scalability, security, roadmap |
+| `docs/specs/` | One design spec per sub-project (core, dashboard, SDKs, ...) |
+| `docs/plans/` | Implementation plans, one per phase |
+| `brand/` | Logo source (SVG) and exported PNGs |
+| `LICENSE` | AGPL-3.0 (server). Each SDK directory carries its own Apache-2.0 `LICENSE` |
+| `.private/` | Owner's private notes. Gitignored, never commit or quote it in public files |
+
+Everything for this project lives inside this folder. There is no need to search elsewhere on the machine.
+
+## Fixed decisions (see the spec for the reasons)
+
+- One install = one company. Inside it: apps, each with `development` and `production` environments, and services that call the API with scoped keys. No `org` table. Every tenant row carries `env_id`.
+- Omnichannel core (subscriber, preference, workflow, template, provider plugin). Channels ship in tiers: v1 push (FCM, APNs, Web Push) and the in-app inbox.
+- Go, PostgreSQL and Redis. Queue is a pluggable `queue.Driver`: own Redis Streams driver first, NATS JetStream later. No asynq.
+- pgx + sqlc (no ORM), chi, OpenAPI-first, goose migrations, React + Vite dashboard embedded with `go:embed`.
+- Every provider implements the same `Provider` interface and passes one shared contract test suite against an in-repo fake server.
+
+## Rules for working here
+
+- **No commit or push without the owner's explicit OK for that commit.** Show what changed first.
+- **No AI attribution** in commits, PRs or comments (no `Co-Authored-By`, no "Generated with" footer).
+- Commits use the owner's personal identity (`mdarifahammedreza@gmail.com`), never a work email.
+- Every change goes through: plan → build (tests first) → test (real Postgres/Redis via testcontainers) → security review (own review plus an independent one, verify every finding) → load check (2k / 20k / 50k against the fake providers, `EXPLAIN ANALYZE` on hot queries) → PR.
+- Scale-first: set-based queries, keyset pagination, bulk writes, no N+1, no unbounded queries.
+- Secrets never appear in logs, errors, metrics or API responses. Error messages do not reveal whether an id exists.
+- Keep comments short and only for the "why".
