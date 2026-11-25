@@ -93,3 +93,9 @@ WHERE id = $1 AND key_version = @old_version::integer;
 -- name: AppendAudit :exec
 INSERT INTO audit_log (id, actor_type, actor_id, action, target, env_id, ip, meta)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: GetEnvironmentKinds :many
+SELECT id, kind FROM environments WHERE id = ANY(@ids::uuid[]);
+
+-- name: ListAuditByTarget :many
+SELECT * FROM audit_log WHERE target = $1 ORDER BY at, id LIMIT 100;

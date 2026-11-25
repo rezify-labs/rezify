@@ -214,6 +214,35 @@ func (q *Queries) GetEnvironmentByPublicKey(ctx context.Context, publicKey strin
 	return i, err
 }
 
+const getEnvironmentKinds = `-- name: GetEnvironmentKinds :many
+SELECT id, kind FROM environments WHERE id = ANY($1::uuid[])
+`
+
+type GetEnvironmentKindsRow struct {
+	ID   uuid.UUID
+	Kind string
+}
+
+func (q *Queries) GetEnvironmentKinds(ctx context.Context, ids []uuid.UUID) ([]GetEnvironmentKindsRow, error) {
+	rows, err := q.db.Query(ctx, getEnvironmentKinds, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetEnvironmentKindsRow
+	for rows.Next() {
+		var i GetEnvironmentKindsRow
+		if err := rows.Scan(&i.ID, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getProviderCredential = `-- name: GetProviderCredential :one
 SELECT id, env_id, provider, sealed, key_version, fingerprint, status, created_at, updated_at FROM provider_credentials WHERE env_id = $1 AND provider = $2
 `
@@ -298,6 +327,40 @@ func (q *Queries) ListActiveDevicesForSubscribers(ctx context.Context, arg ListA
 			&i.Active,
 			&i.LastSeenAt,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAuditByTarget = `-- name: ListAuditByTarget :many
+SELECT id, at, actor_type, actor_id, action, target, env_id, ip, meta FROM audit_log WHERE target = $1 ORDER BY at, id LIMIT 100
+`
+
+func (q *Queries) ListAuditByTarget(ctx context.Context, target string) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listAuditByTarget, target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditLog
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Action,
+			&i.Target,
+			&i.EnvID,
+			&i.Ip,
+			&i.Meta,
 		); err != nil {
 			return nil, err
 		}
