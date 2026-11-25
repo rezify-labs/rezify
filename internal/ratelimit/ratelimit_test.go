@@ -2,8 +2,10 @@ package ratelimit_test
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,5 +79,54 @@ func TestMemoryStaysBounded(t *testing.T) {
 	}
 	if n := m.Len(); n > 100 {
 		t.Fatalf("memory limiter holds %d keys, max 100", n)
+	}
+}
+
+type failing struct{ calls atomic.Int32 }
+
+func (f *failing) Allow(context.Context, string, ratelimit.Limit) (ratelimit.Decision, error) {
+	f.calls.Add(1)
+	return ratelimit.Decision{}, errors.New("redis down")
+}
+
+func (f *failing) Peek(ctx context.Context, k string, l ratelimit.Limit) (ratelimit.Decision, error) {
+	return f.Allow(ctx, k, l)
+}
+
+func TestFallbackContract(t *testing.T) {
+	ratelimittest.Run(t, func(*testing.T) ratelimit.Limiter {
+		return &ratelimit.Fallback{Primary: &failing{}, Secondary: ratelimit.NewMemory(10_000)}
+	})
+}
+
+func TestFallbackLimitsWhenPrimaryFails(t *testing.T) {
+	p := &failing{}
+	var seen int
+	f := &ratelimit.Fallback{Primary: p, Secondary: ratelimit.NewMemory(100), Timeout: time.Second, OnErr: func(error) { seen++ }}
+	lim := ratelimit.Limit{Rate: 1, Burst: 1}
+	if d, err := f.Allow(context.Background(), "k", lim); err != nil || !d.Allowed {
+		t.Fatalf("first = %+v, %v", d, err)
+	}
+	if d, err := f.Allow(context.Background(), "k", lim); err != nil || d.Allowed {
+		t.Fatalf("second = %+v, %v; want refused by the secondary, not waved through", d, err)
+	}
+	if p.calls.Load() != 2 || seen != 2 {
+		t.Fatalf("primary calls %d, errors reported %d; want 2 and 2", p.calls.Load(), seen)
+	}
+}
+
+func TestFallbackTimesOutSlowPrimary(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Docker")
+	}
+	slow := redis.NewClient(&redis.Options{Addr: "10.255.255.1:6379", DialTimeout: 5 * time.Second}) // unroutable: dials hang
+	defer slow.Close()
+	f := &ratelimit.Fallback{Primary: ratelimit.NewRedis(slow, "x:"), Secondary: ratelimit.NewMemory(100), Timeout: 100 * time.Millisecond}
+	start := time.Now()
+	if d, err := f.Allow(context.Background(), "k", ratelimit.Limit{Rate: 1, Burst: 1}); err != nil || !d.Allowed {
+		t.Fatalf("Allow = %+v, %v", d, err)
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Fatalf("a hanging primary held the call for %v; want the timeout", el)
 	}
 }

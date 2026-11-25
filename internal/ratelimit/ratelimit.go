@@ -32,7 +32,11 @@ type Decision struct {
 
 // Limiter decides whether a request under key may proceed.
 type Limiter interface {
+	// Allow decides and, when allowed, records the request.
 	Allow(ctx context.Context, key string, l Limit) (Decision, error)
+	// Peek reports what Allow would decide, without recording anything. It lets a
+	// caller charge only some outcomes, such as failed logins.
+	Peek(ctx context.Context, key string, l Limit) (Decision, error)
 }
 
 var errInvalid = errors.New("ratelimit: rate must be positive and burst at least 1")
@@ -54,6 +58,15 @@ func NewMemory(max int) *Memory {
 
 // Allow implements Limiter.
 func (m *Memory) Allow(_ context.Context, key string, l Limit) (Decision, error) {
+	return m.decide(key, l, true)
+}
+
+// Peek implements Limiter.
+func (m *Memory) Peek(_ context.Context, key string, l Limit) (Decision, error) {
+	return m.decide(key, l, false)
+}
+
+func (m *Memory) decide(key string, l Limit, record bool) (Decision, error) {
 	if !l.Valid() {
 		return Decision{}, errInvalid
 	}
@@ -68,6 +81,9 @@ func (m *Memory) Allow(_ context.Context, key string, l Limit) (Decision, error)
 	newTAT := tat.Add(interval)
 	if allowAt := newTAT.Add(-interval * time.Duration(l.Burst)); allowAt.After(now) {
 		return Decision{RetryAfter: allowAt.Sub(now)}, nil
+	}
+	if !record {
+		return Decision{Allowed: true}, nil
 	}
 	if _, known := m.tat[key]; !known && len(m.tat) >= m.max {
 		for k, t := range m.tat {
@@ -84,7 +100,8 @@ func (m *Memory) Allow(_ context.Context, key string, l Limit) (Decision, error)
 }
 
 // gcraScript decides and records one request atomically, on Redis's clock.
-// KEYS: 1 limiter key. ARGV: 1 interval (µs), 2 burst window (µs = interval × burst).
+// KEYS: 1 limiter key. ARGV: 1 interval (µs), 2 burst window (µs = interval × burst),
+// 3 record (1) or only peek (0).
 // Returns {allowed (1/0), retry after (µs)}.
 var gcraScript = redis.NewScript(`
 local t = redis.call('TIME')
@@ -98,6 +115,7 @@ local allow_at = new_tat - window
 if allow_at > now then
   return {0, allow_at - now}
 end
+if ARGV[3] == '0' then return {1, 0} end
 redis.call('SET', KEYS[1], new_tat, 'PX', math.ceil((new_tat - now) / 1000) + 1)
 return {1, 0}
 `)
@@ -115,6 +133,15 @@ func NewRedis(rdb redis.UniversalClient, prefix string) *Redis {
 
 // Allow implements Limiter.
 func (r *Redis) Allow(ctx context.Context, key string, l Limit) (Decision, error) {
+	return r.decide(ctx, key, l, 1)
+}
+
+// Peek implements Limiter.
+func (r *Redis) Peek(ctx context.Context, key string, l Limit) (Decision, error) {
+	return r.decide(ctx, key, l, 0)
+}
+
+func (r *Redis) decide(ctx context.Context, key string, l Limit, record int) (Decision, error) {
 	if !l.Valid() {
 		return Decision{}, errInvalid
 	}
@@ -122,7 +149,7 @@ func (r *Redis) Allow(ctx context.Context, key string, l Limit) (Decision, error
 	if interval < 1 {
 		interval = 1
 	}
-	res, err := gcraScript.Run(ctx, r.rdb, []string{r.prefix + key}, interval, interval*int64(l.Burst)).Int64Slice()
+	res, err := gcraScript.Run(ctx, r.rdb, []string{r.prefix + key}, interval, interval*int64(l.Burst), record).Int64Slice()
 	if err != nil {
 		return Decision{}, err
 	}
@@ -140,4 +167,40 @@ func (m *Memory) Len() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.tat)
+}
+
+// Fallback uses primary and, when primary fails (Redis unreachable or slow), secondary.
+// A Redis outage then degrades limits to per-instance budgets instead of none at all.
+// onErr sees every primary failure; it should throttle its own logging.
+type Fallback struct {
+	Primary, Secondary Limiter
+	Timeout            time.Duration // bounds each primary call; 0 means none
+	OnErr              func(error)
+}
+
+// Allow implements Limiter.
+func (f *Fallback) Allow(ctx context.Context, key string, l Limit) (Decision, error) {
+	return f.call(ctx, key, l, Limiter.Allow)
+}
+
+// Peek implements Limiter.
+func (f *Fallback) Peek(ctx context.Context, key string, l Limit) (Decision, error) {
+	return f.call(ctx, key, l, Limiter.Peek)
+}
+
+func (f *Fallback) call(ctx context.Context, key string, l Limit, op func(Limiter, context.Context, string, Limit) (Decision, error)) (Decision, error) {
+	pctx := ctx
+	if f.Timeout > 0 {
+		var cancel context.CancelFunc
+		pctx, cancel = context.WithTimeout(ctx, f.Timeout)
+		defer cancel()
+	}
+	d, err := op(f.Primary, pctx, key, l)
+	if err == nil || errors.Is(err, errInvalid) {
+		return d, err
+	}
+	if f.OnErr != nil {
+		f.OnErr(err)
+	}
+	return op(f.Secondary, ctx, key, l)
 }

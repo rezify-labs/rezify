@@ -19,6 +19,7 @@ func Run(t *testing.T, newLimiter func(t *testing.T) ratelimit.Limiter) {
 	t.Run("keys are independent", func(t *testing.T) { testIndependent(t, newLimiter(t)) })
 	t.Run("concurrent callers never exceed the burst", func(t *testing.T) { testConcurrent(t, newLimiter(t)) })
 	t.Run("rejects an invalid limit", func(t *testing.T) { testInvalid(t, newLimiter(t)) })
+	t.Run("peek decides without recording", func(t *testing.T) { testPeek(t, newLimiter(t)) })
 }
 
 func key(t *testing.T) string { return fmt.Sprintf("%s-%d", t.Name(), time.Now().UnixNano()) }
@@ -98,5 +99,27 @@ func testInvalid(t *testing.T, l ratelimit.Limiter) {
 		if _, err := l.Allow(context.Background(), key(t), lim); err == nil {
 			t.Errorf("limit %+v accepted", lim)
 		}
+		if _, err := l.Peek(context.Background(), key(t), lim); err == nil {
+			t.Errorf("limit %+v accepted by Peek", lim)
+		}
+	}
+}
+
+func testPeek(t *testing.T, l ratelimit.Limiter) {
+	k, lim := key(t), ratelimit.Limit{Rate: 1, Burst: 2}
+	for range 10 {
+		d, err := l.Peek(context.Background(), k, lim)
+		if err != nil || !d.Allowed {
+			t.Fatalf("Peek on an unused key = %+v, %v", d, err)
+		}
+	}
+	allow(t, l, k, lim) // peeks recorded nothing: the whole burst is still there
+	allow(t, l, k, lim)
+	d, err := l.Peek(context.Background(), k, lim)
+	if err != nil || d.Allowed || d.RetryAfter <= 0 {
+		t.Fatalf("Peek on an exhausted key = %+v, %v; want refused with RetryAfter", d, err)
+	}
+	if allow(t, l, k, lim).Allowed {
+		t.Fatal("Allow after an exhausted Peek allowed")
 	}
 }
