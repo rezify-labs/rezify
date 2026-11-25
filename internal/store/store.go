@@ -112,8 +112,16 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("store: migrate: %w", err)
 	}
+	// Partitions run ahead of time; the scheduler keeps them ahead between migrations.
+	if _, err := s.pool.Exec(ctx, `SELECT rezify_ensure_notification_partitions($1)`, PartitionMonthsAhead); err != nil {
+		return fmt.Errorf("store: notification partitions: %w", err)
+	}
 	return nil
 }
+
+// PartitionMonthsAhead is how many months of notification partitions exist beyond the
+// current one.
+const PartitionMonthsAhead = 3
 
 // InEnv runs fn in one transaction that can see and write only env's rows.
 func (s *Store) InEnv(ctx context.Context, env uuid.UUID, fn func(q *db.Queries) error) error {

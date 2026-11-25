@@ -186,7 +186,8 @@ func TestRuntimeRoleIsGrantedEveryTable(t *testing.T) {
 		SELECT c.relname, has_table_privilege('rezify_runtime', c.oid, 'SELECT'),
 		       has_table_privilege('rezify_runtime', c.oid, 'UPDATE')
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname <> 'goose_db_version'`)
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+		  AND c.relname <> 'goose_db_version'`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +363,9 @@ func TestDeviceTokenFollowsSubscriberAndDeactivates(t *testing.T) {
 
 // Every table with an env_id column must be protected by forced row-level security,
 // so a table added later without a policy fails here instead of leaking tenants' data.
-// audit_log is install-wide by design: it records actions across environments.
+// Install-wide by design: audit_log records actions across environments, and outbox
+// holds only ids for the sweeper, which works across environments. Partitions are
+// checked by TestPartitionsAreReachableOnlyThroughTheirParent.
 func TestEveryEnvScopedTableHasForcedRLS(t *testing.T) {
 	needDB(t)
 	rows, err := st.pool.Query(context.Background(), `
@@ -373,7 +376,7 @@ func TestEveryEnvScopedTableHasForcedRLS(t *testing.T) {
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'env_id' AND NOT a.attisdropped
-		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`)
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +388,7 @@ func TestEveryEnvScopedTableHasForcedRLS(t *testing.T) {
 		if err := rows.Scan(&name, &enabled, &forced, &hasPolicy); err != nil {
 			t.Fatal(err)
 		}
-		if name == "audit_log" {
+		if name == "audit_log" || name == "outbox" {
 			continue
 		}
 		checked++
@@ -423,6 +426,48 @@ func TestAuditLogIsAppendOnly(t *testing.T) {
 	} {
 		if _, err := owner.Exec(ctx, stmt); err == nil || !strings.Contains(err.Error(), "append-only") {
 			t.Errorf("%q as owner: err = %v, want the append-only guard", stmt, err)
+		}
+	}
+}
+
+// Partitions are created by a SECURITY DEFINER function, owned by the migrating role.
+// The runtime role must have no privileges on them (everything goes through the parent,
+// which enforces row-level security) and they must refuse direct access anyway.
+func TestPartitionsAreReachableOnlyThroughTheirParent(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	if _, err := st.pool.Exec(ctx, `SELECT rezify_ensure_notification_partitions(2)`); err != nil {
+		t.Fatalf("runtime role cannot ensure partitions: %v", err)
+	}
+	rows, err := st.pool.Query(ctx, `
+		SELECT c.relname, has_table_privilege('rezify_runtime', c.oid, 'SELECT'),
+		       has_table_privilege('rezify_runtime', c.oid, 'INSERT'),
+		       c.relrowsecurity, c.relforcerowsecurity, c.relowner = p.relowner
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_inherits i ON i.inhrelid = c.oid JOIN pg_class p ON p.oid = i.inhparent
+		WHERE n.nspname = 'public' AND c.relispartition AND c.relkind = 'r'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var name string
+		var sel, ins, rls, forced, sameOwner bool
+		if err := rows.Scan(&name, &sel, &ins, &rls, &forced, &sameOwner); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		if sel || ins || !rls || !forced || !sameOwner {
+			t.Errorf("partition %s: runtime select=%v insert=%v rls=%v forced=%v owned like its parent=%v", name, sel, ins, rls, forced, sameOwner)
+		}
+	}
+	if n < 3 {
+		t.Fatalf("only %d partitions; want this month and the next two", n)
+	}
+	for _, months := range []int{-1, 13} {
+		if _, err := st.pool.Exec(ctx, `SELECT rezify_ensure_notification_partitions($1)`, months); err == nil {
+			t.Errorf("months_ahead %d accepted", months)
 		}
 	}
 }

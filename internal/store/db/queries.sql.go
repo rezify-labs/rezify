@@ -44,6 +44,27 @@ func (q *Queries) AppendAudit(ctx context.Context, arg AppendAuditParams) error 
 	return err
 }
 
+const claimIdempotencyKey = `-- name: ClaimIdempotencyKey :execrows
+INSERT INTO notification_idempotency (env_id, idempotency_key, notification_id)
+VALUES ($1, $2, $3)
+ON CONFLICT (env_id, idempotency_key) DO NOTHING
+`
+
+type ClaimIdempotencyKeyParams struct {
+	EnvID          uuid.UUID
+	IdempotencyKey string
+	NotificationID uuid.UUID
+}
+
+// 1 when this request owns the key; 0 when an earlier request already holds it.
+func (q *Queries) ClaimIdempotencyKey(ctx context.Context, arg ClaimIdempotencyKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimIdempotencyKey, arg.EnvID, arg.IdempotencyKey, arg.NotificationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createAPIKey = `-- name: CreateAPIKey :one
 INSERT INTO api_keys (id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -250,6 +271,15 @@ func (q *Queries) DeleteExpiredIDVSecrets(ctx context.Context, envID uuid.UUID) 
 	return err
 }
 
+const deleteOutbox = `-- name: DeleteOutbox :exec
+DELETE FROM outbox WHERE notification_id = $1
+`
+
+func (q *Queries) DeleteOutbox(ctx context.Context, notificationID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteOutbox, notificationID)
+	return err
+}
+
 const deleteProviderCredential = `-- name: DeleteProviderCredential :execrows
 DELETE FROM provider_credentials WHERE env_id = $1 AND provider = $2
 `
@@ -274,6 +304,17 @@ DELETE FROM tls_cache WHERE name = $1
 func (q *Queries) DeleteTLSCache(ctx context.Context, name string) error {
 	_, err := q.db.Exec(ctx, deleteTLSCache, name)
 	return err
+}
+
+const ensureNotificationPartitions = `-- name: EnsureNotificationPartitions :one
+SELECT rezify_ensure_notification_partitions($1::integer)::integer AS created
+`
+
+func (q *Queries) EnsureNotificationPartitions(ctx context.Context, monthsAhead int32) (int32, error) {
+	row := q.db.QueryRow(ctx, ensureNotificationPartitions, monthsAhead)
+	var created int32
+	err := row.Scan(&created)
+	return created, err
 }
 
 const expireCurrentIDVSecret = `-- name: ExpireCurrentIDVSecret :exec
@@ -432,6 +473,50 @@ func (q *Queries) GetEnvironmentKinds(ctx context.Context, ids []uuid.UUID) ([]G
 	return items, nil
 }
 
+const getIdempotentNotificationID = `-- name: GetIdempotentNotificationID :one
+SELECT notification_id FROM notification_idempotency WHERE env_id = $1 AND idempotency_key = $2
+`
+
+type GetIdempotentNotificationIDParams struct {
+	EnvID          uuid.UUID
+	IdempotencyKey string
+}
+
+func (q *Queries) GetIdempotentNotificationID(ctx context.Context, arg GetIdempotentNotificationIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getIdempotentNotificationID, arg.EnvID, arg.IdempotencyKey)
+	var notification_id uuid.UUID
+	err := row.Scan(&notification_id)
+	return notification_id, err
+}
+
+const getNotification = `-- name: GetNotification :one
+SELECT id, env_id, service_id, api_key_id, lane, audience, content, status, idempotency_key, created_at FROM notifications WHERE env_id = $1 AND id = $2 AND created_at = $3
+`
+
+type GetNotificationParams struct {
+	EnvID     uuid.UUID
+	ID        uuid.UUID
+	CreatedAt time.Time
+}
+
+func (q *Queries) GetNotification(ctx context.Context, arg GetNotificationParams) (Notification, error) {
+	row := q.db.QueryRow(ctx, getNotification, arg.EnvID, arg.ID, arg.CreatedAt)
+	var i Notification
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.ServiceID,
+		&i.ApiKeyID,
+		&i.Lane,
+		&i.Audience,
+		&i.Content,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getProviderCredential = `-- name: GetProviderCredential :one
 SELECT id, env_id, provider, sealed, key_version, fingerprint, status, created_at, updated_at FROM provider_credentials WHERE env_id = $1 AND provider = $2
 `
@@ -536,6 +621,59 @@ func (q *Queries) InsertIDVSecret(ctx context.Context, arg InsertIDVSecretParams
 		arg.EnvID,
 		arg.Sealed,
 		arg.KeyVersion,
+	)
+	return err
+}
+
+const insertNotification = `-- name: InsertNotification :exec
+INSERT INTO notifications (id, env_id, service_id, api_key_id, lane, audience, content, idempotency_key, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+`
+
+type InsertNotificationParams struct {
+	ID             uuid.UUID
+	EnvID          uuid.UUID
+	ServiceID      *uuid.UUID
+	ApiKeyID       *uuid.UUID
+	Lane           string
+	Audience       json.RawMessage
+	Content        json.RawMessage
+	IdempotencyKey *string
+	CreatedAt      time.Time
+}
+
+func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotificationParams) error {
+	_, err := q.db.Exec(ctx, insertNotification,
+		arg.ID,
+		arg.EnvID,
+		arg.ServiceID,
+		arg.ApiKeyID,
+		arg.Lane,
+		arg.Audience,
+		arg.Content,
+		arg.IdempotencyKey,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertOutbox = `-- name: InsertOutbox :exec
+INSERT INTO outbox (notification_id, env_id, lane, notification_created_at) VALUES ($1, $2, $3, $4)
+`
+
+type InsertOutboxParams struct {
+	NotificationID        uuid.UUID
+	EnvID                 uuid.UUID
+	Lane                  string
+	NotificationCreatedAt time.Time
+}
+
+func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) error {
+	_, err := q.db.Exec(ctx, insertOutbox,
+		arg.NotificationID,
+		arg.EnvID,
+		arg.Lane,
+		arg.NotificationCreatedAt,
 	)
 	return err
 }
@@ -728,6 +866,47 @@ func (q *Queries) ListIDVSecretsNeedingRewrap(ctx context.Context, arg ListIDVSe
 	return items, nil
 }
 
+const listStaleOutbox = `-- name: ListStaleOutbox :many
+SELECT notification_id, env_id, lane, notification_created_at, created_at FROM outbox
+WHERE created_at < now() - make_interval(secs => $2::double precision)
+ORDER BY created_at
+LIMIT $1
+FOR UPDATE SKIP LOCKED
+`
+
+type ListStaleOutboxParams struct {
+	Limit            int32
+	OlderThanSeconds float64
+}
+
+// Rows whose plan job may never have been queued: older than the grace the API gets
+// to queue it itself. SKIP LOCKED lets a second sweeper (during a leader change) pass.
+func (q *Queries) ListStaleOutbox(ctx context.Context, arg ListStaleOutboxParams) ([]Outbox, error) {
+	rows, err := q.db.Query(ctx, listStaleOutbox, arg.Limit, arg.OlderThanSeconds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Outbox
+	for rows.Next() {
+		var i Outbox
+		if err := rows.Scan(
+			&i.NotificationID,
+			&i.EnvID,
+			&i.Lane,
+			&i.NotificationCreatedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTLSCacheNeedingRewrap = `-- name: ListTLSCacheNeedingRewrap :many
 SELECT name, sealed FROM tls_cache WHERE key_version <> $1::integer ORDER BY name
 `
@@ -788,6 +967,23 @@ func (q *Queries) ListValidIDVSecrets(ctx context.Context, envID uuid.UUID) ([]L
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneIdempotencyKeys = `-- name: PruneIdempotencyKeys :execrows
+DELETE FROM notification_idempotency WHERE env_id = $1 AND created_at < $2::timestamptz
+`
+
+type PruneIdempotencyKeysParams struct {
+	EnvID  uuid.UUID
+	Before time.Time
+}
+
+func (q *Queries) PruneIdempotencyKeys(ctx context.Context, arg PruneIdempotencyKeysParams) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneIdempotencyKeys, arg.EnvID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const putTLSCache = `-- name: PutTLSCache :exec

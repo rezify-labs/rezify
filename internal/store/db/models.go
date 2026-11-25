@@ -78,6 +78,34 @@ type IdvSecret struct {
 	ExpiresAt  *time.Time
 }
 
+type Notification struct {
+	ID             uuid.UUID
+	EnvID          uuid.UUID
+	ServiceID      *uuid.UUID
+	ApiKeyID       *uuid.UUID
+	Lane           string
+	Audience       json.RawMessage
+	Content        json.RawMessage
+	Status         string
+	IdempotencyKey *string
+	CreatedAt      time.Time
+}
+
+type NotificationIdempotency struct {
+	EnvID          uuid.UUID
+	IdempotencyKey string
+	NotificationID uuid.UUID
+	CreatedAt      time.Time
+}
+
+type Outbox struct {
+	NotificationID        uuid.UUID
+	EnvID                 uuid.UUID
+	Lane                  string
+	NotificationCreatedAt time.Time
+	CreatedAt             time.Time
+}
+
 type ProviderCredential struct {
 	ID          uuid.UUID
 	EnvID       uuid.UUID
