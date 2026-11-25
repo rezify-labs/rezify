@@ -219,3 +219,59 @@ func TestMaintainPrunesOldIdempotencyKeys(t *testing.T) {
 		t.Fatalf("a key older than 24h was kept: %v", err)
 	}
 }
+
+func notificationStatus(t *testing.T, st *store.Store, env, id uuid.UUID) string {
+	t.Helper()
+	ctx := context.Background()
+	sec, nsec := id.Time().UnixTime()
+	at := time.Unix(sec, nsec).UTC().Truncate(time.Millisecond)
+	var n db.Notification
+	if err := st.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		n, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: id, CreatedAt: at})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n.Status
+}
+
+// Notifications nobody is planning are handed back; one a planner holds is left alone;
+// those older than the give-up age are marked failed instead of retried for ever.
+func TestSweepStalled(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	idle := accept(t, st, dev) // accepted, its plan job lost
+	held := accept(t, st, dev)
+	sec, nsec := held.Time().UnixTime()
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		_, err := q.ClaimForPlanning(ctx, db.ClaimForPlanningParams{Planner: uuid.New(), LeaseSeconds: 60, EnvID: dev, ID: held,
+			CreatedAt: time.Unix(sec, nsec).UTC().Truncate(time.Millisecond)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := memqueue.New()
+	o := Options{Store: st, Queue: q, Log: quiet, PlanGrace: time.Nanosecond}
+	if _, err := SweepStalled(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	got := drain(t, q)
+	if _, ok := got[idle]; !ok {
+		t.Fatal("an accepted notification without a plan job was not handed back")
+	}
+	if _, ok := got[held]; ok {
+		t.Fatal("a notification a planner holds was handed to another")
+	}
+	o.GiveUpAfter = time.Nanosecond
+	if _, err := SweepStalled(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if s := notificationStatus(t, st, dev, idle); s != "failed" {
+		t.Fatalf("an abandoned notification is %s, want failed", s)
+	}
+	if s := notificationStatus(t, st, dev, held); s != "planning" {
+		t.Fatalf("a held notification is %s; giving up must wait for its lease", s)
+	}
+}
