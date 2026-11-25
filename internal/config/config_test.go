@@ -126,7 +126,7 @@ func TestTLSModes(t *testing.T) {
 	}
 	ok := map[string]map[string]string{
 		"default loopback":      {},
-		"public behind a proxy": {"REZIFY_HTTP_ADDR": ":8080", "REZIFY_TLS_BEHIND_PROXY": "true"},
+		"public behind a proxy": {"REZIFY_HTTP_ADDR": ":8080", "REZIFY_TLS_BEHIND_PROXY": "true", "REZIFY_TRUSTED_PROXIES": "10.0.0.0/8"},
 		"file":                  {"REZIFY_HTTP_ADDR": ":443", "REZIFY_TLS_MODE": "file", "REZIFY_TLS_CERT_FILE": "c", "REZIFY_TLS_KEY_FILE": "k"},
 		"acme":                  {"REZIFY_HTTP_ADDR": ":443", "REZIFY_TLS_MODE": "acme", "REZIFY_TLS_DOMAINS": "push.example.com", "REZIFY_TLS_ACME_ACCEPT_TOS": "true", "REZIFY_DATABASE_URL": "postgres://u@h/d", "REZIFY_MASTER_KEYS": "1:" + key},
 		"ipv6 loopback":         {"REZIFY_HTTP_ADDR": "[::1]:8080"},
@@ -150,6 +150,59 @@ func TestTLSModes(t *testing.T) {
 	for name, e := range bad {
 		if _, err := Load(env(base(e))); err == nil {
 			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	base := map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_HTTP_ADDR": ":8080", "REZIFY_TLS_BEHIND_PROXY": "true"}
+	with := func(v string) map[string]string {
+		m := map[string]string{"REZIFY_TRUSTED_PROXIES": v}
+		for k, x := range base {
+			m[k] = x
+		}
+		return m
+	}
+	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "REZIFY_TRUSTED_PROXIES") {
+		t.Fatalf("behind a proxy without trusted proxies: err = %v", err)
+	}
+	c, err := Load(env(with("10.0.0.0/8, 192.168.1.1")))
+	if err != nil || len(c.TrustedProxies) != 2 {
+		t.Fatalf("trusted proxies = %v, %v", c.TrustedProxies, err)
+	}
+	if c, err := Load(env(with("none"))); err != nil || len(c.TrustedProxies) != 0 {
+		t.Fatalf("none = %v, %v", c.TrustedProxies, err)
+	}
+	for _, bad := range []string{"0.0.0.0/0", "10.0.0.0/8,proxy.internal"} {
+		if _, err := Load(env(with(bad))); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestRateLimits(t *testing.T) {
+	c, err := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.RateLimits.PerIP.Valid() || !c.RateLimits.AuthFailures.Valid() || !c.RateLimits.PerKey.Valid() {
+		t.Fatalf("defaults leave a limit off: %+v", c.RateLimits)
+	}
+	c, err = Load(env(map[string]string{
+		"REZIFY_QUEUE_DRIVER":             "memory",
+		"REZIFY_RATE_LIMIT_PER_IP":        "off",
+		"REZIFY_RATE_LIMIT_AUTH_FAILURES": " 0.5 , 10 ",
+		"REZIFY_RATE_LIMIT_PER_KEY":       "300,600",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimits.PerIP.Valid() || c.RateLimits.AuthFailures.Rate != 0.5 || c.RateLimits.AuthFailures.Burst != 10 || c.RateLimits.PerKey.Rate != 300 || c.RateLimits.PerKey.Burst != 600 {
+		t.Fatalf("parsed limits = %+v", c.RateLimits)
+	}
+	for _, bad := range []string{"100", "0,10", "10,0", "-1,5", "abc,5", "10,5.5", "NaN,5", "Inf,5", "1e9,5", "10,100000000"} {
+		if _, err := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_RATE_LIMIT_PER_KEY": bad})); err == nil || !strings.Contains(err.Error(), "REZIFY_RATE_LIMIT_PER_KEY") {
+			t.Errorf("%q: err = %v", bad, err)
 		}
 	}
 }
