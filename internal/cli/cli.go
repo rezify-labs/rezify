@@ -15,6 +15,8 @@ const usage = `Usage: rezify <command> [flags]
 Commands:
   serve     Run Rezify roles (flag: --roles, default all)
   migrate   Apply database migrations (needs REZIFY_MIGRATION_DATABASE_URL, the owner role)
+  admin     Bootstrap without the dashboard: "admin create-app NAME",
+            "admin create-service NAME", "admin create-key SERVICE_ID ENV_ID SCOPE[,SCOPE...]"
   keys      Master keys: "keys generate" prints a new key, "keys rotate" re-wraps
             stored credentials under the current key
   version   Print the build version
@@ -37,6 +39,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return migrate(ctx, stdout)
 	case "keys":
 		return keys(ctx, args[1:], stdout)
+	case "admin":
+		return admin(ctx, args[1:], stdout)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(stdout, usage)
 		return err

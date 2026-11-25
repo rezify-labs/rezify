@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -18,9 +19,11 @@ import (
 
 // Options configures the HTTP server.
 type Options struct {
-	Addr   string
-	Logger *slog.Logger
-	Checks []health.Check
+	Addr        string
+	Logger      *slog.Logger
+	Checks      []health.Check
+	API         http.Handler // optional; serves every path under APIPrefixes
+	APIPrefixes []string
 }
 
 // NewRouter builds the routes. Later phases mount the public API under /v1.
@@ -33,15 +36,25 @@ func NewRouter(o Options) chi.Router {
 	r.Use(recoverer(o.Logger)) // inside accessLog, so a panicking request is still logged as a 500
 	r.Method(http.MethodGet, "/healthz", health.Liveness())
 	r.Method(http.MethodGet, "/readyz", health.Readiness(o.Checks, 2*time.Second, o.Logger))
+	if o.API != nil {
+		for _, p := range o.APIPrefixes {
+			r.Handle(p+"*", o.API)
+		}
+	}
 	return r
 }
 
 // New wraps the router in a server with timeouts that protect against slow clients.
 // The realtime role (SSE) will need its own server without WriteTimeout.
 func New(o Options) *http.Server {
+	// gRPC clients speak HTTP/2; behind a TLS-terminating proxy that arrives unencrypted.
+	p := new(http.Protocols)
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
 	return &http.Server{
 		Addr:              o.Addr,
 		Handler:           NewRouter(o),
+		Protocols:         p,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -50,16 +63,21 @@ func New(o Options) *http.Server {
 	}
 }
 
-// accessLog logs the path only: query strings can carry tokens.
+// accessLog logs where a request went without personal data: query strings can carry
+// tokens, and REST paths carry customers' user ids, so REST calls are logged by route only.
 func accessLog(l *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			start := time.Now()
 			next.ServeHTTP(ww, r)
+			path := r.URL.Path
+			if strings.HasPrefix(path, "/v1/") {
+				path = "/v1/…"
+			}
 			l.Info("http",
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", path,
 				"status", ww.Status(),
 				"dur_ms", time.Since(start).Milliseconds(),
 				"req_id", RequestID(r.Context()),

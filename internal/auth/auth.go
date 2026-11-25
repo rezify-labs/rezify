@@ -15,6 +15,8 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -61,6 +63,18 @@ func NewKey(live bool) (key string, hash [32]byte, display string) {
 	return key, sha256.Sum256([]byte(key)), key[:len(prefix)+displayLen]
 }
 
+// NewPublicKey returns an environment's public key for client SDKs. It is not a secret:
+// it only names the environment; client calls also need identity verification.
+func NewPublicKey(production bool) string {
+	prefix := "pk_test_"
+	if production {
+		prefix = "pk_live_"
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return prefix + new(big.Int).SetBytes(b).Text(62)
+}
+
 // HashKey checks a key's shape and returns its hash and whether it is a live key.
 func HashKey(key string) (hash [32]byte, live bool, err error) {
 	var secret string
@@ -100,12 +114,46 @@ func (p Principal) CanUse(env uuid.UUID, scope string) bool {
 
 // Authenticator issues, verifies and revokes keys.
 type Authenticator struct {
-	st  *store.Store
-	now func() time.Time
+	st      *store.Store
+	now     func() time.Time
+	misses  *missCache
+	lookups atomic.Int64 // database reads, for tests
 }
 
 // New returns an Authenticator backed by st.
-func New(st *store.Store) *Authenticator { return &Authenticator{st: st, now: time.Now} }
+func New(st *store.Store) *Authenticator {
+	return &Authenticator{st: st, now: time.Now, misses: newMissCache(100_000, 30*time.Second)}
+}
+
+// missCache remembers keys that failed recently (unknown, revoked, expired), so a flood of
+// bad keys costs memory lookups instead of database transactions. A key that fails stays
+// failed: revocation and expiry are permanent, and an unknown 256-bit key is never issued.
+type missCache struct {
+	mu    sync.Mutex
+	max   int
+	ttl   time.Duration
+	until map[[32]byte]time.Time
+}
+
+func newMissCache(max int, ttl time.Duration) *missCache {
+	return &missCache{max: max, ttl: ttl, until: map[[32]byte]time.Time{}}
+}
+
+func (m *missCache) has(h [32]byte, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.until[h]
+	return ok && now.Before(t)
+}
+
+func (m *missCache) add(h [32]byte, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.until) >= m.max { // bounded: start over rather than grow without limit
+		clear(m.until)
+	}
+	m.until[h] = now.Add(m.ttl)
+}
 
 // Authenticate verifies a raw key from a request.
 func (a *Authenticator) Authenticate(ctx context.Context, raw string) (Principal, error) {
@@ -113,6 +161,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, raw string) (Principal
 	if err != nil {
 		return Principal{}, ErrUnauthenticated
 	}
+	now := a.now()
+	if a.misses.has(hash, now) {
+		return Principal{}, ErrUnauthenticated
+	}
+	a.lookups.Add(1)
 	var row db.ApiKey
 	valid := false
 	// Revoked, expired and unknown keys all cost exactly one read, so response timing does
@@ -129,12 +182,14 @@ func (a *Authenticator) Authenticate(ctx context.Context, raw string) (Principal
 		return q.TouchAPIKey(ctx, row.ID)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
+		a.misses.add(hash, now)
 		return Principal{}, ErrUnauthenticated
 	}
 	if err != nil {
 		return Principal{}, fmt.Errorf("auth: verify key: %w", err)
 	}
 	if !valid {
+		a.misses.add(hash, now)
 		return Principal{}, ErrUnauthenticated
 	}
 	return Principal{KeyID: row.ID, ServiceID: row.ServiceID, EnvIDs: row.EnvIds, Scopes: row.Scopes, Lane: row.Lane, Live: row.Live}, nil

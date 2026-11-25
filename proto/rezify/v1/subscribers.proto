@@ -1,0 +1,130 @@
+syntax = "proto3";
+
+package rezify.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1";
+
+// SubscriberService manages the people a backend sends notifications to and their
+// devices. Every call names an environment, and the service key must cover it.
+service SubscriberService {
+  // Creates the subscriber or updates it. Attributes are merged into existing ones.
+  rpc UpsertSubscriber(UpsertSubscriberRequest) returns (UpsertSubscriberResponse) {
+    option (google.api.http) = {
+      put: "/v1/environments/{environment_id}/subscribers/{external_id}"
+      body: "*"
+      response_body: "subscriber"
+    };
+  }
+
+  rpc GetSubscriber(GetSubscriberRequest) returns (GetSubscriberResponse) {
+    option (google.api.http) = {
+      get: "/v1/environments/{environment_id}/subscribers/{external_id}"
+      response_body: "subscriber"
+    };
+  }
+
+  // Registers a push token. A token already registered moves to this subscriber.
+  rpc RegisterDevice(RegisterDeviceRequest) returns (RegisterDeviceResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/devices"
+      body: "*"
+      response_body: "device"
+    };
+  }
+
+  // Stops sending to a token, for example after logout or uninstall.
+  rpc DeactivateDevice(DeactivateDeviceRequest) returns (DeactivateDeviceResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/devices:deactivate"
+      body: "*"
+    };
+  }
+}
+
+message Subscriber {
+  string id = 1;
+  string external_id = 2;
+  string locale = 3;
+  string timezone = 4;
+  google.protobuf.Struct attributes = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}
+
+message UpsertSubscriberRequest {
+  string environment_id = 1;
+  // Your own user id. 1 to 255 characters.
+  string external_id = 2;
+  // BCP 47 tag such as "bn-BD". Empty keeps the current value.
+  string locale = 3;
+  // IANA name such as "Asia/Dhaka". Empty keeps the current value.
+  string timezone = 4;
+  google.protobuf.Struct attributes = 5;
+}
+
+message UpsertSubscriberResponse {
+  Subscriber subscriber = 1;
+}
+
+message GetSubscriberRequest {
+  string environment_id = 1;
+  string external_id = 2;
+}
+
+message GetSubscriberResponse {
+  Subscriber subscriber = 1;
+}
+
+enum Platform {
+  PLATFORM_UNSPECIFIED = 0;
+  PLATFORM_ANDROID = 1;
+  PLATFORM_IOS = 2;
+  PLATFORM_WEB = 3;
+}
+
+enum Provider {
+  PROVIDER_UNSPECIFIED = 0;
+  PROVIDER_FCM = 1;
+  PROVIDER_APNS = 2;
+  PROVIDER_WEBPUSH = 3;
+  PROVIDER_HMS = 4;
+}
+
+message Device {
+  string id = 1;
+  string subscriber_external_id = 2;
+  Platform platform = 3;
+  Provider provider = 4;
+  bool active = 5;
+  google.protobuf.Timestamp last_seen_at = 6;
+}
+
+message RegisterDeviceRequest {
+  string environment_id = 1;
+  // Optional: the subscriber the device belongs to. Anonymous devices are allowed.
+  string subscriber_external_id = 2;
+  Platform platform = 3;
+  Provider provider = 4;
+  // The push token from the provider. Never logged.
+  string token = 5;
+  string app_version = 6;
+  string manufacturer = 7;
+}
+
+message RegisterDeviceResponse {
+  Device device = 1;
+}
+
+message DeactivateDeviceRequest {
+  string environment_id = 1;
+  Provider provider = 2;
+  string token = 3;
+}
+
+message DeactivateDeviceResponse {
+  bool deactivated = 1;
+}

@@ -51,6 +51,16 @@ jobs:
           persist-credentials: false
       - name: sqlc output matches the committed code
         run: docker run --rm -v "$PWD:/src" -w /src sqlc/sqlc:1.31.1@sha256:70f53171d27b2424e9358869975455a6e955a5aa8e58a998a270a6e34e525537 diff
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: protobuf contract is lint-clean
+        run: go tool -modfile=tools/buf/go.mod buf lint
+      - name: generated protobuf code and OpenAPI match the contract
+        run: |
+          go tool -modfile=tools/buf/go.mod buf generate
+          # porcelain also catches new, untracked generated files
+          test -z "$(git status --porcelain -- internal/gen openapi/gen)"
   openapi:
     runs-on: ubuntu-latest
     steps:
@@ -61,6 +71,7 @@ jobs:
         with:
           node-version: "22"
       - run: npx --yes @redocly/cli@2.83.0 lint --config openapi/redocly.yaml openapi/rezify.yaml
+      - run: npx --yes @redocly/cli@2.83.0 lint --config openapi/redocly-gen.yaml openapi/gen/rezify/v1/*.openapi.yaml
   dependency-review:
     # Needs the dependency graph, which GitHub offers free only on public repositories.
     if: github.event_name == 'pull_request' && !github.event.repository.private
