@@ -161,7 +161,14 @@ type DeliveryDevice struct {
 	SubscriberID uuid.UUID  `json:"subscriber_id"`
 	Message      string     `json:"message"`
 	Fallback     []Identity `json:"fallback,omitempty"`
+	// HandedOn marks an identity tried because an earlier one of the same phone could
+	// not deliver; if it cannot be used either and none is left, the phone is recorded
+	// as failed rather than left uncounted.
+	HandedOn bool `json:"handed_on,omitempty"`
 }
+
+// MaxFallback bounds how many other identities travel with a phone.
+const MaxFallback = 3
 
 // Identity is one push identity of a phone: a device row and its provider.
 type Identity struct {
@@ -224,6 +231,16 @@ func DecodeDelivery(payload []byte) (DeliveryJob, error) {
 	if j.NotificationID == uuid.Nil || j.EnvID == uuid.Nil || j.CreatedAt.IsZero() || len(j.Devices) == 0 ||
 		len(j.Devices) > MaxDevicesPerDelivery || !slices.Contains(Providers, j.Provider) {
 		return DeliveryJob{}, errors.New("pipeline: incomplete delivery job")
+	}
+	for _, d := range j.Devices {
+		if len(d.Fallback) > MaxFallback {
+			return DeliveryJob{}, errors.New("pipeline: too many fallback identities")
+		}
+		for _, f := range d.Fallback {
+			if !slices.Contains(Providers, f.Provider) || f.ID == uuid.Nil {
+				return DeliveryJob{}, errors.New("pipeline: a fallback identity names an unknown provider")
+			}
+		}
 	}
 	return j, nil
 }
