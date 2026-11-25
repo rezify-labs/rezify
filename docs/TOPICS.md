@@ -38,9 +38,15 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 
-### 1.2 Roles and process layout 🚧 (api ✅, scheduler 🚧, others 📋)
+### 1.2 Roles and process layout 🚧 (api ✅, scheduler ✅, planner 🚧, others 📋)
 - **Command:** `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`).
-- **What runs today:** `api` and `scheduler`. The other roles log "not built yet". Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
+- **What runs today:** `api`, `planner` and `scheduler`. The other roles log "not built yet". Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
+- **Planner:**
+  - It needs the database. Any number of instances can run it.
+  - Each notification is claimed with a 2-minute lease, so two plan jobs never fan out twice and a dead planner is replaced.
+  - An `all` audience becomes batches of 1,000 subscribers by id range, fixed at the last subscriber that existed when planning started. A subscriber list becomes one batch.
+  - Progress is saved per batch, so planning resumes where it stopped.
+  - **Backpressure:** while the `batch` queue holds 10,000 jobs or more, the planner waits. Near its 10-minute delivery deadline it hands the job back, which counts as one of its 50 attempts. Roughly 8 hours of solid backpressure would dead-letter a plan job; the 1.8 load tests are to confirm the limits.
 - **Scheduler:**
   - It needs the database.
   - Any number of instances can run it. One leads, through a lease row (`leader_leases`, 15 s, renewed before every task), which works through any pooler including PgBouncer in transaction mode. Another instance takes over within about 20 s if the leader dies.
@@ -194,7 +200,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - Partitions are created by a `SECURITY DEFINER` function owned by the migrating role, called by `migrate`, by the scheduler, and by the API as a fallback.
   - Dropping old partitions (13-month retention) is 📋.
 - **Code:** `internal/api/notifications.go`, `internal/pipeline`, `internal/scheduler`, migration 00007, `proto/rezify/v1/notifications.proto`.
-- **Next:** 1.6b planner, 1.6c worker, 1.7 providers.
+- **Statuses:** `ACCEPTED` → `PLANNING` → `PLANNED` (1.6b, planner). Delivery comes in 1.6c (worker) and 1.7 (providers).
 
 ### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋
 Design: spec section 4.1.
@@ -223,7 +229,8 @@ Design: spec section 4.1.
 | Queue contract (21 cases), memory driver, Redis Streams driver (Lua fetch, per-delivery deadlines) | ✅ | `internal/queue`, `docs/plans/2026-11-25-phase-1.2-redis-queue.md` |
 | Store: goose migrations, sqlc queries, `InEnv`/`Admin` | ✅ | `internal/store`, `make sqlc-generate` |
 | Partitioned tables: the partition function runs as owner (`SECURITY DEFINER`), partitions grant nothing, the catalog tests check them separately; `Store.TryLead` leader election | 🚧 | migration 00007, `internal/store` |
-| Pipeline jobs and queues (`plan`), stored content and locale resolution | 🚧 | `internal/pipeline` |
+| Pipeline jobs and queues (`plan`, `batch`), stored content and locale resolution | 🚧 | `internal/pipeline` |
+| Planner: lease claim, resumable keyset fan-out, backpressure through `queue.Driver.Depth` | 🚧 | `internal/planner`, migration 00008 |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
 | Fake providers for tests and load tests | ✅ | `test/fakeproviders`, `rezify-fakes` |
 | Testing practice: real PostgreSQL/Redis via testcontainers, mutation checks, independent reviews | ✅ | `CONTRIBUTING.md`, phase plans |
