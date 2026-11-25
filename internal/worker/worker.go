@@ -127,6 +127,7 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}, unsent: map[string][]pipeline.DeliveryDevice{}}
 	afterSub, afterID := uuid.Nil, uuid.Nil
 	devices := 0
+	var current []db.ListActiveDeviceRefsPageRow // the subscriber being read
 	for {
 		var page []db.ListActiveDeviceRefsPageRow
 		if err := o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
@@ -138,20 +139,29 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 		}); err != nil {
 			return err
 		}
+		// A subscriber's devices are contiguous in this order; they are routed together
+		// once all are read, since one phone's identities may straddle a page boundary.
 		for _, d := range page {
 			if d.SubscriberID == nil || !slices.Contains(pipeline.Providers, d.Provider) {
 				continue
 			}
-			devices++
-			if err := out.add(ctx, d.Provider, pipeline.DeliveryDevice{ID: d.ID, SubscriberID: *d.SubscriberID, Message: keys[*d.SubscriberID]}); err != nil {
-				return err
+			if len(current) > 0 && *current[0].SubscriberID != *d.SubscriberID {
+				if err := out.route(ctx, current, keys); err != nil {
+					return err
+				}
+				current = current[:0]
 			}
+			current = append(current, d)
+			devices++
 		}
 		if len(page) < devicePage {
 			break
 		}
 		last := page[len(page)-1]
 		afterSub, afterID = *last.SubscriberID, last.ID
+	}
+	if err := out.route(ctx, current, keys); err != nil {
+		return err
 	}
 	if err := out.flush(ctx); err != nil {
 		return err
@@ -212,6 +222,55 @@ func (c *chunker) send(ctx context.Context, provider string) error {
 	c.next[provider]++
 	c.buf[provider] = nil
 	c.jobs++
+	return nil
+}
+
+// route sends one subscriber's devices: each phone (its devices sharing an
+// installation id; a device without one is a phone of its own) through its best identity
+// that has a worker, with its other such identities as fallback. A phone with no
+// identity anyone sends for is recorded once, as no_provider.
+func (c *chunker) route(ctx context.Context, devs []db.ListActiveDeviceRefsPageRow, keys map[uuid.UUID]string) error {
+	if len(devs) == 0 {
+		return nil
+	}
+	var order []string
+	phones := map[string][]db.ListActiveDeviceRefsPageRow{}
+	for _, d := range devs {
+		k := "device:" + d.ID.String()
+		if d.InstallationID != nil {
+			k = "installation:" + *d.InstallationID
+		}
+		if _, ok := phones[k]; !ok {
+			order = append(order, k)
+		}
+		phones[k] = append(phones[k], d)
+	}
+	for _, k := range order {
+		ids := phones[k]
+		slices.SortStableFunc(ids, func(a, b db.ListActiveDeviceRefsPageRow) int {
+			return pipeline.Rank(a.Provider) - pipeline.Rank(b.Provider)
+		})
+		var usable []db.ListActiveDeviceRefsPageRow
+		for _, d := range ids {
+			if slices.Contains(c.o.Providers, d.Provider) {
+				usable = append(usable, d)
+			}
+		}
+		sub := *ids[0].SubscriberID
+		if len(usable) == 0 {
+			if err := c.add(ctx, ids[0].Provider, pipeline.DeliveryDevice{ID: ids[0].ID, SubscriberID: sub, Message: keys[sub]}); err != nil {
+				return err
+			}
+			continue
+		}
+		d := pipeline.DeliveryDevice{ID: usable[0].ID, SubscriberID: sub, Message: keys[sub]}
+		for _, f := range usable[1:] {
+			d.Fallback = append(d.Fallback, pipeline.Identity{ID: f.ID, Provider: f.Provider})
+		}
+		if err := c.add(ctx, usable[0].Provider, d); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

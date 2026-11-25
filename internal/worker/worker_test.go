@@ -416,3 +416,101 @@ func TestDevicesWithoutAProviderWorkerAreRecorded(t *testing.T) {
 		t.Fatalf("%d apns devices recorded as failed, want 2", failed)
 	}
 }
+
+// phone registers one subscriber's identities under one installation id.
+func phone(t *testing.T, st *store.Store, env, sub uuid.UUID, installation string, providers ...string) map[string]uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	out := map[string]uuid.UUID{}
+	if err := st.InEnv(ctx, env, func(q *db.Queries) error {
+		for _, p := range providers {
+			platform := "android"
+			if p == "apns" {
+				platform = "ios"
+			}
+			var inst *string
+			if installation != "" {
+				inst = &installation
+			}
+			d, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: env, SubscriberID: &sub, Platform: platform, Provider: p, Token: uuid.NewString(), InstallationID: inst})
+			if err != nil {
+				return err
+			}
+			out[p] = d.ID
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestOnePhoneOneIdentity(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ps := people(t, st, dev, 1, "") // a subscriber with no devices of its own yet
+	sub := ps[0].id
+	xiaomiPhone := phone(t, st, dev, sub, "inst-1", "fcm", "xiaomi")
+	otherPhone := phone(t, st, dev, sub, "", "fcm") // no installation id: a phone of its own
+	id, at := notification(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext}}, content, "")
+	b := pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, List: true}
+
+	q := memqueue.New()
+	if err := Handler(Options{Store: st, Queue: q, Log: quiet, Providers: []string{"fcm", "xiaomi"}})(context.Background(), batchJob(t, b)); err != nil {
+		t.Fatal(err)
+	}
+	got := deliveries(t, q)
+	if len(devicesOf(got["xiaomi"])) != 1 || got["xiaomi"][0].Devices[0].ID != xiaomiPhone["xiaomi"] {
+		t.Fatalf("the Xiaomi phone must go through MiPush: %+v", got["xiaomi"])
+	}
+	if f := got["xiaomi"][0].Devices[0].Fallback; len(f) != 1 || f[0].ID != xiaomiPhone["fcm"] || f[0].Provider != "fcm" {
+		t.Fatalf("its FCM identity must be the fallback: %+v", f)
+	}
+	if fcm := devicesOf(got["fcm"]); len(fcm) != 1 || fcm[0] != otherPhone["fcm"] {
+		t.Fatalf("fcm jobs %v; want only the other phone, not the Xiaomi phone a second time", fcm)
+	}
+
+	// With no MiPush worker the same phone goes through FCM, once.
+	q = memqueue.New()
+	if err := Handler(Options{Store: st, Queue: q, Log: quiet, Providers: []string{"fcm"}})(context.Background(), batchJob(t, b)); err != nil {
+		t.Fatal(err)
+	}
+	got = deliveries(t, q)
+	if fcm := devicesOf(got["fcm"]); len(fcm) != 2 || !slices.Contains(fcm, xiaomiPhone["fcm"]) {
+		t.Fatalf("fcm jobs %v; want both phones once each", fcm)
+	}
+}
+
+// One phone's identities can fall on both sides of a page of devices; it is still
+// routed once.
+func TestPhoneAcrossAPageBoundary(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ps := people(t, st, dev, 1, "")
+	sub := ps[0].id
+	first := phone(t, st, dev, sub, "split", "fcm")
+	ctx := context.Background()
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		for range devicePage {
+			if _, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: dev, SubscriberID: &sub, Platform: "web", Provider: "webpush", Token: uuid.NewString()}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	last := phone(t, st, dev, sub, "split", "xiaomi")
+	id, at := notification(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext}}, content, "")
+	q := memqueue.New()
+	if err := Handler(Options{Store: st, Queue: q, Log: quiet, Providers: []string{"fcm", "xiaomi"}})(ctx, batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, List: true})); err != nil {
+		t.Fatal(err)
+	}
+	got := deliveries(t, q)
+	if x := devicesOf(got["xiaomi"]); len(x) != 1 || x[0] != last["xiaomi"] {
+		t.Fatalf("xiaomi %v", x)
+	}
+	if slices.Contains(devicesOf(got["fcm"]), first["fcm"]) {
+		t.Fatal("the phone split across pages was sent twice")
+	}
+}

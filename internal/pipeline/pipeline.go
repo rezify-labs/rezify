@@ -116,8 +116,11 @@ const (
 	MaxDevicesPerDelivery = 500
 )
 
-// Providers that have a delivery queue.
-var Providers = []string{"fcm", "apns", "webpush", "hms"}
+// Providers that have a delivery queue, in routing order: when a phone has several
+// identities (one installation), the first of these that can be sent to is used and the
+// rest are fallback. A vendor's own service comes before FCM, because on its phones it
+// is the one the system keeps alive; on a phone without it, FCM is the only identity.
+var Providers = []string{"apns", "hms", "xiaomi", "oppo", "vivo", "honor", "fcm", "webpush"}
 
 // DeliveryQueue names a provider's queue.
 func DeliveryQueue(provider string) string { return "deliver." + provider }
@@ -151,10 +154,27 @@ type DeliveryJob struct {
 }
 
 // DeliveryDevice is one device and the key of the message it receives (Content.For).
+// Fallback lists the phone's other identities, in routing order: if this one cannot
+// deliver, the provider worker sends through the next.
 type DeliveryDevice struct {
-	ID           uuid.UUID `json:"id"`
-	SubscriberID uuid.UUID `json:"subscriber_id"`
-	Message      string    `json:"message"`
+	ID           uuid.UUID  `json:"id"`
+	SubscriberID uuid.UUID  `json:"subscriber_id"`
+	Message      string     `json:"message"`
+	Fallback     []Identity `json:"fallback,omitempty"`
+}
+
+// Identity is one push identity of a phone: a device row and its provider.
+type Identity struct {
+	ID       uuid.UUID `json:"id"`
+	Provider string    `json:"provider"`
+}
+
+// Rank orders providers for routing; lower is preferred. Unknown providers come last.
+func Rank(provider string) int {
+	if i := slices.Index(Providers, provider); i >= 0 {
+		return i
+	}
+	return len(Providers)
 }
 
 // deliveryKey names a job by what it contains, not by its position: if a retried batch
