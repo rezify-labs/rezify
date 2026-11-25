@@ -31,11 +31,13 @@ type fixture struct {
 	svc       uuid.UUID
 }
 
-func setup(t *testing.T) fixture {
+func setup(t *testing.T) fixture { return setupWith(t, api.Options{}) }
+
+func setupWith(t *testing.T, o api.Options) fixture {
 	t.Helper()
 	st := storetest.Get(t)
 	a := auth.New(st)
-	h, err := api.New(st, a, slog.New(slog.DiscardHandler))
+	h, err := api.New(st, a, slog.New(slog.DiscardHandler), o)
 	if err != nil {
 		t.Fatal(err)
 	}

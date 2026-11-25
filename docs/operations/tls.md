@@ -37,7 +37,7 @@ REZIFY_TLS_KEY_FILE=/etc/rezify/tls/privkey.pem
 ### `off`: TLS ends in front of Rezify (default)
 
 - **On the same machine:** the default `127.0.0.1:8080` is fine, for example behind nginx or Caddy.
-- **On a wider address:** a Kubernetes ingress or a load balancer is fine, but you must declare it with `REZIFY_TLS_BEHIND_PROXY=true`. Without it, Rezify refuses to start.
+- **On a wider address:** a Kubernetes ingress or a load balancer is fine, but you must declare it with `REZIFY_TLS_BEHIND_PROXY=true` and name the proxy's addresses in `REZIFY_TRUSTED_PROXIES` (see `rate-limits.md`). Without them, Rezify refuses to start.
 - **gRPC:** Rezify accepts HTTP/2 without TLS (prior knowledge). Configure your proxy to forward gRPC as h2c.
 
 ## Containers
@@ -45,7 +45,7 @@ REZIFY_TLS_KEY_FILE=/etc/rezify/tls/privkey.pem
 The image sets `REZIFY_HTTP_ADDR=:8080`, so it listens on every interface, and it **will not start** until you choose one of these:
 
 - `REZIFY_TLS_MODE=file` or `acme`;
-- `REZIFY_TLS_BEHIND_PROXY=true`, when an ingress or load balancer terminates TLS.
+- `REZIFY_TLS_BEHIND_PROXY=true` with `REZIFY_TRUSTED_PROXIES`, when an ingress or load balancer terminates TLS.
 
 This is deliberate: a container without either would expose API keys in plain text.
 

@@ -3,15 +3,19 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/httpserver"
+	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/secrets"
 )
 
@@ -88,5 +92,88 @@ func TestKeysRotateNeedsConfig(t *testing.T) {
 	err := Run(context.Background(), []string{"keys", "rotate"}, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "REZIFY_MASTER_KEYS") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRateLimiterChoice(t *testing.T) {
+	quiet := slog.New(slog.DiscardHandler)
+	l, done, err := rateLimiter(config.Config{}, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if _, ok := l.(*ratelimit.Memory); !ok {
+		t.Fatalf("without Redis: %T, want *ratelimit.Memory", l)
+	}
+
+	// Nothing listens on port 1: the Redis limiter fails and the memory one takes over.
+	var logs bytes.Buffer
+	l, done, err = rateLimiter(config.Config{RedisURL: "redis://:s3cret@127.0.0.1:1/0"}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	lim := ratelimit.Limit{Rate: 1, Burst: 1}
+	if d, err := l.Allow(context.Background(), "k", lim); err != nil || !d.Allowed {
+		t.Fatalf("first = %+v, %v", d, err)
+	}
+	if d, err := l.Allow(context.Background(), "k", lim); err != nil || d.Allowed {
+		t.Fatalf("second = %+v, %v; want refused by the fallback", d, err)
+	}
+	if n := strings.Count(logs.String(), "Redis failed"); n != 1 {
+		t.Fatalf("logged the Redis failure %d times, want once per 10s:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "s3cret") {
+		t.Fatal("log leaks the Redis password")
+	}
+}
+
+// A Redis that accepts connections and never answers must not hold requests: each limiter
+// call gives up at the timeout and the memory limiter decides.
+func TestRateLimiterCutsOffAHungRedis(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var mu sync.Mutex
+	var conns []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c) // held open, never read or answered
+			mu.Unlock()
+		}
+	}()
+	defer func() {
+		mu.Lock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		mu.Unlock()
+	}()
+	l, done, err := rateLimiter(config.Config{RedisURL: "redis://" + ln.Addr().String()}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	start := time.Now()
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := l.Allow(context.Background(), fmt.Sprint(i), ratelimit.Limit{Rate: 1, Burst: 1}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if el := time.Since(start); el > time.Second {
+		t.Fatalf("50 calls against a hung Redis took %v; want each cut off at 250ms", el)
 	}
 }

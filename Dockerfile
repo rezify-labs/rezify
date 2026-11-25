@@ -4,7 +4,8 @@ ARG TARGETPLATFORM
 COPY $TARGETPLATFORM/rezify /usr/bin/rezify
 USER 65532:65532
 # Listen on every interface; Rezify then refuses to start until you choose TLS
-# (REZIFY_TLS_MODE) or declare a TLS proxy (REZIFY_TLS_BEHIND_PROXY=true).
+# (REZIFY_TLS_MODE) or declare a TLS proxy (REZIFY_TLS_BEHIND_PROXY=true together
+# with REZIFY_TRUSTED_PROXIES).
 ENV REZIFY_HTTP_ADDR=:8080
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/rezify"]

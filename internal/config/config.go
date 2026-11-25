@@ -5,13 +5,17 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/net/idna"
 
+	"github.com/rezify-labs/rezify/internal/clientip"
+	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/secrets"
 )
 
@@ -35,6 +39,15 @@ type Config struct {
 	MasterKeys      *secrets.KeyRing
 	ShutdownTimeout time.Duration
 	TLS             TLS
+	TrustedProxies  []netip.Prefix // proxies whose X-Forwarded-For is believed
+	RateLimits      RateLimits
+}
+
+// RateLimits are the API's request limits. A zero Limit is switched off.
+type RateLimits struct {
+	PerIP        ratelimit.Limit // every API request, before authentication
+	AuthFailures ratelimit.Limit // failed authentications per client address
+	PerKey       ratelimit.Limit // every request, per API key
 }
 
 // TLS modes.
@@ -64,6 +77,11 @@ func Load(getenv func(string) string) (Config, error) {
 		LogLevel:        slog.LevelInfo,
 		QueueDriver:     QueueRedis,
 		ShutdownTimeout: 30 * time.Second,
+		RateLimits: RateLimits{
+			PerIP:        ratelimit.Limit{Rate: 2000, Burst: 4000},
+			AuthFailures: ratelimit.Limit{Rate: 2, Burst: 20},
+			PerKey:       ratelimit.Limit{Rate: 1000, Burst: 2000},
+		},
 	}
 	var errs []error
 
@@ -109,6 +127,7 @@ func Load(getenv func(string) string) (Config, error) {
 		c.MasterKeys = ring
 	}
 	c.TLS, errs = loadTLS(getenv, c, errs)
+	errs = loadProxiesAndLimits(getenv, &c, errs)
 	if v := getenv("REZIFY_SHUTDOWN_TIMEOUT"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d <= 0 {
@@ -199,6 +218,55 @@ func loadTLS(getenv func(string) string, c Config, errs []error) (TLS, []error) 
 		errs = append(errs, errors.New("REZIFY_TLS_MODE must be off, file or acme"))
 	}
 	return t, errs
+}
+
+// loadProxiesAndLimits reads REZIFY_TRUSTED_PROXIES and REZIFY_RATE_LIMIT_*.
+func loadProxiesAndLimits(getenv func(string) string, c *Config, errs []error) []error {
+	switch v := strings.TrimSpace(getenv("REZIFY_TRUSTED_PROXIES")); v {
+	case "":
+		if c.TLS.BehindProxy {
+			errs = append(errs, errors.New("REZIFY_TLS_BEHIND_PROXY=true needs REZIFY_TRUSTED_PROXIES: the proxy's addresses or CIDR ranges, so each client is limited by its own address and not the proxy's (use none if the proxy keeps client addresses, as a TCP load balancer does)"))
+		}
+	case "none":
+	default:
+		p, err := clientip.ParseTrusted(v)
+		if err != nil {
+			errs = append(errs, errors.New("REZIFY_TRUSTED_PROXIES: "+err.Error()))
+		}
+		c.TrustedProxies = p
+	}
+	for name, l := range map[string]*ratelimit.Limit{
+		"REZIFY_RATE_LIMIT_PER_IP":        &c.RateLimits.PerIP,
+		"REZIFY_RATE_LIMIT_AUTH_FAILURES": &c.RateLimits.AuthFailures,
+		"REZIFY_RATE_LIMIT_PER_KEY":       &c.RateLimits.PerKey,
+	} {
+		v := getenv(name)
+		if v == "" {
+			continue
+		}
+		parsed, ok := parseLimit(v)
+		if !ok {
+			errs = append(errs, errors.New(name+" must be RATE,BURST (requests per second from 0.001 to 100000, then the largest burst, at most a day's worth of requests), such as 100,200, or off"))
+			continue
+		}
+		*l = parsed
+	}
+	return errs
+}
+
+// parseLimit reads "RATE,BURST" or "off".
+func parseLimit(v string) (ratelimit.Limit, bool) {
+	if strings.TrimSpace(v) == "off" {
+		return ratelimit.Limit{}, true
+	}
+	r, b, ok := strings.Cut(v, ",")
+	if !ok {
+		return ratelimit.Limit{}, false
+	}
+	rate, err1 := strconv.ParseFloat(strings.TrimSpace(r), 64)
+	burst, err2 := strconv.Atoi(strings.TrimSpace(b))
+	l := ratelimit.Limit{Rate: rate, Burst: burst}
+	return l, err1 == nil && err2 == nil && l.Valid()
 }
 
 // validDomain accepts names an ACME CA can issue for and autocert will serve: lower-case
