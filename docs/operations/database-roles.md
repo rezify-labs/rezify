@@ -12,8 +12,9 @@ Rezify uses two PostgreSQL roles. **Never run Rezify as the role that owns its t
 A table owner can disable row-level security and drop triggers. If the application ran as the owner, a single SQL injection could make one tenant read another's data, or erase the audit trail. The runtime role owns nothing, so neither is possible for it. Rezify refuses to start when the runtime role:
 
 - is a superuser,
-- has `BYPASSRLS`, or
-- owns (or inherits ownership of) any table.
+- has `BYPASSRLS`,
+- owns (or inherits ownership of) any table, or
+- can create objects in any schema. On PostgreSQL 14 and older (and databases upgraded from them) everyone may create in `public` by default; run `REVOKE CREATE ON SCHEMA public FROM PUBLIC;` as the owner. A role that can create functions could plant one that owner-run code calls by mistake.
 
 ## Setup
 

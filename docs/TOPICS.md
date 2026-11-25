@@ -43,14 +43,14 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **What runs today:** `api` and `scheduler`. The other roles log "not built yet". Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
 - **Scheduler:**
   - It needs the database.
-  - Any number of instances can run it. One leads, through a Postgres advisory lock on a dedicated connection; the others take over within 5 s if the leader dies.
+  - Any number of instances can run it. One leads, through a lease row (`leader_leases`, 15 s, renewed before every task), which works through any pooler including PgBouncer in transaction mode. Another instance takes over within about 20 s if the leader dies.
   - While leading, it sweeps the outbox every 2 s, and every hour it keeps notification partitions 3 months ahead and prunes idempotency keys older than 24 h.
-- **Queue:** `REZIFY_QUEUE_DRIVER=memory` keeps jobs inside one process. Use it only when one process runs every role.
+- **Queue:** `REZIFY_QUEUE_DRIVER=memory` keeps jobs inside one process. With a database configured, Rezify refuses to start unless that process runs every role (`--roles all`).
 - **Code:** `internal/cli/roles.go`, `serve.go`, `internal/scheduler`. Spec section 4.
 
 ### 1.3 Database setup and roles ✅
 - **Two roles:** an owner that migrates, and a runtime role (member of `rezify_runtime`) that owns nothing.
-- **Start-up refuses** a superuser, a `BYPASSRLS` role, or any role that owns tables.
+- **Start-up refuses** a superuser, a `BYPASSRLS` role, any role that owns tables, or any role that can create objects in a schema. PostgreSQL ≤ 14 grants CREATE on `public` to everyone: revoke it.
 - Step-by-step setup: `docs/operations/database-roles.md`.
 - **Code:** `internal/store/store.go` (`Open`, `OpenMigrator`), `migrations/00003_runtime_role.sql`.
 - **Migrations:** `rezify migrate` runs them under an advisory lock, so it is safe from several instances.
@@ -184,8 +184,9 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
     - at most 50 locales;
     - at most 30 data keys of up to 64 characters;
     - FCM-reserved data keys (`from`, `notification`, `message_type`, `google.*`, `gcm.*`) are refused.
-- **Lane:** `LANE_TRANSACTIONAL` or `LANE_BULK` (the default). A key limited to one lane gets 403 for the other.
-- **Idempotency:** `idempotencyKey` (up to 255 characters). A repeat within at least 24 h, even a concurrent one, returns the first notification with `duplicate: true` and sends nothing. The first request's content wins; a later request with the same key and different content is not compared.
+- **Lane:** `LANE_TRANSACTIONAL` or `LANE_BULK` (the default). A key limited to one lane gets 403 for the other. An audience of `all` must be bulk, because lanes are shared by every tenant.
+- **Audience size:** at most 60,000 bytes of external ids. Locale keys are at most 35 characters.
+- **Idempotency:** `idempotencyKey` (up to 255 characters), scoped to the calling service. A repeat within at least 24 h, even a concurrent one, returns the first notification with `duplicate: true` and sends nothing. The first request's content wins; a later request with the same key and different content is not compared.
 - **Response:** 200 (Vanguard cannot answer 202) with `notification {id, status: ACCEPTED, lane, createdAt}`.
 - **Status:** `GET /v1/environments/{env}/notifications/{id}` returns the notification, or 404 without echoing the id.
 - **Durability:** the notification and an outbox row are written in one transaction. The plan job is queued after commit, and the scheduler re-queues anything left over after 10 s, so a queue outage never loses an accepted notification.
