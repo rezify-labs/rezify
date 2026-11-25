@@ -28,6 +28,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/httpserver"
 	"github.com/rezify-labs/rezify/internal/planner"
 	"github.com/rezify-labs/rezify/internal/provider"
+	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
@@ -152,13 +153,17 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
 	if runWorker {
+		factories := map[string]provider.Factory{
+			"fcm":  fcm.New(fcm.Options{}),
+			"apns": apns.New(apns.Options{}),
+		}
 		dedupe, closeDedupe, err := newDeduper(cfg)
 		if err != nil {
 			return err
 		}
 		defer closeDedupe()
 		g.Go(func() error {
-			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log, Providers: []string{"fcm"}}); err != nil {
+			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log, Providers: providerNames(factories)}); err != nil {
 				return fmt.Errorf("worker: %w", err)
 			}
 			return nil
@@ -166,7 +171,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		g.Go(func() error {
 			err := deliver.Run(gctx, deliver.Options{
 				Store: st, Queue: q, Log: log, Keys: cfg.MasterKeys, Dedupe: dedupe,
-				Factories: map[string]provider.Factory{"fcm": fcm.New(fcm.Options{})},
+				Factories: factories,
 			})
 			if err != nil {
 				return fmt.Errorf("provider workers: %w", err)
@@ -191,6 +196,17 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		})
 	}
 	return g.Wait()
+}
+
+// providerNames lists the providers there are workers for: the batch worker queues only
+// these, and routes phones through them.
+func providerNames(f map[string]provider.Factory) []string {
+	out := make([]string, 0, len(f))
+	for name := range f {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // newDeduper remembers sent devices in Redis, shared by every worker, or in memory when

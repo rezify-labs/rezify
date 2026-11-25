@@ -255,6 +255,7 @@ func TestSendNotificationValidation(t *testing.T) {
 		"image with userinfo":   `{` + aud + `,"content":{"title":"t","imageUrl":"https://u:p@x.example/a.png"}}`,
 		"reserved data key":     `{` + aud + `,"content":{"title":"t","data":{"from":"x"}}}`,
 		"google. data key":      `{` + aud + `,"content":{"title":"t","data":{"google.c":"x"}}}`,
+		"aps data key":          `{` + aud + `,"content":{"title":"t","data":{"aps":"x"}}}`,
 		"too large":             `{` + aud + `,"content":{"title":"t","body":"` + strings.Repeat("b", 3500) + `"}}`,
 		"too large in a locale": `{` + aud + `,"content":{"title":"t","localized":{"bn":{"body":"` + strings.Repeat("ব", 1200) + `"}}}}`,
 		"bad locale":            `{` + aud + `,"content":{"title":"t","localized":{"not a locale":{"title":"x"}}}}`,

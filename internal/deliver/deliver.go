@@ -355,6 +355,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 	var wait time.Duration
 	var handedKeys []string
 	credentialRefused := ""
+	badRequests, badDetail := 0, "" // a provider refusing most of a job's messages is a setup problem
 	sem := make(chan struct{}, w.o.SendConcurrency)
 	var wg sync.WaitGroup
 	bg := context.WithoutCancel(ctx) // dedupe updates must land even after the job's deadline
@@ -384,7 +385,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 		go func() {
 			defer func() { <-sem; wg.Done() }()
 			o := Outcome{Device: d}
-			r, panicked := sendOne(ctx, s, targets[d.ID], n.Lane == "transactional", content.For(d.Message))
+			r, panicked := sendOne(ctx, s, targets[d.ID], n.Lane == "transactional", j.NotificationID.String(), content.For(d.Message))
 			switch {
 			case panicked:
 				o.Status, o.Class = "failed", "internal"
@@ -408,11 +409,15 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 				return
 			default:
 				o.Status, o.Class = "failed", r.Class.String()
-				if r.Class == provider.Credential {
-					mu.Lock()
+				mu.Lock()
+				switch r.Class { //nolint:exhaustive // only these two are reported
+				case provider.Credential:
 					credentialRefused = r.Detail
-					mu.Unlock()
+				case provider.BadRequest:
+					badRequests++
+					badDetail = r.Detail
 				}
+				mu.Unlock()
 			}
 			// An identity handing the phone on is confirmed only once the phone is handed
 			// on: if that fails, the job's next delivery (same owner) claims it again.
@@ -434,18 +439,24 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 	if credentialRefused != "" {
 		log.Error("deliver: the provider refused this environment's credential", "detail", credentialRefused)
 	}
+	// One bad request is a bad message or token; most of a job's sends refused usually
+	// means a setting, such as an APNs credential's sandbox flag not matching the app.
+	if badRequests > 0 && badRequests*2 >= len(devices) {
+		log.Warn("deliver: the provider refused most of a job's messages; check this environment's provider settings",
+			"refused", badRequests, "devices", len(devices), "detail", badDetail)
+	}
 	return outcomes, retry, wait, handedKeys
 }
 
 // sendOne sends one message, turning a panic in a sender into a failed outcome rather
 // than a crash of every role in the process.
-func sendOne(ctx context.Context, s provider.Sender, t db.ListDeliveryTargetsRow, transactional bool, m pipeline.Message) (r provider.Result, panicked bool) {
+func sendOne(ctx context.Context, s provider.Sender, t db.ListDeliveryTargetsRow, transactional bool, collapse string, m pipeline.Message) (r provider.Result, panicked bool) {
 	defer func() {
 		if v := recover(); v != nil {
 			r, panicked = provider.Result{Detail: fmt.Sprintf("sender panicked (%T)", v)}, true
 		}
 	}()
-	return s.Send(ctx, provider.Target{Token: t.Token, Platform: t.Platform, Transactional: transactional}, m), false
+	return s.Send(ctx, provider.Target{Token: t.Token, Platform: t.Platform, Transactional: transactional, CollapseID: collapse}, m), false
 }
 
 func truncate(s string, n int) string {

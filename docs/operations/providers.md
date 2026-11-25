@@ -1,8 +1,8 @@
 # Push providers
 
 The worker role sends notifications through push providers.
-- **Built:** FCM.
-- **Planned:** APNs, Web Push, HMS (Huawei), the Chinese OEM services (Xiaomi, OPPO/OnePlus/realme, vivo, Honor) and UnifiedPush (de-Googled phones).
+- **Built:** FCM and APNs.
+- **Planned:** Web Push, HMS (Huawei), the Chinese OEM services (Xiaomi, OPPO/OnePlus/realme, vivo, Honor) and UnifiedPush (de-Googled phones).
 
 ## Phones with several identities
 
@@ -32,6 +32,35 @@ The worker role sends notifications through push providers.
 - **Token endpoint:** Rezify always asks Google's token endpoint for access tokens. It ignores the file's own `token_uri`.
 - **Token caching:** each access token is reused until a minute before it expires. The credential is re-read every minute, but a new sender (and a new token) is made only when the credential has changed.
 - **Refused account:** if Google refuses the service account, Rezify does not ask again for a minute.
+
+## APNs (iPhone)
+
+1. **Create a key.** In Apple Developer, go to Certificates, Identifiers & Profiles → Keys → +, and enable Apple Push Notifications service (APNs). Download the `.p8` file (Apple lets you download it once) and note the Key ID and your Team ID.
+2. **Write a credential file:**
+
+   ```json
+   {"key_id": "ABC123DEFG", "team_id": "TEAM123456", "bundle_id": "com.example.app",
+    "private_key": "-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----\n",
+    "sandbox": false}
+   ```
+
+   Set `sandbox: true` only for apps built and run from Xcode; TestFlight and App Store builds use production.
+3. **Store it:**
+
+   ```sh
+   rezify admin set-credential ENVIRONMENT_ID apns apns.json
+   ```
+
+   It prints only the key id, team, bundle id and environment.
+
+- **Tokens:** they are signed with ES256 and reused for 40 minutes; Apple refuses a token refreshed more often than every 20 minutes.
+- **Payload:** the alert goes in `aps`; your data is at the top level; an image goes in `rezify.image` with `mutable-content`, for your app's notification service extension to download. Data keys `aps` and `rezify` are therefore reserved.
+- **Only `410 Unregistered`, or a token that is not hex, deactivates a device.**
+  - Apple answers `BadDeviceToken` for every device when `sandbox` does not match the build, so that is recorded as a bad request, never a gone token. When most of a job is refused like this, the worker logs a warning to check the environment's provider settings.
+  - `DeviceTokenNotForTopic` (a wrong bundle id) is a credential error.
+- **Connections:** each credential has its own HTTP/2 connections, because Apple refuses tokens of several keys on one connection.
+- **Refused credential:** a credential Apple refused is not used again for a minute.
+- **Duplicates:** `apns-collapse-id` carries the notification, so a retried copy replaces one that had already arrived.
 
 ## What happens to each device
 
