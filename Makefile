@@ -47,4 +47,4 @@ proto-generate:
 	$(BUF) generate
 
 proto-check: proto-generate
-	git diff --exit-code -- internal/gen openapi/gen
+	test -z "$$(git status --porcelain -- internal/gen openapi/gen)"
