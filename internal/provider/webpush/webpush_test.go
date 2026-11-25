@@ -164,6 +164,15 @@ func TestParseOnlyAcceptsKnownPushServices(t *testing.T) {
 		"https:///push",                                     // no host
 		"https://example.com/?u=https://fcm.googleapis.com", // the host is what counts
 		"https://fcm.googleapis.com/" + strings.Repeat("a", 2100),
+		"https://x.fcm.googleapis.com/abc",     // only the exact host
+		"https://a.b.notify.windows.com/w/",    // one label only
+		"https://-x.notify.windows.com/w/",     // not a hostname label
+		"https://notify.windows.com/w/",        // the label is required
+		"https://fcm.googleapis.com/a b",       // not a URI character
+		"https://fcm.googleapis.com/<script>",  //
+		"https://fcm.googleapis.com/\u2028",    // a line separator
+		"https://fcm.googleapis.com/caf\u00e9", // not ASCII
+		"https:fcm.googleapis.com/abc",         // opaque
 	} {
 		if _, _, _, err := Parse(subscription(ep, p, a), nil); err == nil {
 			t.Errorf("%s: accepted", ep)
@@ -210,6 +219,28 @@ func TestNormalizeMakesOneFormPerSubscription(t *testing.T) {
 	}
 	if _, err := Normalize(subscription("https://example.com/x", s.Keys.P256DH, s.Keys.Auth)); err == nil {
 		t.Fatal("normalized an endpoint off the allowlist")
+	}
+	// The host in one form: each would otherwise be another device, and another audience.
+	for _, ep := range []string{"https://FCM.GoogleAPIs.com/fcm/send/abc", "https://fcm.googleapis.com:443/fcm/send/abc", "https://fcm.googleapis.com:/fcm/send/abc", "HTTPS://fcm.googleapis.com/fcm/send/abc"} {
+		if n, err := Normalize(subscription(ep, s.Keys.P256DH, s.Keys.Auth)); err != nil || n != n1 {
+			t.Errorf("%s: %v\n%s\nwant\n%s", ep, err, n, n1)
+		}
+	}
+}
+
+// Normalizing never makes a token longer than the API stores, which the database refuses.
+func TestNormalizeStaysWithinTheTokenLimit(t *testing.T) {
+	b := newBrowser(t, "x")
+	var s Subscription
+	_ = json.Unmarshal([]byte(b.token), &s)
+	amps := subscription("https://fcm.googleapis.com/?"+strings.Repeat("&", 2000), s.Keys.P256DH, s.Keys.Auth)
+	n, err := Normalize(amps)
+	if err != nil || len(n) > len(amps) {
+		t.Fatalf("%d bytes became %d: %v", len(amps), len(n), err)
+	}
+	long := subscription("https://fcm.googleapis.com/"+strings.Repeat("a", 2000), s.Keys.P256DH, s.Keys.Auth)
+	if n, err := Normalize(long); err != nil || len(n) > maxTokenLen {
+		t.Fatalf("a long subscription: %d bytes, %v", len(n), err)
 	}
 }
 
@@ -389,6 +420,17 @@ func TestRequestAsPushServicesExpect(t *testing.T) {
 	}
 }
 
+func TestAudienceIsTheOrigin(t *testing.T) {
+	rec := &recorder{}
+	rec.code.Store(http.StatusCreated)
+	h, srv := newHarness(t, rec)
+	b := newBrowser(t, strings.Replace(srv.URL, "https://", "HTTPS://", 1)+"/push/one")
+	if r := h.sender.Send(context.Background(), provider.Target{Token: b.token}, msg); r.Class != provider.Sent {
+		t.Fatalf("send: %+v", r)
+	}
+	verifyVAPID(t, rec.last.Load().Header.Get("Authorization"), "https://"+h.host, h.cred, time.Unix(h.now.Load(), 0))
+}
+
 func TestVAPIDTokenIsReusedThenRenewed(t *testing.T) {
 	rec := &recorder{}
 	rec.code.Store(http.StatusCreated)
@@ -428,8 +470,12 @@ func TestEndpointIsCheckedAgainWhenSending(t *testing.T) {
 	rec.code.Store(http.StatusCreated)
 	h, srv := newHarness(t, rec)
 	other := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
-	if r := h.sender.Send(context.Background(), provider.Target{Token: newBrowser(t, other+"/push/one").token}, msg); r.Class != provider.Invalid {
-		t.Fatalf("an endpoint off the allowlist: %+v, want invalid", r)
+	// Not invalid: a host left off the list by mistake must not deactivate its devices.
+	if r := h.sender.Send(context.Background(), provider.Target{Token: newBrowser(t, other+"/push/one").token}, msg); r.Class != provider.BadRequest {
+		t.Fatalf("an endpoint off the allowlist: %+v, want bad request", r)
+	}
+	if r := h.sender.Send(context.Background(), provider.Target{Token: `{"endpoint":"` + srv.URL + `/push/one","keys":{"p256dh":"AAAA","auth":"AAAA"}}`}, msg); r.Class != provider.Invalid {
+		t.Fatalf("a subscription with unusable keys: %+v, want invalid", r)
 	}
 	if rec.calls.Load() != 0 {
 		t.Fatal("sent to an endpoint off the allowlist")

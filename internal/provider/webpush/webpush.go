@@ -37,14 +37,20 @@ import (
 )
 
 // AllowedHosts are the push services browsers subscribe with. An endpoint's host must
-// be one of these or a subdomain of one.
+// be one of these exactly; "*." stands for one label (letters, digits and hyphens).
 var AllowedHosts = []string{
 	"fcm.googleapis.com",                // Chrome, Edge on Android, Opera, Samsung Internet
 	"updates.push.services.mozilla.com", // Firefox
 	"push.services.mozilla.com",
-	"web.push.apple.com", // Safari
-	"notify.windows.com", // Edge on Windows (wns2-*.notify.windows.com)
+	"web.push.apple.com",   // Safari
+	"*.notify.windows.com", // Edge on Windows (wns2-*.notify.windows.com)
 }
+
+// maxTokenLen is the longest token the API stores.
+const maxTokenLen = 4096
+
+// errHost is a subscription on a host that is not allowed.
+var errHost = errors.New("webpush: the subscription's endpoint is not https on a known push service")
 
 // Subscription is a browser's push subscription, as PushSubscription.toJSON() gives it.
 type Subscription struct {
@@ -62,25 +68,61 @@ func decodeB64(s string) ([]byte, error) {
 }
 
 // allowedEndpoint reports whether u is https on a known push service, with no
-// credentials in it. A host entry matches the host and its subdomains on port 443; an
-// entry with a port ("127.0.0.1:8443", for tests) matches exactly that host and port.
+// credentials in it, and puts its host in canonical form: lower case, without port 443.
+// A host entry matches on port 443; an entry with a port ("127.0.0.1:8443", for tests)
+// matches exactly that host and port.
 func allowedEndpoint(u *url.URL, hosts []string) bool {
-	if u.Scheme != "https" || u.User != nil || u.Host == "" {
+	if u.Scheme != "https" || u.User != nil || u.Hostname() == "" {
 		return false
 	}
 	h, port := strings.ToLower(u.Hostname()), u.Port()
+	if port == "443" {
+		port = ""
+	}
 	for _, a := range hosts {
-		if strings.Contains(a, ":") {
-			if strings.ToLower(u.Host) == a {
-				return true
-			}
-			continue
+		var ok bool
+		switch {
+		case strings.Contains(a, ":"):
+			ok = port != "" && h+":"+port == a
+		case port != "":
+		case strings.HasPrefix(a, "*."):
+			label, rest, found := strings.Cut(h, ".")
+			ok = found && rest == a[2:] && validLabel(label)
+		default:
+			ok = h == a
 		}
-		if (port == "" || port == "443") && (h == a || strings.HasSuffix(h, "."+a)) {
+		if ok {
+			u.Scheme, u.Host = "https", h
+			if port != "" {
+				u.Host += ":" + port
+			}
 			return true
 		}
 	}
 	return false
+}
+
+func validLabel(l string) bool {
+	if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+		return false
+	}
+	for _, c := range []byte(l) {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// uriChars reports whether s holds only characters a URI may (RFC 3986), all ASCII:
+// push services' endpoints never need more, and nothing else then needs escaping in JSON.
+func uriChars(s string) bool {
+	for _, c := range []byte(s) {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && strings.IndexByte("-._~:/?#[]@!$&'()*+,;=%", c) < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Parse checks a subscription token against hosts (AllowedHosts when nil) and returns
@@ -93,10 +135,17 @@ func Parse(token string, hosts []string) (Subscription, *ecdh.PublicKey, []byte,
 	if err := json.Unmarshal([]byte(token), &s); err != nil {
 		return s, nil, nil, errors.New("webpush: the token is not a push subscription (endpoint and keys)")
 	}
-	u, err := url.Parse(s.Endpoint)
-	if err != nil || len(s.Endpoint) > 2048 || !allowedEndpoint(u, hosts) {
-		return s, nil, nil, errors.New("webpush: the subscription's endpoint is not https on a known push service")
+	if len(s.Endpoint) > 2048 || !uriChars(s.Endpoint) {
+		return s, nil, nil, errors.New("webpush: the subscription's endpoint is not a URL")
 	}
+	u, err := url.Parse(s.Endpoint)
+	if err != nil {
+		return s, nil, nil, errors.New("webpush: the subscription's endpoint is not a URL")
+	}
+	if !allowedEndpoint(u, hosts) {
+		return s, nil, nil, errHost
+	}
+	s.Endpoint = u.String()
 	pub, err := decodeB64(s.Keys.P256DH)
 	if err != nil {
 		return s, nil, nil, errors.New("webpush: the subscription's p256dh key is not base64url")
@@ -120,8 +169,15 @@ func Normalize(token string) (string, error) {
 		return "", err
 	}
 	s.Keys.P256DH, s.Keys.Auth = b64.EncodeToString(ua.Bytes()), b64.EncodeToString(auth)
-	b, _ := json.Marshal(s)
-	return string(b), nil
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(s)
+	n := strings.TrimSuffix(b.String(), "\n")
+	if len(n) > maxTokenLen {
+		return "", errors.New("webpush: the subscription is too long")
+	}
+	return n, nil
 }
 
 // recordSize is the aes128gcm record size: one record carries the whole message.
@@ -270,11 +326,13 @@ const vapidLife = 12 * time.Hour
 
 // authorization returns the VAPID header for a push service origin, reusing a token
 // until an hour before it expires.
+// Signing happens outside the lock, so a renewal never holds up other sends.
 func (s *sender) authorization(audience string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.o.Now()
-	if v, ok := s.jwts[audience]; ok && now.Before(v.expires.Add(-time.Hour)) {
+	s.mu.Lock()
+	v, ok := s.jwts[audience]
+	s.mu.Unlock()
+	if ok && now.Before(v.expires.Add(-time.Hour)) {
 		return v.jwt, nil
 	}
 	h, _ := json.Marshal(map[string]string{"typ": "JWT", "alg": "ES256"})
@@ -289,7 +347,9 @@ func (s *sender) authorization(audience string) (string, error) {
 	r.FillBytes(raw[:32])
 	sv.FillBytes(raw[32:])
 	auth := "vapid t=" + unsigned + "." + b64.EncodeToString(raw) + ", k=" + s.c.PublicKey
-	if len(s.jwts) > 64 { // a handful of push services; never grows with subscriptions
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.jwts) > 256 { // a few push services, and Windows' WNS servers
 		clear(s.jwts)
 	}
 	s.jwts[audience] = vapid{jwt: auth, expires: now.Add(vapidLife)}
@@ -307,12 +367,16 @@ func payload(m pipeline.Message, notification string) []byte {
 // Send implements provider.Sender.
 func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message) provider.Result {
 	sub, ua, auth, err := Parse(t.Token, s.o.AllowedHosts)
-	if err != nil {
-		// Checked again here, not only at registration: the token can never be sent to.
+	switch {
+	case errors.Is(err, errHost):
+		// Checked again here, not only at registration. Not invalid: a host missing from
+		// the list by mistake must not deactivate every device on it.
+		return provider.Result{Class: provider.BadRequest, Detail: "the subscription's push service is not allowed"}
+	case err != nil:
 		return provider.Result{Class: provider.Invalid, Detail: "the subscription is not usable"}
 	}
-	u, _ := url.Parse(sub.Endpoint)
-	authz, err := s.authorization(u.Scheme + "://" + u.Host)
+	u, _ := url.Parse(sub.Endpoint) // canonical: lower-case host, no port 443
+	authz, err := s.authorization("https://" + u.Host)
 	if err != nil {
 		return provider.Result{Class: provider.Credential, Detail: "the VAPID key cannot sign"}
 	}
@@ -359,7 +423,7 @@ func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		// Not remembered for other sends, unlike APNs and FCM: a subscription made with
 		// another VAPID key is refused alone, and anyone can register one.
-		return provider.Result{Class: provider.Credential, Detail: detail}
+		return provider.Result{Class: provider.Credential, Detail: detail + " (the push service refused the VAPID key for this subscription)"}
 	default: // 400, 413, and a redirect, which is never followed
 		return provider.Result{Class: provider.BadRequest, Detail: detail}
 	}
