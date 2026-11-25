@@ -1,0 +1,109 @@
+// Package httpserver builds Rezify's HTTP router and server.
+package httpserver
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/rezify-labs/rezify/internal/health"
+)
+
+// Options configures the HTTP server.
+type Options struct {
+	Addr   string
+	Logger *slog.Logger
+	Checks []health.Check
+}
+
+// NewRouter builds the routes. Later phases mount the public API under /v1.
+// middleware.RealIP is deliberately not used: it trusts X-Forwarded-For from anyone,
+// and client IPs feed rate limits. A trusted-proxy setting comes with the API in Phase 1.
+func NewRouter(o Options) chi.Router {
+	r := chi.NewRouter()
+	r.Use(requestID)
+	r.Use(accessLog(o.Logger))
+	r.Use(recoverer(o.Logger)) // inside accessLog, so a panicking request is still logged as a 500
+	r.Method(http.MethodGet, "/healthz", health.Liveness())
+	r.Method(http.MethodGet, "/readyz", health.Readiness(o.Checks, 2*time.Second, o.Logger))
+	return r
+}
+
+// New wraps the router in a server with timeouts that protect against slow clients.
+// The realtime role (SSE) will need its own server without WriteTimeout.
+func New(o Options) *http.Server {
+	return &http.Server{
+		Addr:              o.Addr,
+		Handler:           NewRouter(o),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+}
+
+// accessLog logs the path only: query strings can carry tokens.
+func accessLog(l *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			start := time.Now()
+			next.ServeHTTP(ww, r)
+			l.Info("http",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", ww.Status(),
+				"dur_ms", time.Since(start).Milliseconds(),
+				"req_id", RequestID(r.Context()),
+			)
+		})
+	}
+}
+
+// recoverer turns a handler panic into a 500. It logs the panic's type and the request id
+// only: the panic value and stack can contain request data, so they are not printed.
+func recoverer(l *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() {
+				v := recover()
+				if v == nil {
+					return
+				}
+				if v == http.ErrAbortHandler { //nolint:errorlint // sentinel panic value, compared as net/http does
+					panic(v) // net/http's documented way to abort a response
+				}
+				l.Error("handler panicked", "panic_type", fmt.Sprintf("%T", v), "req_id", RequestID(r.Context()))
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}()
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+type ctxKey struct{}
+
+// requestID tags every request with a random id. Client-sent X-Request-Id is ignored
+// so callers cannot forge log lines, and chi's default id is not used because it
+// embeds the server's hostname.
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b [16]byte
+		_, _ = rand.Read(b[:])
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, hex.EncodeToString(b[:]))))
+	})
+}
+
+// RequestID returns the id the server assigned to the request in ctx, or "".
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(ctxKey{}).(string)
+	return id
+}
