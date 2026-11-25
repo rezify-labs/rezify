@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/rezify-labs/rezify/internal/store/db"
 	"io"
 	"log/slog"
 	"net/http"
@@ -24,6 +23,7 @@ import (
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
 	"github.com/rezify-labs/rezify/internal/store"
+	"github.com/rezify-labs/rezify/internal/store/db"
 	"github.com/rezify-labs/rezify/internal/store/storetest"
 )
 

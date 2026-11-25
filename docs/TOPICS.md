@@ -43,10 +43,14 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **What runs today:** `api`, `planner`, `worker` (its batch step) and `scheduler`. `realtime` logs "not built yet".
 - **Worker (batch step, spec 5.4):**
   - Each batch loads its subscribers and their active devices with one query each, and picks each subscriber's message by locale.
-  - It queues delivery jobs of up to 500 devices on each provider's own queue (`deliver.fcm`, `deliver.apns`, `deliver.webpush`, `deliver.hms`), in the notification's lane.
-  - Jobs carry device ids, not tokens. A batch delivered twice queues each chunk once.
+  - It reads devices 2,000 at a time, without tokens, and queues delivery jobs of up to 500 devices on each provider's own queue (`deliver.fcm`, `deliver.apns`, `deliver.webpush`, `deliver.hms`), in the notification's lane.
+  - **Job contents:** device ids and message keys only. No tokens, and no message text (the provider worker reads that from the notification).
+  - **Unique keys** hash a job's device ids, so a retried batch never drops a device. A duplicate is possible, and the 1.7 per-device dedupe absorbs it.
+  - **Mismatch:** a batch whose kind does not match the stored audience is refused.
   - Provider workers that send them arrive in 1.7; until then delivery jobs wait in their queues, so **do not run 1.6 in production**.
-  - Preferences, quiet hours and frequency caps are 📋. Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
+  - **Not yet (📋):** preferences, quiet hours, frequency caps, and routing a phone with several push identities to its primary one. Until the last arrives, each identity is sent to.
+- **Planner backpressure** also pauses while the provider queues together hold 20,000 jobs.
+- **Devices per subscriber:** at most 100 stay active through the server API, and 20 through the client API. Registering more deactivates the least recently seen. Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
 - **Planner:**
   - It needs the database. Any number of instances can run it.
   - Each delivery of a plan job claims its notification with a 2-minute lease under its own token, so two plan jobs (or two deliveries in one process) never fan out twice. A dead planner is replaced.
