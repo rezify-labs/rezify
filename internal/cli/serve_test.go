@@ -204,14 +204,14 @@ func TestServeRunsTheSchedulerRole(t *testing.T) {
 	var logs syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, []string{"serve", "--roles", "scheduler"}, io.Discard, &logs) }()
+	go func() { done <- Run(ctx, []string{"serve", "--roles", "all"}, io.Discard, &logs) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(logs.String(), "scheduler: leading") && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	cancel()
 	if err := <-done; err != nil {
-		t.Fatalf("serve --roles scheduler: %v\n%s", err, logs.String())
+		t.Fatalf("serve --roles all: %v\n%s", err, logs.String())
 	}
 	if !strings.Contains(logs.String(), "scheduler: leading") {
 		t.Fatalf("the scheduler never led:\n%s", logs.String())
@@ -242,4 +242,15 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+func TestMemoryQueueNeedsEveryRole(t *testing.T) {
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", "postgres://u@127.0.0.1:1/x")
+	for _, roles := range []string{"api", "scheduler", "api,scheduler"} {
+		err := Run(context.Background(), []string{"serve", "--roles", roles}, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "--roles all") {
+			t.Errorf("--roles %s with the memory queue: %v", roles, err)
+		}
+	}
 }

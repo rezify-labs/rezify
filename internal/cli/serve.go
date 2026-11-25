@@ -63,6 +63,11 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	if runScheduler && cfg.DatabaseURL == "" {
 		return errors.New("the scheduler role needs REZIFY_DATABASE_URL")
 	}
+	// The memory queue lives in one process. With roles split across processes the API
+	// would queue plan jobs no planner can see, and delete their outbox rows.
+	if cfg.QueueDriver == config.QueueMemory && cfg.DatabaseURL != "" && len(roles) != len(allRoles) {
+		return errors.New("REZIFY_QUEUE_DRIVER=memory keeps jobs inside one process, so it needs every role in it (--roles all); use redis to split roles across processes")
+	}
 
 	opts := httpserver.Options{Addr: cfg.HTTPAddr, Logger: log}
 	var st *store.Store
