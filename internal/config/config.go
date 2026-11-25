@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/idna"
+
 	"github.com/rezify-labs/rezify/internal/secrets"
 )
 
@@ -177,8 +179,8 @@ func loadTLS(getenv func(string) string, c Config, errs []error) (TLS, []error) 
 			errs = append(errs, errors.New("REZIFY_TLS_MODE=acme needs REZIFY_TLS_DOMAINS"))
 		}
 		for _, d := range t.Domains {
-			if strings.ContainsAny(d, "*/: ") {
-				errs = append(errs, errors.New("REZIFY_TLS_DOMAINS takes plain host names (no wildcards, ports or schemes)"))
+			if !validDomain(d) {
+				errs = append(errs, errors.New("REZIFY_TLS_DOMAINS takes plain public host names such as push.example.com (no wildcards, IPs, ports, trailing dots or underscores)"))
 				break
 			}
 		}
@@ -197,6 +199,15 @@ func loadTLS(getenv func(string) string, c Config, errs []error) (TLS, []error) 
 		errs = append(errs, errors.New("REZIFY_TLS_MODE must be off, file or acme"))
 	}
 	return t, errs
+}
+
+// validDomain accepts names an ACME CA can issue for and autocert will serve: lower-case
+// ASCII (IDNA round-trip), at least two labels, not an IP, short enough that autocert's
+// "+token" and "+rsa" cache names fit their column.
+func validDomain(d string) bool {
+	ascii, err := idna.Lookup.ToASCII(d)
+	return err == nil && ascii == strings.ToLower(d) && strings.Contains(d, ".") &&
+		!strings.HasSuffix(d, ".") && net.ParseIP(d) == nil && len(d) <= 240
 }
 
 // loopbackOnly reports whether addr accepts connections from this machine only.
