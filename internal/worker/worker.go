@@ -7,9 +7,11 @@
 // jobs are keyed by the devices they hold, so a repeat never drops a device; it may send
 // one twice, which the provider workers' per-device dedupe (spec 5.5) absorbs.
 //
+// A phone with several push identities (one installation id) is sent once, through its
+// best identity that has a provider worker, with up to three others as fallback (step 5).
+//
 // Not yet: preferences, quiet hours and frequency caps (spec 5.4 steps 1-3) arrive with
-// their tables, and so does routing a phone with several push identities (FCM and HMS)
-// to its primary one (step 5); until then each identity is sent to.
+// their tables.
 package worker
 
 import (
@@ -38,7 +40,8 @@ type Options struct {
 	Concurrency int           // 8 batches at once
 	Visibility  time.Duration // 5m per batch
 	ChunkSize   int           // pipeline.MaxDevicesPerDelivery devices per delivery job
-	// Providers that have provider workers (nil: all). Devices of other providers are
+	// Providers that have provider workers. nil means all of them, which only tests
+	// should rely on: serve names the providers it runs workers for. Devices of other providers are
 	// recorded as failed (no_provider) instead of being queued where nothing would ever
 	// take them, filling Redis and holding back the planner.
 	Providers []string
@@ -247,8 +250,13 @@ func (c *chunker) route(ctx context.Context, devs []db.ListActiveDeviceRefsPageR
 	}
 	for _, k := range order {
 		ids := phones[k]
+		// Best provider first; between identities of one provider (a refreshed token),
+		// the one seen most recently.
 		slices.SortStableFunc(ids, func(a, b db.ListActiveDeviceRefsPageRow) int {
-			return pipeline.Rank(a.Provider) - pipeline.Rank(b.Provider)
+			if r := pipeline.Rank(a.Provider) - pipeline.Rank(b.Provider); r != 0 {
+				return r
+			}
+			return b.LastSeenAt.Compare(a.LastSeenAt)
 		})
 		var usable []db.ListActiveDeviceRefsPageRow
 		for _, d := range ids {
@@ -264,7 +272,7 @@ func (c *chunker) route(ctx context.Context, devs []db.ListActiveDeviceRefsPageR
 			continue
 		}
 		d := pipeline.DeliveryDevice{ID: usable[0].ID, SubscriberID: sub, Message: keys[sub]}
-		for _, f := range usable[1:] {
+		for _, f := range usable[1:min(len(usable), pipeline.MaxFallback+1)] {
 			d.Fallback = append(d.Fallback, pipeline.Identity{ID: f.ID, Provider: f.Provider})
 		}
 		if err := c.add(ctx, usable[0].Provider, d); err != nil {

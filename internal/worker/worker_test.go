@@ -514,3 +514,37 @@ func TestPhoneAcrossAPageBoundary(t *testing.T) {
 		t.Fatal("the phone split across pages was sent twice")
 	}
 }
+
+// Between identities of one provider on one phone (a token refreshed), the one seen
+// most recently is used, not the oldest.
+func TestNewestIdentityOfAProviderWins(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ps := people(t, st, dev, 1, "")
+	sub := ps[0].id
+	ctx := context.Background()
+	inst := "refresh"
+	register := func(token string) uuid.UUID { // its own transaction: now() is per transaction
+		var id uuid.UUID
+		if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+			d, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: dev, SubscriberID: &sub, Platform: "android", Provider: "fcm", Token: token, InstallationID: &inst})
+			id = d.ID
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	oldID := register("old")
+	time.Sleep(20 * time.Millisecond)
+	newID := register("new") // a newer id and seen more recently: id order alone would pick old
+	id, at := notification(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext}}, content, "")
+	q := memqueue.New()
+	if err := Handler(Options{Store: st, Queue: q, Log: quiet, Providers: []string{"fcm"}})(ctx, batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, List: true})); err != nil {
+		t.Fatal(err)
+	}
+	got := deliveries(t, q)["fcm"]
+	if len(got) != 1 || got[0].Devices[0].ID != newID || got[0].Devices[0].Fallback[0].ID != oldID {
+		t.Fatalf("want the most recently seen token first: %+v", got)
+	}
+}
