@@ -92,13 +92,30 @@ type caller struct {
 	scope     string
 }
 
+// Work the client must not be able to cut short runs on its own clock. A client that
+// sets a 1ms deadline (Connect-Timeout-Ms, grpc-timeout) or resets the stream would
+// otherwise abort the key lookup, escaping the failed-login charge and making the
+// database drop a connection per request.
+const (
+	authTimeout    = 5 * time.Second
+	limiterTimeout = time.Second // the Fallback limiter cuts Redis off sooner
+)
+
+// throttle lets an event through at most once every 10 seconds, so errors an attacker
+// can provoke cannot flood the logs.
+type throttle struct{ last atomic.Int64 }
+
+func (t *throttle) ok() bool {
+	now := time.Now().Unix()
+	return t.last.Load()+10 <= now && t.last.Swap(now)+10 <= now
+}
+
 // limits applies Options' rate limits. Every check fails open on a limiter error (only an
-// invalid limit, since the Fallback limiter absorbs Redis failures), logged at most every
-// 10 seconds so a broken limiter cannot flood the logs.
+// invalid limit, since the Fallback limiter absorbs Redis failures).
 type limits struct {
-	o       Options
-	log     *slog.Logger
-	lastLog atomic.Int64
+	o      Options
+	log    *slog.Logger
+	logged throttle
 }
 
 func newLimits(o Options, log *slog.Logger) *limits { return &limits{o: o, log: log} }
@@ -111,14 +128,32 @@ func (l *limits) check(ctx context.Context, peek bool, key string, lim ratelimit
 	if peek {
 		op = l.o.Limiter.Peek
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limiterTimeout)
+	defer cancel()
 	d, err := op(ctx, key, lim)
 	if err != nil {
-		if now := time.Now().Unix(); l.lastLog.Load()+10 <= now && l.lastLog.Swap(now)+10 <= now {
-			l.log.Error("api: rate limiter failed; allowing the request", "err", err)
-		}
+		l.failed(err)
 		return ratelimit.Decision{Allowed: true}
 	}
 	return d
+}
+
+// charge records an outcome known only after the fact, such as a failed login.
+func (l *limits) charge(ctx context.Context, key string, lim ratelimit.Limit) {
+	if l.o.Limiter == nil || !lim.Valid() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limiterTimeout)
+	defer cancel()
+	if err := l.o.Limiter.Charge(ctx, key, lim); err != nil {
+		l.failed(err)
+	}
+}
+
+func (l *limits) failed(err error) {
+	if l.logged.ok() {
+		l.log.Error("api: rate limiter failed; allowing the request", "err", err)
+	}
 }
 
 // tooMany refuses a call with ResourceExhausted (HTTP 429) and a Retry-After header in
@@ -141,6 +176,7 @@ const (
 )
 
 func authenticate(a *auth.Authenticator, log *slog.Logger, lim *limits) connect.ServerInterceptor {
+	var authLogged throttle
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -159,17 +195,22 @@ func authenticate(a *auth.Authenticator, log *slog.Logger, lim *limits) connect.
 			}
 			// Failed logins are charged after the fact, so a busy, correctly configured
 			// service is never slowed by this limit; an address guessing keys is
-			// refused before it costs a database lookup.
+			// refused before it costs a database lookup. Every failure is charged, even
+			// when concurrent requests all passed the check together.
 			if d := lim.check(ctx, true, bucketAuthFail+client, lim.o.AuthFailures); !d.Allowed {
 				return tooMany(info, d, "too many failed authentications from this address")
 			}
-			p, err := a.Authenticate(ctx, bearerToken(info.RequestHeader().Get("Authorization")))
+			actx, acancel := context.WithTimeout(context.WithoutCancel(ctx), authTimeout)
+			p, err := a.Authenticate(actx, bearerToken(info.RequestHeader().Get("Authorization")))
+			acancel()
 			if errors.Is(err, auth.ErrUnauthenticated) {
-				lim.check(ctx, false, bucketAuthFail+client, lim.o.AuthFailures)
+				lim.charge(ctx, bucketAuthFail+client, lim.o.AuthFailures)
 				return connect.NewError(connect.CodeUnauthenticated, "invalid or expired API key")
 			}
 			if err != nil {
-				log.Error("api: key verification failed", "procedure", spec.Procedure, "err", err)
+				if authLogged.ok() {
+					log.Error("api: key verification failed", "procedure", spec.Procedure, "err", err)
+				}
 				return connect.NewError(connect.CodeUnavailable, "authentication is temporarily unavailable")
 			}
 			if d := lim.check(ctx, false, bucketKey+p.KeyID.String(), lim.o.PerKey); !d.Allowed {

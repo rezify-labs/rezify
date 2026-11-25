@@ -1,13 +1,16 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -159,6 +162,8 @@ func (broken) Peek(context.Context, string, ratelimit.Limit) (ratelimit.Decision
 	return ratelimit.Decision{}, errors.New("boom")
 }
 
+func (broken) Charge(context.Context, string, ratelimit.Limit) error { return errors.New("boom") }
+
 func TestBrokenLimiterFailsOpen(t *testing.T) {
 	f := setupWith(t, api.Options{Limiter: broken{}, PerIP: slow(1), AuthFailures: slow(1), PerKey: slow(1)})
 	k := f.key(t, f.dev, auth.ScopeSubscribersWrite)
@@ -167,4 +172,50 @@ func TestBrokenLimiterFailsOpen(t *testing.T) {
 			t.Fatalf("call %d with a broken limiter: %d %s", i+1, code, body)
 		}
 	}
+}
+
+// A client cannot escape the failed-login limit by giving the server a deadline that has
+// passed before the key lookup (grpc-timeout of one nanosecond): the lookup runs on the
+// server's clock and the failure is charged.
+func TestClientDeadlineDoesNotEscapeFailedLoginLimit(t *testing.T) {
+	f := setupWith(t, api.Options{Limiter: ratelimit.NewMemory(1000), AuthFailures: slow(3)})
+	good := f.key(t, f.dev, auth.ScopeSubscribersWrite)
+	p := new(http.Protocols)
+	p.SetUnencryptedHTTP2(true)
+	h2c := &http.Client{Transport: &http.Transport{Protocols: p}}
+	url := f.url + "/" + rezifyv1connect.SubscriberServiceName + "/UpsertSubscriber"
+	for i := range 10 {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, url, bytes.NewReader(make([]byte, 5))) // one empty message
+		req.Header.Set("Content-Type", "application/grpc")
+		req.Header.Set("Te", "trailers")
+		req.Header.Set("Grpc-Timeout", "1n")
+		req.Header.Set("Authorization", "Bearer rzf_test_"+strings.Repeat(string(rune('c'+i)), 43)) // new each time: no cache hit
+		resp, err := h2c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+	wantTooMany(t, func() (int, http.Header, string) { return do(t, http.MethodPut, f.subURL(f.dev, "u"), good, nil) })
+}
+
+// Requests that pass the check together and all fail are all paid for.
+func TestConcurrentFailuresAreAllCharged(t *testing.T) {
+	lim := ratelimit.Limit{Rate: 1, Burst: 3}
+	f := setupWith(t, api.Options{Limiter: ratelimit.NewMemory(1000), AuthFailures: lim})
+	good := f.key(t, f.dev, auth.ScopeSubscribersWrite)
+	var wg sync.WaitGroup
+	for i := range 40 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			do(t, http.MethodPut, f.subURL(f.dev, "u"), "rzf_test_"+strings.Repeat(string(rune('d'+i%20)), 43), nil)
+		}()
+	}
+	wg.Wait()
+	// However many slipped through together, each was charged: the address stays refused
+	// for longer than one interval.
+	time.Sleep(1100 * time.Millisecond)
+	wantTooMany(t, func() (int, http.Header, string) { return do(t, http.MethodPut, f.subURL(f.dev, "u"), good, nil) })
 }
