@@ -55,7 +55,12 @@ The worker role sends notifications through push providers.
 
 - **Tokens:** they are signed with ES256 and reused for 40 minutes; Apple refuses a token refreshed more often than every 20 minutes.
 - **Payload:** the alert goes in `aps`; your data is at the top level; an image goes in `rezify.image` with `mutable-content`, for your app's notification service extension to download. Data keys `aps` and `rezify` are therefore reserved.
-- **Only `410 Unregistered` deactivates a device.** Apple answers `BadDeviceToken` for every device when `sandbox` does not match the build, so that is recorded as a bad request, never a gone token. `DeviceTokenNotForTopic` (a wrong bundle id) is a credential error.
+- **Only `410 Unregistered`, or a token that is not hex, deactivates a device.**
+  - Apple answers `BadDeviceToken` for every device when `sandbox` does not match the build, so that is recorded as a bad request, never a gone token. When most of a job is refused like this, the worker logs a warning to check the environment's provider settings.
+  - `DeviceTokenNotForTopic` (a wrong bundle id) is a credential error.
+- **Connections:** each credential has its own HTTP/2 connections, because Apple refuses tokens of several keys on one connection.
+- **Refused credential:** a credential Apple refused is not used again for a minute.
+- **Duplicates:** `apns-collapse-id` carries the notification, so a retried copy replaces one that had already arrived.
 
 ## What happens to each device
 
