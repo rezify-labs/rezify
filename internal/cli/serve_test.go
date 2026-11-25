@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/httpserver"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
@@ -63,7 +67,7 @@ func TestServeRejectsBadConfig(t *testing.T) {
 func TestServeNeedsAPIRole(t *testing.T) {
 	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
 	err := Run(context.Background(), []string{"serve", "--roles", "worker"}, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "api and scheduler roles") {
+	if err == nil || !strings.Contains(err.Error(), "api, planner and scheduler roles") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -253,4 +257,67 @@ func TestMemoryQueueNeedsEveryRole(t *testing.T) {
 			t.Errorf("--roles %s with the memory queue: %v", roles, err)
 		}
 	}
+}
+
+// End to end through one process: a notification sent over HTTP is planned by the
+// planner role.
+func TestServeSendsAndPlans(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	svc := storetest.NewService(t, st)
+	key, _, err := auth.New(st).CreateKey(context.Background(), auth.CreateKeyRequest{ServiceID: svc, EnvIDs: []uuid.UUID{dev}, Scopes: []string{auth.ScopeSend}, Actor: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", storetest.URL(t))
+	t.Setenv("REZIFY_HTTP_ADDR", "127.0.0.1:0")
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, []string{"serve", "--roles", "all"}, io.Discard, &logs) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	addr := ""
+	for deadline := time.Now().Add(5 * time.Second); addr == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for _, line := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(line, `"msg":"http listening"`) {
+				var l struct{ Addr string }
+				_ = json.Unmarshal([]byte(line), &l)
+				addr = l.Addr
+			}
+		}
+	}
+	if addr == "" {
+		t.Fatalf("server never listened:\n%s", logs.String())
+	}
+	base := "http://" + addr + "/v1/environments/" + dev.String() + "/notifications"
+	do := func(method, url, body string) (int, string) {
+		req, _ := http.NewRequestWithContext(context.Background(), method, url, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	code, body := do(http.MethodPost, base, `{"audience":{"subscribers":{"externalIds":["u1"]}},"content":{"title":"hi"}}`)
+	if code != 200 {
+		t.Fatalf("send: %d %s", code, body)
+	}
+	var sent struct{ Notification struct{ ID string } }
+	_ = json.Unmarshal([]byte(body), &sent)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if _, body = do(http.MethodGet, base+"/"+sent.Notification.ID, ""); strings.Contains(body, "PLANNED") {
+			return
+		}
+	}
+	t.Fatalf("notification never planned: %s", body)
 }

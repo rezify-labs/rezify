@@ -297,6 +297,20 @@ func (d *Driver) DeadLetters(ctx context.Context, q string, limit int) ([]queue.
 	return out, nil
 }
 
+// Depth implements queue.Driver. Stream entries are deleted when a job settles, so the
+// streams hold ready and in-flight jobs; the delayed set holds the rest.
+func (d *Driver) Depth(ctx context.Context, q string) (int64, error) {
+	k := d.keys(q)
+	p := d.rdb.Pipeline()
+	tx := p.XLen(ctx, k.stream(queue.LaneTransactional))
+	bulk := p.XLen(ctx, k.stream(queue.LaneBulk))
+	delayed := p.ZCard(ctx, k.delayed())
+	if _, err := p.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return 0, fmt.Errorf("redisqueue: depth: %w", err)
+	}
+	return tx.Val() + bulk.Val() + delayed.Val(), nil
+}
+
 // Close implements queue.Driver. Later Enqueue calls fail; the caller closes the client.
 func (d *Driver) Close() error {
 	d.closed.Store(true)

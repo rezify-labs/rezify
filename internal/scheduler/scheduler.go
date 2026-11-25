@@ -1,7 +1,10 @@
 // Package scheduler runs the scheduler role (spec 4, 5.1, 8): background work that must
-// happen once per install, on whichever instance holds leadership. For now that is the
-// outbox sweeper, which queues plan jobs the API could not, and upkeep: notification
-// partitions ahead of time, and expired idempotency keys.
+// happen once per install, on whichever instance holds leadership:
+//   - the outbox sweeper queues plan jobs the API could not;
+//   - the stalled-plan sweeper re-queues notifications nobody is planning (a planner
+//     paused for backpressure, died, or its job was dead-lettered), and gives up on
+//     those it could not plan for a week;
+//   - upkeep keeps notification partitions ahead and prunes expired idempotency keys.
 package scheduler
 
 import (
@@ -33,6 +36,9 @@ type Options struct {
 	IdempotencyTTL time.Duration // 24h: how long idempotency keys are honoured
 	RetryLeadEvery time.Duration // 5s: how often a follower tries to become leader
 	LeaseTTL       time.Duration // 15s: how long leadership outlives a silent leader
+	StalledEvery   time.Duration // 30s: how often stalled plans are looked for
+	PlanGrace      time.Duration // 1m: how old an unplanned notification must be to count as stalled
+	GiveUpAfter    time.Duration // 7 days: an unplanned notification older than this is marked failed
 	Now            func() time.Time
 }
 
@@ -48,6 +54,9 @@ func (o *Options) defaults() {
 	set(&o.IdempotencyTTL, 24*time.Hour)
 	set(&o.RetryLeadEvery, 5*time.Second)
 	set(&o.LeaseTTL, 15*time.Second)
+	set(&o.StalledEvery, 30*time.Second)
+	set(&o.PlanGrace, time.Minute)
+	set(&o.GiveUpAfter, 7*24*time.Hour)
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -86,6 +95,8 @@ func leadUntilLost(ctx context.Context, o Options, lease *store.Lease) {
 	defer sweep.Stop()
 	maintain := time.NewTicker(o.MaintainEvery)
 	defer maintain.Stop()
+	stalled := time.NewTicker(o.StalledEvery)
+	defer stalled.Stop()
 	work := func(f func(context.Context, Options) error, name string) bool {
 		if held, err := lease.Acquire(ctx); err != nil || !held { // renew
 			return false
@@ -108,6 +119,10 @@ func leadUntilLost(ctx context.Context, o Options, lease *store.Lease) {
 			}
 		case <-maintain.C:
 			if !work(Maintain, "maintenance") {
+				return
+			}
+		case <-stalled.C:
+			if !work(func(ctx context.Context, o Options) error { _, err := SweepStalled(ctx, o); return err }, "stalled-plan sweep") {
 				return
 			}
 		}
@@ -187,4 +202,55 @@ func Maintain(ctx context.Context, o Options) error {
 		}))
 	}
 	return errors.Join(errs...)
+}
+
+const stalledBatch = 500
+
+// SweepStalled re-queues the plan job of every notification that should be planning but
+// is not, and marks failed those older than GiveUpAfter. It returns how many it queued.
+// Re-queueing a notification whose job is still pending is harmless: plan jobs are
+// unique while pending, and planning is claimed.
+func SweepStalled(ctx context.Context, o Options) (int, error) {
+	o.defaults()
+	var envs []uuid.UUID
+	if err := o.Store.Admin(ctx, func(q *db.Queries) error {
+		var err error
+		envs, err = q.ListEnvironmentIDs(ctx)
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	total := 0
+	var errs []error
+	for _, env := range envs {
+		var rows []db.ListStalledPlansRow
+		var failed int64
+		if err := o.Store.InEnv(ctx, env, func(q *db.Queries) error {
+			var err error
+			if failed, err = q.FailAbandonedPlans(ctx, db.FailAbandonedPlansParams{EnvID: env, GiveUpSeconds: o.GiveUpAfter.Seconds()}); err != nil {
+				return err
+			}
+			rows, err = q.ListStalledPlans(ctx, db.ListStalledPlansParams{
+				EnvID: env, GraceSeconds: o.PlanGrace.Seconds(), GiveUpSeconds: o.GiveUpAfter.Seconds(), MaxRows: stalledBatch,
+			})
+			return err
+		}); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if failed > 0 {
+			o.Log.Error("scheduler: gave up on notifications that could not be planned", "env", env, "count", failed)
+		}
+		for _, r := range rows {
+			job := pipeline.PlanJob{NotificationID: r.ID, EnvID: env, CreatedAt: r.CreatedAt}
+			if err := pipeline.EnqueuePlan(ctx, o.Queue, job, queue.Lane(r.Lane)); err != nil {
+				return total, errors.Join(append(errs, err)...) // the queue is down: try again next sweep
+			}
+			total++
+		}
+	}
+	if total > 0 {
+		o.Log.Info("scheduler: re-queued stalled plans", "count", total)
+	}
+	return total, errors.Join(errs...)
 }

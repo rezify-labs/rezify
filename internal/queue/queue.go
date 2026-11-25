@@ -93,6 +93,9 @@ type Driver interface {
 	// Consume runs h on jobs from o.Queue until ctx is cancelled, then waits for
 	// in-flight handlers. Transactional jobs are fetched before bulk jobs.
 	Consume(ctx context.Context, o ConsumeOptions, h Handler) error
+	// Depth counts the queue's unfinished jobs: ready, delayed or in flight. Producers
+	// use it for backpressure (spec 5.3), so it may be approximate but never far behind.
+	Depth(ctx context.Context, queue string) (int64, error)
 	// DeadLetters lists up to limit jobs that exhausted their attempts.
 	DeadLetters(ctx context.Context, queue string, limit int) ([]Job, error)
 	// Close releases the driver's resources.
