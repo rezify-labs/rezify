@@ -385,7 +385,7 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 
 ### 9.9 Audit and privacy
 
-- **Audit log:** append-only (no `UPDATE`/`DELETE` grants for the app role). It records:
+- **Audit log:** append-only. The runtime role owns no tables and holds only `SELECT`/`INSERT` on `audit_log`, and triggers block changes even for the owner. Migrations run as a separate owner role (built in Phase 1.4, `docs/operations/database-roles.md`). It records:
   - every credential, key, member, role, template, workflow and settings change,
   - every dashboard send,
   - every large-send approval,

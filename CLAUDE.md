@@ -48,4 +48,5 @@ Everything for this project lives inside this folder. There is no need to search
 - Every change goes through: plan → build (tests first) → test (real Postgres/Redis via testcontainers) → security review (own review plus an independent one, verify every finding) → load check (2k / 20k / 50k against the fake providers, `EXPLAIN ANALYZE` on hot queries) → PR.
 - Scale-first: set-based queries, keyset pagination, bulk writes, no N+1, no unbounded queries.
 - Secrets never appear in logs, errors, metrics or API responses. Error messages do not reveal whether an id exists.
+- PostgreSQL: migrations run as the owner role; Rezify runs as `rezify_runtime`, which owns nothing. Every new table needs its GRANT in the same migration, and env-scoped tables need forced RLS; tests enforce both.
 - Keep comments short and only for the "why".
