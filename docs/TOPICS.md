@@ -222,8 +222,9 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Delivery outcomes:** `GetNotification` returns `deliveries {sent, invalid, failed}`, counted from the `deliveries` rows (1.7a).
 - **Providers:**
   - FCM ✅;
-  - APNs, Web Push, HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush 📋 (1.7c–f). UnifiedPush is off until an admin trust-reviews each push server.
-- **One identity per phone** 🚧 (1.7b):
+  - APNs 🚧 (1.7c, `set-credential ENV apns FILE`);
+  - Web Push, HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush 📋. UnifiedPush is off until an admin trust-reviews each push server.
+- **One identity per phone** ✅ (1.7b):
   - devices sharing an `installation_id` are one phone, sent once through its best identity with a provider worker;
   - the others are fallback;
   - an identity that cannot deliver is recorded as `replaced`.
