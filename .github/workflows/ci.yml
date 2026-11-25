@@ -54,7 +54,8 @@ jobs:
           node-version: "22"
       - run: npx --yes @redocly/cli@2.83.0 lint --config openapi/redocly.yaml openapi/rezify.yaml
   dependency-review:
-    if: github.event_name == 'pull_request'
+    # Needs the dependency graph, which GitHub offers free only on public repositories.
+    if: github.event_name == 'pull_request' && !github.event.repository.private
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
