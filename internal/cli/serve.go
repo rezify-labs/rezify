@@ -138,6 +138,9 @@ func runServer(ctx context.Context, srv *http.Server, ln net.Listener, grace tim
 // limiterKeys bounds the memory limiter: about 15 MB at most.
 const limiterKeys = 100_000
 
+// limiterRedisTimeout bounds every Redis call the limiter makes.
+const limiterRedisTimeout = 250 * time.Millisecond
+
 // rateLimiter shares limits between instances through Redis when REZIFY_REDIS_URL is set.
 // If Redis fails or is slow, each instance limits on its own until it recovers. Without
 // Redis the limits are per instance, which is exact for a single instance.
@@ -150,13 +153,22 @@ func rateLimiter(cfg config.Config, log *slog.Logger) (ratelimit.Limiter, func()
 	if err != nil {
 		return nil, nil, errors.New("REZIFY_REDIS_URL cannot be parsed") // the URL can hold a password: not echoed
 	}
+	// This client serves only the limiter: every wait is short, and a hung Redis must be
+	// cut off by the caller's deadline. go-redis ignores context deadlines on reads and
+	// writes unless ContextTimeoutEnabled is set, and retries three times unless -1.
+	opts.ContextTimeoutEnabled = true
+	opts.MaxRetries = -1
+	opts.DialTimeout = limiterRedisTimeout
+	opts.ReadTimeout = limiterRedisTimeout
+	opts.WriteTimeout = limiterRedisTimeout
+	opts.PoolTimeout = limiterRedisTimeout
 	rdb := redis.NewClient(opts)
 	var last atomic.Int64
 	log.Info("rate limits", "store", "redis")
 	return &ratelimit.Fallback{
 		Primary:   ratelimit.NewRedis(rdb, "rezify:rl:"),
 		Secondary: ratelimit.NewMemory(limiterKeys),
-		Timeout:   250 * time.Millisecond,
+		Timeout:   limiterRedisTimeout,
 		OnErr: func(err error) {
 			if now := time.Now().Unix(); last.Load()+10 <= now && last.Swap(now)+10 <= now {
 				log.Warn("rate limits: Redis failed, limiting per instance", "err", err)
