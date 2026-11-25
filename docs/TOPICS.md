@@ -47,7 +47,12 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - **Job contents:** device ids and message keys only. No tokens, and no message text (the provider worker reads that from the notification).
   - **Unique keys** hash a job's device ids, so a retried batch never drops a device. A duplicate is possible, and the 1.7 per-device dedupe absorbs it.
   - **Mismatch:** a batch whose kind does not match the stored audience is refused.
-  - Provider workers that send them arrive in 1.7; until then delivery jobs wait in their queues, so **do not run 1.6 in production**.
+- **Worker (provider step, spec 5.5):** it sends FCM. It needs `REZIFY_MASTER_KEYS` to open credentials, and refuses to start without them.
+  - Each device is deduplicated per notification: a 2-minute in-flight claim, then 24 hours (Redis, or memory with the memory queue).
+  - Invalid tokens are deactivated; retryable devices are sent again as new jobs, up to 5 sends.
+  - Outcomes go to `deliveries` in one statement per job.
+  - **APNs, Web Push and HMS jobs wait in their queues until 1.7b.**
+  - Guide: `docs/operations/providers.md`.
   - **Not yet (📋):** preferences, quiet hours, frequency caps, and routing a phone with several push identities to its primary one. Until the last arrives, each identity is sent to.
 - **Planner backpressure** also pauses while the provider queues together hold 20,000 jobs.
 - **Devices per subscriber:** at most 100 stay active through the server API, and 20 through the client API. Registering more deactivates the least recently seen. Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
@@ -92,8 +97,9 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - `rezify admin create-service NAME` creates a service.
 - `create-key SERVICE ENV SCOPES [EXPIRES_IN]` issues a key and shows it once.
 - `revoke-key ID` revokes a key.
-- `idv-secret ENV [GRACE]` issues an identity verification secret, shown once. The previous secret keeps working for the grace period. 🚧
-- `idv-required ENV true|false` relaxes verification, for development environments only. 🚧
+- `idv-secret ENV [GRACE]` issues an identity verification secret, shown once. The previous secret keeps working for the grace period. ✅
+- `idv-required ENV true|false` relaxes verification, for development environments only. ✅
+- `set-credential ENV fcm FILE` stores an FCM service account, sealed, and prints only its project and account. 🚧
 - All of these are audited. Code: `internal/cli/admin.go`.
 
 ### 1.6 TLS ✅
@@ -191,7 +197,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Guide:** `docs/operations/identity-verification.md`.
 - **Code:** `internal/api/client.go`, `internal/idv`, `proto/rezify/v1/client.proto`, migration 00006.
 
-### 2.5 Sending notifications 🚧 (1.6a trigger on branch `feat/phase-1.6a-trigger-outbox`; planning, workers and providers 📋)
+### 2.5 Sending notifications 🚧 (trigger, planning and batch worker ✅; FCM delivery 🚧; APNs, Web Push and HMS 📋)
 - **Endpoint:** `POST /v1/environments/{env}/notifications` (`NotificationService.SendNotification`, scope `notifications:send`).
   - **Audience:** `{"subscribers":{"externalIds":[…]}}` (1–1,000, duplicates dropped, unknown ids skipped later), or `{"all":true}`.
 - **Content:** inline, until workflows and templates arrive with the dashboard.
@@ -212,7 +218,9 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - Partitions are created by a `SECURITY DEFINER` function owned by the migrating role, called by `migrate`, by the scheduler, and by the API as a fallback.
   - Dropping old partitions (13-month retention) is 📋.
 - **Code:** `internal/api/notifications.go`, `internal/pipeline`, `internal/scheduler`, migration 00007, `proto/rezify/v1/notifications.proto`.
-- **Statuses:** `ACCEPTED` → `PLANNING` → `PLANNED` (1.6b, planner), or `FAILED` (an unreadable audience, or unplanned for 7 days). Delivery comes in 1.6c (worker) and 1.7 (providers).
+- **Statuses:** `ACCEPTED` → `PLANNING` → `PLANNED`, or `FAILED` (an unreadable audience, or unplanned for 7 days).
+- **Delivery outcomes:** `GetNotification` returns `deliveries {sent, invalid, failed}`, counted from the `deliveries` rows (1.7a).
+- **Providers:** FCM ✅ (branch `feat/phase-1.7a-provider-workers` 🚧). APNs, Web Push and HMS are 📋 (1.7b).
 - **Upgrade note:** migration 00009 builds `subscribers_by_env_id` `CONCURRENTLY`, outside a transaction. If it is interrupted, drop the invalid index and run `rezify migrate` again.
 
 ### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋
@@ -244,7 +252,8 @@ Design: spec section 4.1.
 | Partitioned tables: the partition function runs as owner (`SECURITY DEFINER`), partitions grant nothing, the catalog tests check them separately; `Store.TryLead` leader election | 🚧 | migration 00007, `internal/store` |
 | Pipeline jobs and queues (`plan`, `batch`), stored content and locale resolution | 🚧 | `internal/pipeline` |
 | Planner: lease claim, resumable keyset fan-out, backpressure through `queue.Driver.Depth` | ✅ | `internal/planner`, migrations 00008/00009 |
-| Batch worker: one query per table per batch, delivery jobs per provider (bulkhead), deterministic chunks | 🚧 | `internal/worker`, `internal/pipeline` |
+| Batch worker: one query per table per batch, paged devices, delivery jobs per provider (bulkhead) keyed by their contents | ✅ | `internal/worker`, `internal/pipeline` |
+| Provider workers: sender interface and answer classes, FCM (JWT bearer grant on the standard library), dedupe, retries as new jobs, bulk outcome writes | 🚧 | `internal/provider`, `internal/deliver`, migration 00010 |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
 | Fake providers for tests and load tests | ✅ | `test/fakeproviders`, `rezify-fakes` |
 | Testing practice: real PostgreSQL/Redis via testcontainers, mutation checks, independent reviews | ✅ | `CONTRIBUTING.md`, phase plans |

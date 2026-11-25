@@ -1,0 +1,57 @@
+# Push providers
+
+The worker role sends notifications through push providers: FCM now; APNs, Web Push and HMS are planned.
+
+## FCM (Android, and iOS or web through Firebase)
+
+1. **Create a service account key.** In the Firebase console, go to Project settings → Service accounts → Generate new private key. You get a JSON file.
+2. **Store it in Rezify,** sealed with your master keys:
+
+   ```sh
+   rezify admin set-credential ENVIRONMENT_ID fcm service-account.json
+   ```
+
+   The command prints only the project and the account e-mail. It never prints the key. Delete the file afterwards.
+3. **Wait up to a minute.** Workers pick up a new or replaced credential within a minute.
+
+- **Token endpoint:** Rezify always asks Google's token endpoint for access tokens. It ignores the file's own `token_uri`.
+- **Token caching:** each access token is reused until a minute before it expires.
+
+## What happens to each device
+
+| Provider answer | Rezify |
+|---|---|
+| Accepted | Recorded as `sent`, with the provider's message id |
+| Token gone (FCM `UNREGISTERED`, `SENDER_ID_MISMATCH`) | The device is deactivated and recorded as `invalid`. It is never retried |
+| 429, 5xx, timeout | Retried as a new job after `Retry-After` or a backoff, at most 5 sends, then recorded as `failed` (`retry_exhausted`) |
+| The message was refused (bad request) | `failed` (`bad_request`) |
+| The credential was refused (401 on a fresh token, 403, unknown project) | `failed` (`credential`), and an error is logged. Fix the credential with `set-credential` |
+| No credential stored | `failed` (`no_credential`), with a warning at most once a minute |
+
+- **Message priority:** transactional notifications are sent with high priority (Android `HIGH`, APNs `10`); bulk ones with normal priority.
+- **Counts:** `GET /v1/environments/{env}/notifications/{id}` returns `deliveries {sent, invalid, failed}`.
+
+## Duplicates
+
+- **At least once:** queues deliver jobs at least once, so each device is deduplicated per notification.
+- **Claim:** before a send, the device is claimed for 2 minutes. While it is claimed, no other job can send to it at the same moment.
+- **Final outcome:** the device is then remembered for 24 hours, so a repeated job does not send again.
+- **Crash:** if a worker dies in the middle of a send, the claim lapses and the job is sent again. This is a rare duplicate; a device is never lost.
+- **Where it is kept:** dedupe lives in Redis, or in process memory with `REZIFY_QUEUE_DRIVER=memory`.
+
+## Safety
+
+- **Tokens:** they never enter the queue. Workers read them at send time, only for devices that are still active and still owned by the subscriber the message was planned for. A phone that changed hands never gets the previous user's message.
+- **Status check:** a cancelled or failed notification is not sent.
+
+## Retention
+
+- Delivery rows are kept for 30 days in daily partitions. The scheduler drops older days whole.
+- The retention function can never drop the last week.
+
+## Not yet
+
+- APNs, Web Push and HMS.
+- A circuit breaker that pauses an environment's provider after a credential failure, instead of failing its deliveries (spec 5.5).
+- Per-credential rate limits in Redis.
+- Routing a phone with several identities (for example FCM and HMS) to one.
