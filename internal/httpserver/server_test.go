@@ -93,3 +93,13 @@ func TestPanicIsLoggedWithoutItsValue(t *testing.T) {
 		t.Fatalf("panic value leaked: %s %s", logs, rec.Body.String())
 	}
 }
+
+func TestAccessLogKeepsUserIDsOut(t *testing.T) {
+	var buf bytes.Buffer
+	api := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	r := NewRouter(Options{Logger: slog.New(slog.NewJSONHandler(&buf, nil)), API: api, APIPrefixes: []string{"/v1/"}})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/environments/e/subscribers/alice@example.com", nil))
+	if strings.Contains(buf.String(), "alice") || !strings.Contains(buf.String(), `"status":200`) {
+		t.Fatalf("access log: %s", buf.String())
+	}
+}

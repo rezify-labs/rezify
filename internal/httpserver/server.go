@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -62,16 +63,21 @@ func New(o Options) *http.Server {
 	}
 }
 
-// accessLog logs the path only: query strings can carry tokens.
+// accessLog logs where a request went without personal data: query strings can carry
+// tokens, and REST paths carry customers' user ids, so REST calls are logged by route only.
 func accessLog(l *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			start := time.Now()
 			next.ServeHTTP(ww, r)
+			path := r.URL.Path
+			if strings.HasPrefix(path, "/v1/") {
+				path = "/v1/…"
+			}
 			l.Info("http",
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", path,
 				"status", ww.Status(),
 				"dur_ms", time.Since(start).Milliseconds(),
 				"req_id", RequestID(r.Context()),
