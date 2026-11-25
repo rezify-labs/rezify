@@ -21,6 +21,9 @@ Open source, self-hosted notification platform: push, in-app, email, SMS and cha
 | `internal/` | One package per concern: `cli`, `config`, `health`, `httpserver`, `queue`... |
 | `internal/queue/queuetest` | Contract suite every queue driver must pass |
 | `internal/store` | PostgreSQL: goose migrations (`migrations/`), sqlc queries (`queries.sql` → `db/`, regenerate with `make sqlc-generate`), `InEnv` scoping + row-level security |
+| `internal/secrets` | Envelope encryption (AES-256-GCM data keys wrapped by versioned master keys, AAD per row) |
+| `internal/auth` | Service API keys: `rzf_live_` production-only, `rzf_test_` development-only, SHA-256 stored |
+| `internal/credentials` | Provider secrets sealed at rest, audited, rotated by `rezify keys rotate` |
 | `internal/queue/redisqueue` | Production queue driver (Redis Streams + Lua); its tests start Redis with testcontainers (`go test -short` skips them) |
 | `openapi/rezify.yaml` | API contract (OpenAPI 3.0.3); a test fails if the router differs |
 | `test/fakeproviders` | Fake FCM, APNs and Web Push used by all tests |
