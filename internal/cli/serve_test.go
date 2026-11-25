@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/rezify-labs/rezify/internal/auth"
 	"io"
 	"log/slog"
 	"net"
@@ -16,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/httpserver"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
@@ -275,7 +276,12 @@ func TestServeSendsAndPlans(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, []string{"serve", "--roles", "all"}, io.Discard, &logs) }()
-	defer func() { cancel(); <-done }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
 	addr := ""
 	for deadline := time.Now().Add(5 * time.Second); addr == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		for _, line := range strings.Split(logs.String(), "\n") {

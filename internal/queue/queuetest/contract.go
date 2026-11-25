@@ -639,5 +639,7 @@ func testDepth(t *testing.T, d queue.Driver) {
 	close(release)
 	eventually(t, 2*time.Second, func() bool { return depth() == 1 }, "settled jobs leave the depth")
 	cancel()
-	<-done
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
