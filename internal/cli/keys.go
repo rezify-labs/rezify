@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 
 	"github.com/rezify-labs/rezify/internal/config"
@@ -53,12 +54,9 @@ func rotateKeys(ctx context.Context, stdout io.Writer) error {
 	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d credential(s) to master key version %d\n", n, cfg.MasterKeys.Current()); werr != nil {
 		return werr
 	}
-	if err != nil {
-		return err
-	}
-	m, err := tlsserve.NewDBCache(st, cfg.MasterKeys).Rotate(ctx)
+	m, terr := tlsserve.NewDBCache(st, cfg.MasterKeys, slog.New(slog.DiscardHandler)).Rotate(ctx, "cli")
 	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d TLS cache entr(ies)\n", m); werr != nil {
 		return werr
 	}
-	return err
+	return errors.Join(err, terr)
 }

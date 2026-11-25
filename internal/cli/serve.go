@@ -79,6 +79,13 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("listen on REZIFY_HTTP_ADDR: %w", err)
 	}
+	// "localhost" is resolved by the system; check what was actually bound.
+	if cfg.TLS.Mode == config.TLSOff && !cfg.TLS.BehindProxy {
+		if a, ok := ln.Addr().(*net.TCPAddr); !ok || !a.IP.IsLoopback() {
+			_ = ln.Close()
+			return errors.New("REZIFY_HTTP_ADDR resolved to a non-loopback address without TLS")
+		}
+	}
 	srv := httpserver.New(opts)
 	srv.TLSConfig = tlsCfg
 	log.Info("tls", "mode", cfg.TLS.Mode, "behind_proxy", cfg.TLS.BehindProxy)
@@ -129,7 +136,7 @@ func tlsConfig(cfg config.Config, st *store.Store, log *slog.Logger) (*tls.Confi
 		}
 		return tlsserve.ACMEConfig(tlsserve.ACMEOptions{
 			Domains: cfg.TLS.Domains, Email: cfg.TLS.ACMEEmail, DirectoryURL: cfg.TLS.ACMEDirectory,
-			Cache: tlsserve.NewDBCache(st, cfg.MasterKeys),
+			Cache: tlsserve.NewDBCache(st, cfg.MasterKeys, log),
 		})
 	default:
 		return nil, nil
