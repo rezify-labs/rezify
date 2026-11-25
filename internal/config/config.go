@@ -23,6 +23,7 @@ type Config struct {
 	LogLevel        slog.Level
 	QueueDriver     QueueDriver
 	RedisURL        string
+	DatabaseURL     string // optional until the API needs it; `rezify migrate` requires it
 	ShutdownTimeout time.Duration
 }
 
@@ -63,6 +64,13 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.QueueDriver == QueueRedis && c.RedisURL == "" {
 		errs = append(errs, errors.New("REZIFY_REDIS_URL is required when REZIFY_QUEUE_DRIVER is redis"))
+	}
+	c.DatabaseURL = getenv("REZIFY_DATABASE_URL")
+	if c.DatabaseURL != "" {
+		u, err := url.Parse(c.DatabaseURL)
+		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+			errs = append(errs, errors.New("REZIFY_DATABASE_URL must be a postgres:// or postgresql:// URL"))
+		}
 	}
 	if v := getenv("REZIFY_SHUTDOWN_TIMEOUT"); v != "" {
 		d, err := time.ParseDuration(v)

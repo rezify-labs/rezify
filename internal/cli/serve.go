@@ -15,7 +15,9 @@ import (
 
 	"github.com/rezify-labs/rezify/internal/buildinfo"
 	"github.com/rezify-labs/rezify/internal/config"
+	"github.com/rezify-labs/rezify/internal/health"
 	"github.com/rezify-labs/rezify/internal/httpserver"
+	"github.com/rezify-labs/rezify/internal/store"
 )
 
 func serve(ctx context.Context, args []string, stderr io.Writer) error {
@@ -45,11 +47,21 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		return errors.New("this build can only run the api role")
 	}
 
+	var checks []health.Check
+	if cfg.DatabaseURL != "" {
+		st, err := store.Open(ctx, cfg.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		checks = append(checks, health.Check{Name: "database", Run: st.Ping})
+	}
+
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen on REZIFY_HTTP_ADDR: %w", err)
 	}
-	srv := httpserver.New(httpserver.Options{Addr: cfg.HTTPAddr, Logger: log})
+	srv := httpserver.New(httpserver.Options{Addr: cfg.HTTPAddr, Logger: log, Checks: checks})
 	return runServer(ctx, srv, ln, cfg.ShutdownTimeout, log)
 }
 
