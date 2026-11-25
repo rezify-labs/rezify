@@ -107,3 +107,20 @@ SELECT id, kind FROM environments WHERE id = ANY(@ids::uuid[]);
 
 -- name: ListAuditByTarget :many
 SELECT * FROM audit_log WHERE target = $1 ORDER BY at, id LIMIT 100;
+
+-- name: GetTLSCache :one
+SELECT sealed FROM tls_cache WHERE name = $1;
+
+-- name: PutTLSCache :exec
+INSERT INTO tls_cache (name, sealed, key_version) VALUES ($1, $2, $3)
+ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, key_version = EXCLUDED.key_version, updated_at = now();
+
+-- name: DeleteTLSCache :exec
+DELETE FROM tls_cache WHERE name = $1;
+
+-- name: ListTLSCacheNeedingRewrap :many
+SELECT name, sealed FROM tls_cache WHERE key_version <> @current_version::integer ORDER BY name;
+
+-- name: RewrapTLSCache :execrows
+UPDATE tls_cache SET sealed = $2, key_version = $3, updated_at = now()
+WHERE name = $1 AND sealed = @old_sealed::bytea;

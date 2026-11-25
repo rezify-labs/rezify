@@ -14,6 +14,7 @@ Open source, self-hosted notification platform: push, in-app, email, SMS and cha
 | `docs/specs/2026-11-25-rezify-core-design.md` | **Core design: read this first.** Tenancy, pipeline, data model, scalability, security, roadmap |
 | `docs/specs/` | One design spec per sub-project (core, dashboard, SDKs, ...) |
 | `docs/plans/` | Implementation plans, one per phase |
+| `docs/TOPICS.md` | **Documentation register:** every user-facing feature, where it lives, its settings and decisions. Update it in the same PR as the change |
 | `brand/` | Logo source (SVG) and exported PNGs |
 | `LICENSE` | AGPL-3.0 (server). Each SDK directory carries its own Apache-2.0 `LICENSE` |
 | `.private/` | Owner's private notes. Gitignored, never commit or quote it in public files |
@@ -53,3 +54,4 @@ Everything for this project lives inside this folder. There is no need to search
 - Secrets never appear in logs, errors, metrics or API responses. Error messages do not reveal whether an id exists.
 - PostgreSQL: migrations run as the owner role; Rezify runs as `rezify_runtime`, which owns nothing. Every new table needs its GRANT in the same migration, and env-scoped tables need forced RLS; tests enforce both.
 - Keep comments short and only for the "why".
+- Every change that adds or alters behaviour updates `docs/TOPICS.md` (topic, status, code paths, settings, decisions), so future documentation never needs a codebase audit.

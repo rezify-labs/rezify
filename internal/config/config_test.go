@@ -20,7 +20,7 @@ func TestDefaultsWithMemoryDriver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.HTTPAddr != ":8080" || c.LogLevel != slog.LevelInfo || c.QueueDriver != QueueMemory || c.ShutdownTimeout != 30*time.Second {
+	if c.HTTPAddr != "127.0.0.1:8080" || c.LogLevel != slog.LevelInfo || c.QueueDriver != QueueMemory || c.ShutdownTimeout != 30*time.Second {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 }
@@ -111,6 +111,45 @@ func TestMasterKeys(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), key[:20]) {
 			t.Errorf("%s: error leaks key material: %v", name, err)
+		}
+	}
+}
+
+func TestTLSModes(t *testing.T) {
+	key := secrets.GenerateKey()
+	base := func(extra map[string]string) map[string]string {
+		m := map[string]string{"REZIFY_QUEUE_DRIVER": "memory"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	ok := map[string]map[string]string{
+		"default loopback":      {},
+		"public behind a proxy": {"REZIFY_HTTP_ADDR": ":8080", "REZIFY_TLS_BEHIND_PROXY": "true"},
+		"file":                  {"REZIFY_HTTP_ADDR": ":443", "REZIFY_TLS_MODE": "file", "REZIFY_TLS_CERT_FILE": "c", "REZIFY_TLS_KEY_FILE": "k"},
+		"acme":                  {"REZIFY_HTTP_ADDR": ":443", "REZIFY_TLS_MODE": "acme", "REZIFY_TLS_DOMAINS": "push.example.com", "REZIFY_TLS_ACME_ACCEPT_TOS": "true", "REZIFY_DATABASE_URL": "postgres://u@h/d", "REZIFY_MASTER_KEYS": "1:" + key},
+		"ipv6 loopback":         {"REZIFY_HTTP_ADDR": "[::1]:8080"},
+		"localhost":             {"REZIFY_HTTP_ADDR": "localhost:8080"},
+	}
+	for name, e := range ok {
+		if _, err := Load(env(base(e))); err != nil {
+			t.Errorf("%s rejected: %v", name, err)
+		}
+	}
+	bad := map[string]map[string]string{
+		"plain on all interfaces":   {"REZIFY_HTTP_ADDR": ":8080"},
+		"plain on a public ip":      {"REZIFY_HTTP_ADDR": "203.0.113.5:8080"},
+		"file without key":          {"REZIFY_TLS_MODE": "file", "REZIFY_TLS_CERT_FILE": "c"},
+		"acme without tos":          {"REZIFY_TLS_MODE": "acme", "REZIFY_TLS_DOMAINS": "a.example", "REZIFY_DATABASE_URL": "postgres://u@h/d", "REZIFY_MASTER_KEYS": "1:" + key},
+		"acme without database":     {"REZIFY_TLS_MODE": "acme", "REZIFY_TLS_DOMAINS": "a.example", "REZIFY_TLS_ACME_ACCEPT_TOS": "true"},
+		"acme wildcard":             {"REZIFY_TLS_MODE": "acme", "REZIFY_TLS_DOMAINS": "*.example.com", "REZIFY_TLS_ACME_ACCEPT_TOS": "true", "REZIFY_DATABASE_URL": "postgres://u@h/d", "REZIFY_MASTER_KEYS": "1:" + key},
+		"acme plain-http directory": {"REZIFY_TLS_MODE": "acme", "REZIFY_TLS_DOMAINS": "a.example", "REZIFY_TLS_ACME_ACCEPT_TOS": "true", "REZIFY_DATABASE_URL": "postgres://u@h/d", "REZIFY_MASTER_KEYS": "1:" + key, "REZIFY_TLS_ACME_DIRECTORY": "http://ca.local/dir"},
+		"unknown mode":              {"REZIFY_TLS_MODE": "ssl"},
+	}
+	for name, e := range bad {
+		if _, err := Load(env(base(e))); err == nil {
+			t.Errorf("%s accepted", name)
 		}
 	}
 }
