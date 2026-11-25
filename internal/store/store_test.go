@@ -22,7 +22,8 @@ import (
 const postgresImage = "postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
 
 var (
-	appURL   string // a regular role, as production must use
+	appURL   string // the runtime role, as production must use
+	ownerURL string // the role that owns the tables and runs migrations
 	superURL string // the container's superuser
 	st       *Store
 )
@@ -48,20 +49,30 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	for _, q := range []string{
-		`CREATE ROLE rezify LOGIN PASSWORD 'rezify' NOSUPERUSER NOBYPASSRLS`,
-		`CREATE DATABASE rezify OWNER rezify`,
+		`CREATE ROLE rezify_owner LOGIN PASSWORD 'owner' NOSUPERUSER NOBYPASSRLS`,
+		`CREATE ROLE rezify_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS`,
+		`CREATE ROLE rezify LOGIN PASSWORD 'rezify' NOSUPERUSER NOBYPASSRLS IN ROLE rezify_runtime`,
+		`CREATE DATABASE rezify OWNER rezify_owner`,
 	} {
 		if _, err := admin.Exec(ctx, q); err != nil {
 			panic(err)
 		}
 	}
 	_ = admin.Close(ctx)
-	appURL = strings.Replace(strings.Replace(superURL, "postgres:postgres@", "rezify:rezify@", 1), "/postgres?", "/rezify?", 1)
-	st, err = Open(ctx, appURL)
+	dbURL := func(cred string) string {
+		return strings.Replace(strings.Replace(superURL, "postgres:postgres@", cred+"@", 1), "/postgres?", "/rezify?", 1)
+	}
+	appURL, ownerURL = dbURL("rezify:rezify"), dbURL("rezify_owner:owner")
+	owner, err := OpenMigrator(ctx, ownerURL)
 	if err != nil {
 		panic(err)
 	}
-	if err := st.Migrate(ctx); err != nil {
+	if err := owner.Migrate(ctx); err != nil {
+		panic(err)
+	}
+	owner.Close()
+	st, err = Open(ctx, appURL)
+	if err != nil {
 		panic(err)
 	}
 	code := m.Run()
@@ -129,8 +140,74 @@ func TestOpenErrorDoesNotEchoURL(t *testing.T) {
 
 func TestMigrateIsIdempotent(t *testing.T) {
 	needDB(t)
-	if err := st.Migrate(context.Background()); err != nil {
+	owner, err := OpenMigrator(context.Background(), ownerURL)
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer owner.Close()
+	if err := owner.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefusesTableOwner(t *testing.T) {
+	needDB(t)
+	if _, err := Open(context.Background(), ownerURL); !errors.Is(err, ErrOwnerRole) {
+		t.Fatalf("Open as the table owner: err = %v, want ErrOwnerRole", err)
+	}
+}
+
+// Everything the security review showed an owner-role app could do must fail for the
+// runtime role (as it would for an attacker with SQL injection).
+func TestRuntimeRoleCannotWeakenProtections(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		`ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_update_delete`,
+		`ALTER TABLE subscribers NO FORCE ROW LEVEL SECURITY`,
+		`ALTER TABLE provider_credentials DISABLE ROW LEVEL SECURITY`,
+		`DROP POLICY env_isolation ON devices`,
+		`CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$`,
+		`UPDATE audit_log SET action = 'tampered'`,
+		`DELETE FROM audit_log`,
+		`TRUNCATE audit_log`,
+	} {
+		if _, err := st.pool.Exec(ctx, stmt); err == nil {
+			t.Errorf("runtime role ran %q", stmt)
+		}
+	}
+}
+
+// Every table must be usable by the runtime role, so a migration that forgets its
+// GRANT fails here rather than in production.
+func TestRuntimeRoleIsGrantedEveryTable(t *testing.T) {
+	needDB(t)
+	rows, err := st.pool.Query(context.Background(), `
+		SELECT c.relname, has_table_privilege('rezify_runtime', c.oid, 'SELECT'),
+		       has_table_privilege('rezify_runtime', c.oid, 'UPDATE')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname <> 'goose_db_version'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var name string
+		var sel, upd bool
+		if err := rows.Scan(&name, &sel, &upd); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		if !sel {
+			t.Errorf("rezify_runtime cannot read %s; grant it in the migration that creates it", name)
+		}
+		if name == "audit_log" && upd {
+			t.Error("rezify_runtime may UPDATE audit_log")
+		}
+	}
+	if n < 8 {
+		t.Fatalf("only %d tables found", n)
 	}
 }
 
@@ -330,13 +407,20 @@ func TestAuditLogIsAppendOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The trigger is a backstop for the owner role too (the runtime role has no UPDATE,
+	// DELETE or TRUNCATE rights at all; see TestRuntimeRoleCannotWeakenProtections).
+	owner, err := pgx.Connect(ctx, ownerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close(ctx) }()
 	for _, stmt := range []string{
 		`UPDATE audit_log SET action = 'tampered' WHERE id = '` + id.String() + `'`,
 		`DELETE FROM audit_log WHERE id = '` + id.String() + `'`,
 		`TRUNCATE audit_log`,
 	} {
-		if _, err := st.pool.Exec(ctx, stmt); err == nil || !strings.Contains(err.Error(), "append-only") {
-			t.Errorf("%q: err = %v, want the append-only guard", stmt, err)
+		if _, err := owner.Exec(ctx, stmt); err == nil || !strings.Contains(err.Error(), "append-only") {
+			t.Errorf("%q as owner: err = %v, want the append-only guard", stmt, err)
 		}
 	}
 }

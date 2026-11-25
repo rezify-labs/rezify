@@ -56,21 +56,29 @@ func start(ctx context.Context) (*store.Store, error) {
 		return nil, err
 	}
 	defer func() { _ = admin.Close(ctx) }()
-	// Production must use a regular role; so do the tests, or RLS would be skipped.
+	// The same role split as production: an owner that migrates, a runtime role that owns nothing.
 	for _, q := range []string{
-		`CREATE ROLE rezify LOGIN PASSWORD 'rezify' NOSUPERUSER NOBYPASSRLS`,
-		`CREATE DATABASE rezify OWNER rezify`,
+		`CREATE ROLE rezify_owner LOGIN PASSWORD 'owner' NOSUPERUSER NOBYPASSRLS`,
+		`CREATE ROLE rezify_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS`,
+		`CREATE ROLE rezify LOGIN PASSWORD 'rezify' NOSUPERUSER NOBYPASSRLS IN ROLE rezify_runtime`,
+		`CREATE DATABASE rezify OWNER rezify_owner`,
 	} {
 		if _, err := admin.Exec(ctx, q); err != nil {
 			return nil, err
 		}
 	}
-	appURL := strings.Replace(strings.Replace(superURL, "postgres:postgres@", "rezify:rezify@", 1), "/postgres?", "/rezify?", 1)
-	st, err := store.Open(ctx, appURL)
+	dbURL := func(cred string) string {
+		return strings.Replace(strings.Replace(superURL, "postgres:postgres@", cred+"@", 1), "/postgres?", "/rezify?", 1)
+	}
+	owner, err := store.OpenMigrator(ctx, dbURL("rezify_owner:owner"))
 	if err != nil {
 		return nil, err
 	}
-	return st, st.Migrate(ctx)
+	defer owner.Close()
+	if err := owner.Migrate(ctx); err != nil {
+		return nil, err
+	}
+	return store.Open(ctx, dbURL("rezify:rezify"))
 }
 
 // NewEnvs creates one app with a development and a production environment.

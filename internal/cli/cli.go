@@ -14,7 +14,7 @@ const usage = `Usage: rezify <command> [flags]
 
 Commands:
   serve     Run Rezify roles (flag: --roles, default all)
-  migrate   Apply database migrations (needs REZIFY_DATABASE_URL)
+  migrate   Apply database migrations (needs REZIFY_MIGRATION_DATABASE_URL, the owner role)
   keys      Master keys: "keys generate" prints a new key, "keys rotate" re-wraps
             stored credentials under the current key
   version   Print the build version

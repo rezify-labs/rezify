@@ -65,9 +65,9 @@ func TestServeNeedsAPIRole(t *testing.T) {
 
 func TestMigrateNeedsDatabaseURL(t *testing.T) {
 	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
-	t.Setenv("REZIFY_DATABASE_URL", "")
+	t.Setenv("REZIFY_MIGRATION_DATABASE_URL", "")
 	err := Run(context.Background(), []string{"migrate"}, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "REZIFY_DATABASE_URL") {
+	if err == nil || !strings.Contains(err.Error(), "REZIFY_MIGRATION_DATABASE_URL") {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -26,16 +26,29 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// ErrUnsafeRole means the database role would bypass row-level security.
-var ErrUnsafeRole = errors.New("store: the database role is a superuser or has BYPASSRLS, which skips row-level security; connect as a regular role")
+// Errors for roles Rezify refuses to run as.
+var (
+	ErrUnsafeRole = errors.New("store: the database role is a superuser or has BYPASSRLS, which skips row-level security; connect as the runtime role")
+	ErrOwnerRole  = errors.New("store: the database role owns Rezify's tables, so it could disable row-level security and the audit trigger; connect as the runtime role and use the owner only for migrations")
+)
 
 // Store owns the connection pool.
 type Store struct {
 	pool *pgxpool.Pool
 }
 
-// Open connects and refuses roles that would bypass row-level security.
+// Open connects as the runtime role. It refuses superusers, BYPASSRLS roles and any
+// role that owns (or inherits ownership of) Rezify's tables.
 func Open(ctx context.Context, url string) (*Store, error) {
+	return open(ctx, url, true)
+}
+
+// OpenMigrator connects as the owner role, for Migrate only. Never serve traffic with it.
+func OpenMigrator(ctx context.Context, url string) (*Store, error) {
+	return open(ctx, url, false)
+}
+
+func open(ctx context.Context, url string, runtime bool) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("store: REZIFY_DATABASE_URL is not a valid PostgreSQL URL") // the URL may hold a password
@@ -44,21 +57,31 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: connect: %w", err)
 	}
-	if err := checkRole(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
+	if runtime {
+		if err := checkRuntimeRole(ctx, pool); err != nil {
+			pool.Close()
+			return nil, err
+		}
 	}
 	return &Store{pool: pool}, nil
 }
 
-func checkRole(ctx context.Context, pool *pgxpool.Pool) error {
-	var super, bypass bool
-	err := pool.QueryRow(ctx, `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&super, &bypass)
+func checkRuntimeRole(ctx context.Context, pool *pgxpool.Pool) error {
+	var super, bypass, owns bool
+	err := pool.QueryRow(ctx, `
+		SELECT r.rolsuper, r.rolbypassrls,
+		       EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		               WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+		                 AND pg_has_role(current_user, c.relowner, 'USAGE'))
+		FROM pg_roles r WHERE r.rolname = current_user`).Scan(&super, &bypass, &owns)
 	if err != nil {
 		return fmt.Errorf("store: check role: %w", err)
 	}
-	if super || bypass {
+	switch {
+	case super || bypass:
 		return ErrUnsafeRole
+	case owns:
+		return ErrOwnerRole
 	}
 	return nil
 }
