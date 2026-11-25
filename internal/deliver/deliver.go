@@ -4,22 +4,25 @@
 // For each job it checks the notification is still deliverable, reads the tokens the
 // job may use (active devices still owned by the subscriber the job names, so a phone
 // that changed hands never gets the previous user's message), deduplicates per device,
-// sends with bounded concurrency, deactivates tokens the provider says are gone, queues
-// devices to retry as a new job with a delay, and records every final outcome in one
-// statement.
+// sends with bounded concurrency, deactivates tokens the provider says are gone, records
+// every final outcome in one statement, and queues devices to retry as a new job with a
+// delay. A device is never dropped: one that could not be sent is either retried or
+// recorded as failed.
 package deliver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/pipeline"
@@ -42,10 +45,11 @@ type Options struct {
 	Concurrency     int           // 8 jobs at once per provider
 	SendConcurrency int           // 32 sends at once per job
 	Visibility      time.Duration // 5m per job
+	SendMargin      time.Duration // 30s: no new send starts this close to the job's deadline
 	MaxAttempts     int           // 5 sends per device before giving up
 	InFlight        time.Duration // 2m: how long a claimed device waits for its send
 	DedupeFor       time.Duration // 24h: how long a sent device is remembered
-	SenderTTL       time.Duration // 1m: how long a credential's sender is reused
+	SenderTTL       time.Duration // 1m: how often a credential is checked for changes
 	Backoff         func(attempt int) time.Duration
 }
 
@@ -62,6 +66,7 @@ func (o *Options) defaults() {
 		}
 	}
 	set(&o.Visibility, 5*time.Minute)
+	set(&o.SendMargin, 30*time.Second)
 	set(&o.InFlight, 2*time.Minute)
 	set(&o.DedupeFor, 24*time.Hour)
 	set(&o.SenderTTL, time.Minute)
@@ -102,18 +107,24 @@ func Handler(o Options) queue.Handler {
 
 type worker struct {
 	o       Options
+	loads   singleflight.Group
 	mu      sync.Mutex
 	senders map[string]cachedSender // env/provider
-	warned  atomic.Int64            // unix seconds of the last missing-credential warning
+	warned  map[uuid.UUID]time.Time // last missing-credential warning per environment
 }
 
+// cachedSender keeps a sender, and its access token, for as long as its credential is
+// unchanged; the credential is re-read every SenderTTL and compared by hash.
 type cachedSender struct {
 	s       provider.Sender
+	sum     [32]byte
 	missing bool
-	until   time.Time
+	checked time.Time
 }
 
-func newWorker(o Options) *worker { return &worker{o: o, senders: map[string]cachedSender{}} }
+func newWorker(o Options) *worker {
+	return &worker{o: o, senders: map[string]cachedSender{}, warned: map[uuid.UUID]time.Time{}}
+}
 
 // sender returns the env's sender for a provider, or nil when no credential is stored.
 func (w *worker) sender(ctx context.Context, env uuid.UUID, name string) (provider.Sender, error) {
@@ -121,33 +132,43 @@ func (w *worker) sender(ctx context.Context, env uuid.UUID, name string) (provid
 	w.mu.Lock()
 	c, ok := w.senders[k]
 	w.mu.Unlock()
-	if ok && time.Now().Before(c.until) {
+	if ok && time.Since(c.checked) < w.o.SenderTTL {
 		return c.s, nil
 	}
-	cred, err := credentials.New(w.o.Store, w.o.Keys).Load(ctx, env, name)
-	c = cachedSender{until: time.Now().Add(w.o.SenderTTL)}
-	switch {
-	case errors.Is(err, credentials.ErrNotFound):
-		c.missing = true
-	case err != nil:
-		return nil, err
-	default:
-		if c.s, err = w.o.Factories[name](cred); err != nil {
+	v, err, _ := w.loads.Do(k, func() (any, error) {
+		cred, err := credentials.New(w.o.Store, w.o.Keys).Load(ctx, env, name)
+		next := cachedSender{checked: time.Now()}
+		switch {
+		case errors.Is(err, credentials.ErrNotFound):
+			next.missing = true
+		case err != nil:
 			return nil, err
+		default:
+			next.sum = sha256.Sum256(cred)
+			if ok && !c.missing && c.sum == next.sum {
+				next.s = c.s // unchanged: keep the sender and its cached access token
+			} else if next.s, err = w.o.Factories[name](cred); err != nil {
+				return nil, err
+			}
 		}
+		w.mu.Lock()
+		w.senders[k] = next
+		w.mu.Unlock()
+		return next.s, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	w.mu.Lock()
-	w.senders[k] = c
-	w.mu.Unlock()
-	return c.s, nil
+	s, _ := v.(provider.Sender)
+	return s, nil
 }
 
-// outcome is one device's final result.
-type outcome struct {
-	d       pipeline.DeliveryDevice
-	status  string // sent, invalid, failed
-	class   string // for failed
-	message string
+// Outcome is one device's final result.
+type Outcome struct {
+	Device  pipeline.DeliveryDevice
+	Status  string // sent, invalid, failed
+	Class   string // why it failed
+	Message string // the provider's message id, when sent
 }
 
 func (w *worker) handle(ctx context.Context, job queue.Job) error {
@@ -205,55 +226,80 @@ func (w *worker) handle(ctx context.Context, job queue.Job) error {
 	if err != nil {
 		return err
 	}
-	var outcomes []outcome
+	var outcomes []Outcome
 	var retry []pipeline.DeliveryDevice
 	var wait time.Duration
 	if s == nil {
-		if now := time.Now().Unix(); w.warned.Load()+60 <= now && w.warned.Swap(now)+60 <= now {
-			log.Warn("deliver: no credential for this provider; failing its deliveries")
-		}
+		w.warnMissing(log, j.EnvID)
 		for _, d := range devices {
-			outcomes = append(outcomes, outcome{d: d, status: "failed", class: "no_credential"})
+			outcomes = append(outcomes, Outcome{Device: d, Status: "failed", Class: "no_credential"})
 		}
 	} else {
-		outcomes, retry, wait = w.send(ctx, log, j, n, content, s, devices, targets)
+		owner := j.Owner
+		if owner == "" {
+			owner = job.ID
+		}
+		if owner == "" {
+			owner = uuid.NewString()
+		}
+		j.Owner = owner // retries inherit it
+		outcomes, retry, wait = w.send(ctx, log, j, n, content, s, owner, devices, targets)
 	}
 
+	next := j.Attempt + 1
+	if len(retry) > 0 && next >= w.o.MaxAttempts {
+		for _, d := range retry {
+			outcomes = append(outcomes, Outcome{Device: d, Status: "failed", Class: "retry_exhausted"})
+		}
+		retry = nil
+	}
+	// Outcomes first: the sends have happened, and if queueing the retry fails the job
+	// is delivered again, finds these devices confirmed, and would never record them.
+	w.record(ctx, log, j, outcomes)
 	if len(retry) > 0 {
-		next := j.Attempt + 1
-		if next >= w.o.MaxAttempts {
-			for _, d := range retry {
-				outcomes = append(outcomes, outcome{d: d, status: "failed", class: "retry_exhausted"})
-			}
-		} else {
-			r := j
-			r.Devices, r.Attempt = retry, next
-			delay := max(wait, w.o.Backoff(next))
-			payload, _ := json.Marshal(r)
-			if _, err := w.o.Queue.Enqueue(ctx, queue.Message{
-				Queue: job.Queue, Lane: job.Lane, Kind: pipeline.KindDeliver, Payload: payload, Delay: delay,
-			}); err != nil {
-				return err // the whole job is retried; devices already sent are deduplicated
-			}
+		r := j
+		r.Devices, r.Attempt = retry, next
+		if err := pipeline.EnqueueDeliveryAfter(context.WithoutCancel(ctx), w.o.Queue, r, job.Lane, max(wait, w.o.Backoff(next))); err != nil {
+			return err // the whole job runs again; devices already done are deduplicated
 		}
 	}
-	w.record(ctx, log, j, outcomes)
 	return nil
 }
 
-// send sends to every device, at most SendConcurrency at once.
+func (w *worker) warnMissing(log *slog.Logger, env uuid.UUID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if time.Since(w.warned[env]) >= time.Minute {
+		w.warned[env] = time.Now()
+		log.Warn("deliver: no credential for this provider; failing its deliveries")
+	}
+}
+
+// send sends to every device, at most SendConcurrency at once. Devices it cannot start
+// before the job's deadline are returned for retry, unclaimed.
 func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.DeliveryJob, n db.Notification, content pipeline.Content,
-	s provider.Sender, devices []pipeline.DeliveryDevice, targets map[uuid.UUID]db.ListDeliveryTargetsRow,
-) ([]outcome, []pipeline.DeliveryDevice, time.Duration) {
+	s provider.Sender, owner string, devices []pipeline.DeliveryDevice, targets map[uuid.UUID]db.ListDeliveryTargetsRow,
+) ([]Outcome, []pipeline.DeliveryDevice, time.Duration) {
 	var mu sync.Mutex
-	var outcomes []outcome
+	var outcomes []Outcome
 	var retry []pipeline.DeliveryDevice
 	var wait time.Duration
+	credentialRefused := ""
 	sem := make(chan struct{}, w.o.SendConcurrency)
 	var wg sync.WaitGroup
-	for _, d := range devices {
+	bg := context.WithoutCancel(ctx) // dedupe updates must land even after the job's deadline
+	short := func() (context.Context, context.CancelFunc) { return context.WithTimeout(bg, 2*time.Second) }
+	for i, d := range devices {
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < w.o.SendMargin || ctx.Err() != nil {
+			mu.Lock()
+			retry = append(retry, devices[i:]...) // too late to start: not claimed, sent next time
+			mu.Unlock()
+			break
+		}
 		key := j.NotificationID.String() + ":" + d.ID.String()
-		claimed, err := w.o.Dedupe.Claim(ctx, key, w.o.InFlight)
+		cctx, cancel := short()
+		claimed, err := w.o.Dedupe.Claim(cctx, key, owner, w.o.InFlight)
+		cancel()
 		if err != nil {
 			mu.Lock()
 			retry = append(retry, d) // dedupe unavailable: try later rather than risk a duplicate
@@ -267,36 +313,64 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 		wg.Add(1)
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			t := targets[d.ID]
-			r := s.Send(ctx, provider.Target{Token: t.Token, Platform: t.Platform, Transactional: n.Lane == "transactional"}, content.For(d.Message))
-			o := outcome{d: d}
-			switch r.Class {
-			case provider.Sent:
-				o.status, o.message = "sent", r.MessageID
-			case provider.Invalid:
-				o.status = "invalid"
-				w.deactivate(ctx, log, j.EnvID, d.ID, t.Token)
-			case provider.Retryable:
-				_ = w.o.Dedupe.Release(ctx, key)
+			o := Outcome{Device: d}
+			r, panicked := sendOne(ctx, s, targets[d.ID], n.Lane == "transactional", content.For(d.Message))
+			switch {
+			case panicked:
+				o.Status, o.Class = "failed", "internal"
+			case r.Class == provider.Sent:
+				o.Status, o.Message = "sent", truncate(r.MessageID, 512)
+			case r.Class == provider.Invalid:
+				o.Status = "invalid"
+				w.deactivate(bg, log, j.EnvID, d.ID, targets[d.ID].Token)
+			case r.Class == provider.Retryable:
+				rctx, cancel := short()
+				_ = w.o.Dedupe.Release(rctx, key, owner) // if this fails, the claim lapses before the retry is due
+				cancel()
 				mu.Lock()
 				retry = append(retry, d)
 				wait = max(wait, r.RetryAfter)
 				mu.Unlock()
 				return
 			default:
-				o.status, o.class = "failed", r.Class.String()
+				o.Status, o.Class = "failed", r.Class.String()
 				if r.Class == provider.Credential {
-					log.Error("deliver: the provider refused this environment's credential", "detail", r.Detail)
+					mu.Lock()
+					credentialRefused = r.Detail
+					mu.Unlock()
 				}
 			}
-			_ = w.o.Dedupe.Confirm(ctx, key, w.o.DedupeFor)
+			cctx, cancel := short()
+			_ = w.o.Dedupe.Confirm(cctx, key, w.o.DedupeFor)
+			cancel()
 			mu.Lock()
 			outcomes = append(outcomes, o)
 			mu.Unlock()
 		}()
 	}
 	wg.Wait()
+	if credentialRefused != "" {
+		log.Error("deliver: the provider refused this environment's credential", "detail", credentialRefused)
+	}
 	return outcomes, retry, wait
+}
+
+// sendOne sends one message, turning a panic in a sender into a failed outcome rather
+// than a crash of every role in the process.
+func sendOne(ctx context.Context, s provider.Sender, t db.ListDeliveryTargetsRow, transactional bool, m pipeline.Message) (r provider.Result, panicked bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			r, panicked = provider.Result{Detail: fmt.Sprintf("sender panicked (%T)", v)}, true
+		}
+	}()
+	return s.Send(ctx, provider.Target{Token: t.Token, Platform: t.Platform, Transactional: transactional}, m), false
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 func (w *worker) deactivate(ctx context.Context, log *slog.Logger, env, id uuid.UUID, token string) {
@@ -310,22 +384,26 @@ func (w *worker) deactivate(ctx context.Context, log *slog.Logger, env, id uuid.
 // record writes every final outcome of a job in one statement. The sends have happened
 // by now, so a failure here is logged rather than retried: a retry would only be
 // deduplicated away, and must not send again.
-func (w *worker) record(ctx context.Context, log *slog.Logger, j pipeline.DeliveryJob, outs []outcome) {
-	if len(outs) == 0 {
-		return
-	}
-	p := db.InsertDeliveriesParams{EnvID: j.EnvID, NotificationID: j.NotificationID, Batch: int32(j.Seq), Provider: j.Provider} //nolint:gosec // batch numbers stay small
-	for _, o := range outs {
-		p.Ids = append(p.Ids, uuid.Must(uuid.NewV7()))
-		p.SubscriberIds = append(p.SubscriberIds, o.d.SubscriberID)
-		p.DeviceIds = append(p.DeviceIds, o.d.ID)
-		p.Statuses = append(p.Statuses, o.status)
-		p.ErrorClasses = append(p.ErrorClasses, o.class)
-		p.ProviderMessageIds = append(p.ProviderMessageIds, o.message)
-		p.Attempts = append(p.Attempts, int32(j.Attempt+1)) //nolint:gosec // small
-	}
-	bg := context.WithoutCancel(ctx)
-	if err := w.o.Store.InEnv(bg, j.EnvID, func(q *db.Queries) error { return q.InsertDeliveries(bg, p) }); err != nil {
+func (w *worker) record(ctx context.Context, log *slog.Logger, j pipeline.DeliveryJob, outs []Outcome) {
+	if err := Record(context.WithoutCancel(ctx), w.o.Store, j.EnvID, j.NotificationID, j.Seq, j.Provider, j.Attempt+1, outs); err != nil {
 		log.Error("deliver: could not record outcomes", "count", len(outs), "err", err)
 	}
+}
+
+// Record writes outcomes for one notification, batch and provider in one statement.
+func Record(ctx context.Context, st *store.Store, env, notification uuid.UUID, batch int, prov string, attempt int, outs []Outcome) error {
+	if len(outs) == 0 {
+		return nil
+	}
+	p := db.InsertDeliveriesParams{EnvID: env, NotificationID: notification, Batch: int32(batch), Provider: prov} //nolint:gosec // batch numbers stay small
+	for _, o := range outs {
+		p.Ids = append(p.Ids, uuid.Must(uuid.NewV7()))
+		p.SubscriberIds = append(p.SubscriberIds, o.Device.SubscriberID)
+		p.DeviceIds = append(p.DeviceIds, o.Device.ID)
+		p.Statuses = append(p.Statuses, o.Status)
+		p.ErrorClasses = append(p.ErrorClasses, o.Class)
+		p.ProviderMessageIds = append(p.ProviderMessageIds, o.Message)
+		p.Attempts = append(p.Attempts, int32(attempt)) //nolint:gosec // small
+	}
+	return st.InEnv(ctx, env, func(q *db.Queries) error { return q.InsertDeliveries(ctx, p) })
 }

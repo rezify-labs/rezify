@@ -145,6 +145,9 @@ type DeliveryJob struct {
 	// Attempt counts sends of these devices: 0 for the batch's job, then 1, 2, ... for
 	// the jobs the provider worker queues for devices whose send must be retried.
 	Attempt int `json:"attempt,omitempty"`
+	// Owner is the queue job that first claimed these devices; retries inherit it, so a
+	// retry can take back a claim its predecessor could not release.
+	Owner string `json:"owner,omitempty"`
 }
 
 // DeliveryDevice is one device and the key of the message it receives (Content.For).
@@ -174,12 +177,17 @@ func deliveryKey(j DeliveryJob) string {
 // EnqueueDelivery queues j. A job already pending with the same devices counts as
 // success.
 func EnqueueDelivery(ctx context.Context, q queue.Driver, j DeliveryJob, lane queue.Lane) error {
+	return EnqueueDeliveryAfter(ctx, q, j, lane, 0)
+}
+
+// EnqueueDeliveryAfter queues j to run after delay: the provider worker's retries.
+func EnqueueDeliveryAfter(ctx context.Context, q queue.Driver, j DeliveryJob, lane queue.Lane, delay time.Duration) error {
 	payload, err := json.Marshal(j)
 	if err != nil {
 		return err
 	}
 	_, err = q.Enqueue(ctx, queue.Message{
-		Queue: DeliveryQueue(j.Provider), Lane: lane, Kind: KindDeliver, Payload: payload, UniqueKey: deliveryKey(j),
+		Queue: DeliveryQueue(j.Provider), Lane: lane, Kind: KindDeliver, Payload: payload, UniqueKey: deliveryKey(j), Delay: delay,
 	})
 	if errors.Is(err, queue.ErrDuplicate) {
 		return nil

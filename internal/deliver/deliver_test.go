@@ -7,8 +7,11 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,11 +56,12 @@ func serviceAccount(t *testing.T, project string) []byte {
 }
 
 type fixture struct {
-	st   *store.Store
-	env  uuid.UUID
-	fake *fakeproviders.FCM
-	q    queue.Driver
-	o    Options
+	tokens *atomic.Int32
+	st     *store.Store
+	env    uuid.UUID
+	fake   *fakeproviders.FCM
+	q      queue.Driver
+	o      Options
 }
 
 // setup stores an FCM credential for a fresh environment, pointed at a fake FCM.
@@ -66,7 +70,14 @@ func setup(t *testing.T, project string, b fakeproviders.Behavior) fixture {
 	st := storetest.Get(t)
 	env, _ := storetest.NewEnvs(t, st)
 	fake := fakeproviders.NewFCM("demo-project", b)
-	srv := httptest.NewServer(fake.Handler())
+	tokens := &atomic.Int32{}
+	fh := fake.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			tokens.Add(1)
+		}
+		fh.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	if project != "" {
 		if err := credentials.New(st, keys).Save(context.Background(), env, "fcm", serviceAccount(t, project), "test", "test"); err != nil {
@@ -79,7 +90,7 @@ func setup(t *testing.T, project string, b fakeproviders.Behavior) fixture {
 		Factories: map[string]provider.Factory{"fcm": fcm.New(fcm.Options{Endpoint: srv.URL, TokenURL: srv.URL + "/token"})},
 		Backoff:   func(int) time.Duration { return time.Millisecond },
 	}
-	return fixture{st: st, env: env, fake: fake, q: q, o: o}
+	return fixture{st: st, env: env, fake: fake, q: q, o: o, tokens: tokens}
 }
 
 type device struct {
@@ -298,22 +309,33 @@ func TestRetriesThenGivesUp(t *testing.T) {
 func TestMemoryDeduper(t *testing.T) {
 	m := NewMemoryDeduper(100)
 	ctx := context.Background()
-	if ok, _ := m.Claim(ctx, "k", time.Hour); !ok {
+	if ok, _ := m.Claim(ctx, "k", "job-a", time.Hour); !ok {
 		t.Fatal("first claim refused")
 	}
-	if ok, _ := m.Claim(ctx, "k", time.Hour); ok {
-		t.Fatal("second claim allowed while the first is in flight")
+	if ok, _ := m.Claim(ctx, "k", "job-b", time.Hour); ok {
+		t.Fatal("another job claimed a device in flight")
 	}
-	_ = m.Release(ctx, "k")
-	if ok, _ := m.Claim(ctx, "k", time.Millisecond); !ok {
+	if ok, _ := m.Claim(ctx, "k", "job-a", time.Hour); !ok {
+		t.Fatal("the same job, delivered again, could not take its own claim back")
+	}
+	_ = m.Release(ctx, "k", "job-b") // not the owner: nothing happens
+	if ok, _ := m.Claim(ctx, "k", "job-b", time.Hour); ok {
+		t.Fatal("a release by a job that does not own the claim took effect")
+	}
+	_ = m.Release(ctx, "k", "job-a")
+	if ok, _ := m.Claim(ctx, "k", "job-b", time.Millisecond); !ok {
 		t.Fatal("claim after release refused")
 	}
 	time.Sleep(5 * time.Millisecond)
-	if ok, _ := m.Claim(ctx, "k", time.Hour); !ok {
+	if ok, _ := m.Claim(ctx, "k", "job-c", time.Hour); !ok {
 		t.Fatal("claim after the in-flight time lapsed refused")
 	}
+	_ = m.Confirm(ctx, "k", time.Hour)
+	if ok, _ := m.Claim(ctx, "k", "job-c", time.Hour); ok {
+		t.Fatal("a confirmed device was claimed again, even by the job that sent it")
+	}
 	for i := range 1000 {
-		_, _ = m.Claim(ctx, uuid.NewString()+string(rune(i)), time.Hour)
+		_, _ = m.Claim(ctx, uuid.NewString()+string(rune(i)), "j", time.Hour)
 	}
 	if len(m.keys) > 100 {
 		t.Fatalf("%d keys held, max 100", len(m.keys))
@@ -338,11 +360,134 @@ func TestPlannedNotificationIsDelivered(t *testing.T) {
 	}
 	drain(pipeline.QueuePlan, planner.Handler(planner.Options{Store: f.st, Queue: f.q, Log: quiet, BatchSize: 50, PauseBefore: 10 * time.Millisecond}))
 	drain(pipeline.QueueBatch, batchworker.Handler(batchworker.Options{Store: f.st, Queue: f.q, Log: quiet, ChunkSize: 20}))
+	f.o.SendMargin = 10 * time.Millisecond // each delivery below runs for at most 500ms
 	drain(pipeline.DeliveryQueue("fcm"), Handler(f.o))
 	if n := f.fake.Stats().Accepted.Load(); n != 119 {
 		t.Fatalf("FCM accepted %d, want 119 (120 devices, one unregistered)", n)
 	}
 	if c := f.counts(t, id); c["sent"] != 119 || c["invalid"] != 1 {
 		t.Fatalf("recorded %v", c)
+	}
+}
+
+// leakyDedupe cannot release claims, like Redis failing at the wrong moment.
+type leakyDedupe struct{ Deduper }
+
+func (leakyDedupe) Release(context.Context, string, string) error { return errors.New("redis down") }
+
+func consumeOne(t *testing.T, q queue.Driver) queue.Job {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var got queue.Job
+	_ = q.Consume(ctx, queue.ConsumeOptions{Queue: pipeline.DeliveryQueue("fcm")}, func(_ context.Context, j queue.Job) error {
+		got = j
+		cancel()
+		return nil
+	})
+	if got.Payload == nil {
+		t.Fatal("no retry job was queued")
+	}
+	return got
+}
+
+// The review's lost-device case: a send to retry whose claim cannot be released must
+// still be sent by the retry, which inherits the claim's owner.
+func TestRetryTakesBackClaimsItsPredecessorKept(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{FailureRate: 1})
+	ds := f.devices(t, 3)
+	id, at := f.notification(t, "")
+	o := f.o
+	o.Dedupe = leakyDedupe{NewMemoryDeduper(100)}
+	first := job(t, id, at, f.env, ds, 0)
+	first.ID = "job-1"
+	if err := Handler(o)(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	retry := consumeOne(t, f.q)
+	healthy := setup(t, "demo-project", fakeproviders.Behavior{}) // the provider recovers
+	o.Factories = healthy.o.Factories
+	if err := Handler(o)(context.Background(), retry); err != nil {
+		t.Fatal(err)
+	}
+	if n := healthy.fake.Stats().Accepted.Load(); n != 3 {
+		t.Fatalf("after the provider recovered %d of 3 devices were sent; the rest were lost behind unreleased claims", n)
+	}
+}
+
+// Near its deadline a job starts no new send: the remaining devices go to a retry job,
+// unclaimed, and are sent from there.
+func TestJobNearItsDeadlineHandsDevicesOn(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	ds := f.devices(t, 4)
+	id, at := f.notification(t, "")
+	o := f.o
+	o.SendMargin = time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := Handler(o)(ctx, job(t, id, at, f.env, ds, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.fake.Stats().Accepted.Load(); n != 0 {
+		t.Fatalf("%d sends started inside the deadline margin", n)
+	}
+	retry := consumeOne(t, f.q)
+	if err := Handler(f.o)(context.Background(), retry); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.fake.Stats().Accepted.Load(); n != 4 {
+		t.Fatalf("the handed-on devices: %d of 4 sent", n)
+	}
+}
+
+// The access token outlives the credential check: re-reading an unchanged credential
+// keeps its sender, so tokens are not minted every minute.
+func TestUnchangedCredentialKeepsItsToken(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	f.o.SenderTTL = 20 * time.Millisecond
+	ds := f.devices(t, 3)
+	h := Handler(f.o)
+	for i := range 3 {
+		id, at := f.notification(t, "")
+		if err := h(context.Background(), job(t, id, at, f.env, ds[i:i+1], 0)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if n := f.tokens.Load(); n != 1 {
+		t.Fatalf("%d token requests across 3 credential checks, want 1", n)
+	}
+}
+
+// halfSender accepts one token and asks to retry the rest.
+type halfSender struct{ ok string }
+
+func (h halfSender) Send(_ context.Context, t provider.Target, _ pipeline.Message) provider.Result {
+	if t.Token == h.ok {
+		return provider.Result{Class: provider.Sent, MessageID: "m"}
+	}
+	return provider.Result{Class: provider.Retryable}
+}
+
+type noEnqueue struct{ queue.Driver }
+
+func (noEnqueue) Enqueue(context.Context, queue.Message) (string, error) {
+	return "", errors.New("redis down")
+}
+
+// Outcomes are recorded before the retry is queued: if queueing fails and the job runs
+// again, the devices already sent are deduplicated away and would never be recorded.
+func TestSentDevicesAreRecordedEvenIfTheRetryCannotBeQueued(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	ds := f.devices(t, 2)
+	id, at := f.notification(t, "")
+	o := f.o
+	o.Queue = noEnqueue{f.q}
+	o.Factories = map[string]provider.Factory{"fcm": func([]byte) (provider.Sender, error) { return halfSender{ok: ds[0].token}, nil }}
+	if err := Handler(o)(context.Background(), job(t, id, at, f.env, ds, 0)); err == nil {
+		t.Fatal("the job reported success although its retry could not be queued")
+	}
+	if c := f.counts(t, id); c["sent"] != 1 {
+		t.Fatalf("recorded %v, want the sent device", c)
 	}
 }
