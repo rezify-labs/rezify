@@ -1,0 +1,179 @@
+openapi: 3.1.0
+info:
+  title: rezify.v1
+  version: 0.1.0
+  description: "API documentation for rezify.v1"
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8080
+security:
+  - appKey: []
+components:
+  securitySchemes:
+    appKey:
+      type: apiKey
+      in: header
+      name: X-Rezify-App-Key
+      description: "Client SDK calls (ClientService, /v1/client/...) use the environment's public key (pk_live_... or pk_test_...) instead of a service key, plus X-Rezify-Subscriber-Id and X-Rezify-Subscriber-Hash for a logged-in user."
+  schemas:
+    google.protobuf.Any:
+      type: object
+      properties:
+        '@type':
+          type: string
+          description: A URL/resource name that uniquely identifies the type of the serialized message.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.rpc.Status:
+      type: object
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: The status code, which should be an enum value of google.rpc.Code.
+        message:
+          type: string
+          description: A developer-facing error message.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Any'
+          description: A list of messages that carry the error details.
+      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.ClientServiceDeactivateDeviceRequest:
+      type: object
+      properties:
+        provider:
+          title: provider
+          $ref: '#/components/schemas/rezify.v1.Provider'
+        token:
+          type: string
+          title: token
+      title: ClientServiceDeactivateDeviceRequest
+      additionalProperties: false
+    rezify.v1.ClientServiceDeactivateDeviceResponse:
+      type: object
+      title: ClientServiceDeactivateDeviceResponse
+      additionalProperties: false
+    rezify.v1.ClientServiceRegisterDeviceRequest:
+      type: object
+      properties:
+        platform:
+          title: platform
+          $ref: '#/components/schemas/rezify.v1.Platform'
+        provider:
+          title: provider
+          $ref: '#/components/schemas/rezify.v1.Provider'
+        token:
+          type: string
+          title: token
+          description: The push token from the provider. Never logged.
+        appVersion:
+          type: string
+          title: app_version
+        manufacturer:
+          type: string
+          title: manufacturer
+      title: ClientServiceRegisterDeviceRequest
+      additionalProperties: false
+    rezify.v1.ClientServiceRegisterDeviceResponse:
+      type: object
+      title: ClientServiceRegisterDeviceResponse
+      additionalProperties: false
+    rezify.v1.Platform:
+      type: string
+      title: Platform
+      enum:
+        - PLATFORM_UNSPECIFIED
+        - PLATFORM_ANDROID
+        - PLATFORM_IOS
+        - PLATFORM_WEB
+    rezify.v1.Provider:
+      type: string
+      title: Provider
+      enum:
+        - PROVIDER_UNSPECIFIED
+        - PROVIDER_FCM
+        - PROVIDER_APNS
+        - PROVIDER_WEBPUSH
+        - PROVIDER_HMS
+paths:
+  /v1/client/devices:
+    post:
+      tags:
+        - rezify.v1.ClientService
+      summary: RegisterDevice
+      description: |-
+        RegisterDevice records the app's push token. With a verified subscriber, the token
+         moves to that subscriber. Anonymously, a new token is recorded as anonymous, and a
+         token in use by a logged-in user is left with that user.
+      operationId: rezify.v1.ClientService.RegisterDevice
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.ClientServiceRegisterDeviceRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ClientServiceRegisterDeviceResponse'
+  /v1/client/devices:deactivate:
+    post:
+      tags:
+        - rezify.v1.ClientService
+      summary: DeactivateDevice
+      description: |-
+        DeactivateDevice stops sending to a token, for example when the user logs out. A
+         verified subscriber can deactivate only its own devices; an anonymous caller only
+         anonymous ones. The response is the same either way.
+      operationId: rezify.v1.ClientService.DeactivateDevice
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.ClientServiceDeactivateDeviceRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ClientServiceDeactivateDeviceResponse'
+tags:
+  - name: rezify.v1.ClientService
+    description: |-
+      ClientService is called by apps (client SDKs), not by backends. It does not take a
+       service key. Every call sends the environment's public key in the X-Rezify-App-Key
+       header (pk_live_... or pk_test_...).
+
+       A call made on behalf of a logged-in user also sends:
+       - X-Rezify-Subscriber-Id: the user's external id;
+       - X-Rezify-Subscriber-Hash: hex(HMAC-SHA256(identity verification secret, external id)),
+         computed by the developer's backend.
+       Production environments always require the hash. Without these headers the device is
+       anonymous.
+
+       Responses never reveal whether a subscriber, device or token exists.

@@ -67,6 +67,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		defer st.Close()
 		opts.Checks = append(opts.Checks, health.Check{Name: "database", Run: st.Ping})
+		if cfg.MasterKeys == nil {
+			log.Warn("REZIFY_MASTER_KEYS is not set; client SDK calls can only register anonymous devices")
+		}
 		limiter, closeLimiter, err := rateLimiter(cfg, log)
 		if err != nil {
 			return err
@@ -78,6 +81,13 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			AuthFailures: cfg.RateLimits.AuthFailures,
 			PerKey:       cfg.RateLimits.PerKey,
 			Proxies:      clientip.New(cfg.TrustedProxies),
+			IDVKeys:      cfg.MasterKeys,
+
+			ClientPerIP:        cfg.RateLimits.ClientPerIP,
+			ClientAuthFailures: cfg.RateLimits.ClientAuthFailures,
+			ClientPerEnv:       cfg.RateLimits.ClientPerEnv,
+			PerDevice:          cfg.RateLimits.PerDevice,
+			DeviceLimiter:      deviceLimiter(limiter),
 		})
 		if err != nil {
 			return err
@@ -175,6 +185,16 @@ func rateLimiter(cfg config.Config, log *slog.Logger) (ratelimit.Limiter, func()
 			}
 		},
 	}, func() { _ = rdb.Close() }, nil
+}
+
+// deviceLimiter gives per-device buckets their own memory, sharing Redis with limiter:
+// callers choose tokens, so in memory device buckets must not push out the address and
+// failed-login buckets. Redis expires keys itself and evicts nothing early.
+func deviceLimiter(limiter ratelimit.Limiter) ratelimit.Limiter {
+	if f, ok := limiter.(*ratelimit.Fallback); ok {
+		return &ratelimit.Fallback{Primary: f.Primary, Secondary: ratelimit.NewMemory(limiterKeys), Timeout: f.Timeout, OnErr: f.OnErr}
+	}
+	return ratelimit.NewMemory(limiterKeys)
 }
 
 // tlsConfig builds the TLS settings for the configured mode, or nil for plain HTTP.

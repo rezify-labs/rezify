@@ -21,9 +21,10 @@ import (
 const Image = "postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
 
 var (
-	once     sync.Once
-	shared   *store.Store
-	startErr error
+	once       sync.Once
+	shared     *store.Store
+	runtimeURL string
+	startErr   error
 )
 
 // Get returns the shared store, starting PostgreSQL on first use. It skips the test
@@ -78,7 +79,30 @@ func start(ctx context.Context) (*store.Store, error) {
 	if err := owner.Migrate(ctx); err != nil {
 		return nil, err
 	}
-	return store.Open(ctx, dbURL("rezify:rezify"))
+	runtimeURL = dbURL("rezify:rezify")
+	return store.Open(ctx, runtimeURL)
+}
+
+// URL returns the runtime role's connection URL, for tests that run the CLI.
+func URL(t testing.TB) string {
+	t.Helper()
+	Get(t)
+	return runtimeURL
+}
+
+// PublicKey returns an environment's public key.
+func PublicKey(t testing.TB, st *store.Store, env uuid.UUID) string {
+	t.Helper()
+	var pk string
+	err := st.Admin(context.Background(), func(q *db.Queries) error {
+		e, err := q.GetEnvironment(context.Background(), env)
+		pk = e.PublicKey
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pk
 }
 
 // NewEnvs creates one app with a development and a production environment.
@@ -92,7 +116,7 @@ func NewEnvs(t testing.TB, st *store.Store) (dev, prod uuid.UUID) {
 		}
 		for _, kind := range []string{"development", "production"} {
 			env, err := q.CreateEnvironment(ctx, db.CreateEnvironmentParams{
-				ID: uuid.Must(uuid.NewV7()), AppID: app.ID, Kind: kind, PublicKey: "pk_" + uuid.NewString(),
+				ID: uuid.Must(uuid.NewV7()), AppID: app.ID, Kind: kind, PublicKey: publicKey(kind),
 			})
 			if err != nil {
 				return err
@@ -109,6 +133,15 @@ func NewEnvs(t testing.TB, st *store.Store) (dev, prod uuid.UUID) {
 		t.Fatal(err)
 	}
 	return dev, prod
+}
+
+// publicKey makes a key with the real shape: pk_live_ for production, pk_test_ otherwise.
+func publicKey(kind string) string {
+	prefix := "pk_test_"
+	if kind == "production" {
+		prefix = "pk_live_"
+	}
+	return prefix + strings.ReplaceAll(uuid.NewString(), "-", "")
 }
 
 // NewService creates a service with a unique name.

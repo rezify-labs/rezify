@@ -21,6 +21,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/auth"
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
+	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/storetest"
 )
 
@@ -29,6 +30,7 @@ type fixture struct {
 	dev, prod uuid.UUID
 	authn     *auth.Authenticator
 	svc       uuid.UUID
+	st        *store.Store
 }
 
 func setup(t *testing.T) fixture { return setupWith(t, api.Options{}) }
@@ -49,7 +51,7 @@ func setupWith(t *testing.T, o api.Options) fixture {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	dev, prod := storetest.NewEnvs(t, st)
-	return fixture{url: srv.URL, dev: dev, prod: prod, authn: a, svc: storetest.NewService(t, st)}
+	return fixture{url: srv.URL, dev: dev, prod: prod, authn: a, svc: storetest.NewService(t, st), st: st}
 }
 
 func (f fixture) key(t *testing.T, env uuid.UUID, scopes ...string) string {
@@ -84,6 +86,7 @@ func (f fixture) subURL(env uuid.UUID, ext string) string {
 // Deny by default: a procedure added to the contract without a scope is unreachable.
 func TestEveryProcedureDeclaresAScope(t *testing.T) {
 	_ = rezifyv1.File_rezify_v1_subscribers_proto // registers the package's files
+	_ = rezifyv1.File_rezify_v1_client_proto
 	checked := 0
 	protoregistry.GlobalFiles.RangeFilesByPackage("rezify.v1", func(fd protoreflect.FileDescriptor) bool {
 		services := fd.Services()
@@ -93,8 +96,9 @@ func TestEveryProcedureDeclaresAScope(t *testing.T) {
 			for j := range methods.Len() {
 				checked++
 				proc := "/" + string(s.FullName()) + "/" + string(methods.Get(j).Name())
-				if _, ok := api.ScopeFor(proc); !ok {
-					t.Errorf("%s has no scope; it would be denied to every key", proc)
+				_, scoped := api.ScopeFor(proc)
+				if scoped == api.IsClientProcedure(proc) {
+					t.Errorf("%s must be either a server method with a scope or a client method, not both or neither", proc)
 				}
 			}
 		}

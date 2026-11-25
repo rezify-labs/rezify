@@ -185,7 +185,8 @@ func TestRateLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.RateLimits.PerIP.Valid() || !c.RateLimits.AuthFailures.Valid() || !c.RateLimits.PerKey.Valid() {
+	if !c.RateLimits.PerIP.Valid() || !c.RateLimits.AuthFailures.Valid() || !c.RateLimits.PerKey.Valid() || !c.RateLimits.PerDevice.Valid() ||
+		!c.RateLimits.ClientPerIP.Valid() || !c.RateLimits.ClientAuthFailures.Valid() || !c.RateLimits.ClientPerEnv.Valid() {
 		t.Fatalf("defaults leave a limit off: %+v", c.RateLimits)
 	}
 	c, err = Load(env(map[string]string{
@@ -193,11 +194,14 @@ func TestRateLimits(t *testing.T) {
 		"REZIFY_RATE_LIMIT_PER_IP":        "off",
 		"REZIFY_RATE_LIMIT_AUTH_FAILURES": " 0.5 , 10 ",
 		"REZIFY_RATE_LIMIT_PER_KEY":       "300,600",
+		"REZIFY_RATE_LIMIT_PER_DEVICE":    "1,3",
+
+		"REZIFY_RATE_LIMIT_CLIENT_PER_ENV": "50,500",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.RateLimits.PerIP.Valid() || c.RateLimits.AuthFailures.Rate != 0.5 || c.RateLimits.AuthFailures.Burst != 10 || c.RateLimits.PerKey.Rate != 300 || c.RateLimits.PerKey.Burst != 600 {
+	if c.RateLimits.PerIP.Valid() || c.RateLimits.AuthFailures.Rate != 0.5 || c.RateLimits.AuthFailures.Burst != 10 || c.RateLimits.PerKey.Rate != 300 || c.RateLimits.PerKey.Burst != 600 || c.RateLimits.PerDevice.Burst != 3 || c.RateLimits.ClientPerEnv.Burst != 500 {
 		t.Fatalf("parsed limits = %+v", c.RateLimits)
 	}
 	for _, bad := range []string{"100", "0,10", "10,0", "-1,5", "abc,5", "10,5.5", "NaN,5", "Inf,5", "1e9,5", "10,100000000", "1e-10,1", "200000,1", "0.001,87"} {

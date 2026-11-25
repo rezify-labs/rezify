@@ -35,6 +35,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_PER_IP` | `2000,4000` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_AUTH_FAILURES` | `2,20` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_KEY` | `1000,2000` | `RATE,BURST` or `off`. See 1.10 |
+| `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
+| `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 
 ### 1.2 Roles and process layout ✅ (api only) / 📋 (others)
 `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`). Only `api` runs today; the others log "not built yet". Code: `internal/cli/roles.go`, `serve.go`. Spec section 4.
@@ -56,7 +58,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   3. Run `rezify keys rotate`.
   4. Run it again and confirm it reports 0.
   5. Remove the old key.
-- **Code:** `internal/secrets`, `internal/credentials` (`Rotate`), `internal/tlsserve/acme.go` (`DBCache.Rotate`), `internal/cli/keys.go`.
+- **What `keys rotate` re-wraps:** provider credentials, the TLS cache and identity verification secrets.
+- **Code:** `internal/secrets`, `internal/credentials` (`Rotate`), `internal/tlsserve/acme.go` (`DBCache.Rotate`), `internal/idv` (`Rewrap`), `internal/cli/keys.go`.
 - **Docs:** `docs/operations/database-roles.md#master-key-rotation`.
 
 ### 1.5 Bootstrap without the dashboard ✅
@@ -64,6 +67,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - `rezify admin create-service NAME` creates a service.
 - `create-key SERVICE ENV SCOPES [EXPIRES_IN]` issues a key and shows it once.
 - `revoke-key ID` revokes a key.
+- `idv-secret ENV [GRACE]` issues an identity verification secret, shown once. The previous secret keeps working for the grace period. 🚧
+- `idv-required ENV true|false` relaxes verification, for development environments only. 🚧
 - All of these are audited. Code: `internal/cli/admin.go`.
 
 ### 1.6 TLS ✅
@@ -99,7 +104,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Files:** `.goreleaser.yaml`, `Dockerfile`, `.github/workflows/release.yml`.
 - **Verifying a release:** `SECURITY.md`.
 
-### 1.10 Rate limits and client addresses 🚧 (branch `feat/phase-1.5b-rate-limits`)
+### 1.10 Rate limits and client addresses ✅
 - **Three limits:**
   - per client address, before authentication;
   - failed authentications per address, charged only on failure and checked before the key is looked up;
@@ -143,8 +148,23 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Limits:** 1 MiB body, 15 s per call. NUL bytes are rejected.
 - Code: `internal/api/subscribers.go`.
 
-### 2.4 Client SDK access 📋 (1.5b)
-Public environment keys (`pk_live_` / `pk_test_`, already generated) plus identity verification (HMAC or JWT), with per-address and per-device rate limits on top of 1.10.
+### 2.4 Client SDK access 🚧 (branch `feat/phase-1.5b-client-api`)
+- **API:** `ClientService` (`POST /v1/client/devices`, `…/devices:deactivate`, or gRPC/Connect `rezify.v1.ClientService`).
+- **Headers:** `X-Rezify-App-Key` (public `pk_live_`/`pk_test_`), plus `X-Rezify-Subscriber-Id` and `X-Rezify-Subscriber-Hash` = hex HMAC-SHA256(secret, id). The hash is required in production.
+- **Device rules:**
+  - an anonymous caller cannot detach or deactivate a logged-in user's device;
+  - a verified login moves the token;
+  - responses never reveal whether anything exists.
+- **Limits:** client calls have their own address, failed-login and per-environment buckets, apart from the server API's (carrier NAT). There is also a per-device limit, kept in its own limiter, and at most 20 active devices per subscriber.
+- **Caching:** environments and secrets are cached for 30 s, so a rotation takes up to 30 s to apply.
+- **CORS:** any origin, without credentials, on client paths only.
+- **To document:**
+  - the logout flow (deactivate as the user, then register anonymously);
+  - examples in each language;
+  - the generated OpenAPI is `openapi/gen/rezify/v1/client.openapi.yaml`, with its own base (`openapi/base-client.yaml`, `buf.gen.client.yaml`).
+- **Not yet:** JWT/JWKS verification and per-environment CORS origins.
+- **Guide:** `docs/operations/identity-verification.md`.
+- **Code:** `internal/api/client.go`, `internal/idv`, `proto/rezify/v1/client.proto`, migration 00006.
 
 ### 2.5 Sending notifications 📋 (1.6–1.7)
 Trigger API, workflows, fan-out, FCM/APNs/Web Push delivery, retries, token cleanup.
@@ -162,7 +182,8 @@ Design: spec section 4.1.
 | API keys: SHA-256 only, display prefix, uniform failures, bad-key cache, throttled `last_used_at` | ✅ | `internal/auth` |
 | Input limits and error hygiene: no ids or input echoed; NUL bytes, body sizes, attribute limits | ✅ | `internal/api` |
 | TLS policy, HSTS, refusal of plain HTTP on public addresses | ✅ | `internal/tlsserve` |
-| Rate limits (address, failed logins, key); spoof-resistant client addresses behind trusted proxies | 🚧 | `internal/ratelimit`, `internal/clientip`, `docs/operations/rate-limits.md` |
+| Rate limits (address, failed logins, key); spoof-resistant client addresses behind trusted proxies | ✅ | `internal/ratelimit`, `internal/clientip`, `docs/operations/rate-limits.md` |
+| Client SDK identity verification: sealed HMAC secrets with graceful rotation; separate servers for service and app keys; anonymous callers cannot take over devices | 🚧 | `internal/idv`, `internal/api/client.go` |
 | Supply chain: SHA-pinned actions, 14-day cooldown (security fixes excepted), signed releases, SBOM, govulncheck | ✅ | `.github/`, `CONTRIBUTING.md` |
 | Independent security reviews and their findings | ✅ | each phase plan in `docs/plans/` |
 
@@ -171,7 +192,7 @@ Design: spec section 4.1.
 | Topic | Status | Where |
 |---|---|---|
 | Overall design, roles, data model, scalability targets | ✅ design | `docs/specs/2026-11-25-rezify-core-design.md` |
-| Rate limiter contract (memory, Redis Lua GCRA, Redis-with-fallback) | 🚧 | `internal/ratelimit/ratelimittest` |
+| Rate limiter contract (memory, Redis Lua GCRA, Redis-with-fallback) | ✅ | `internal/ratelimit/ratelimittest` |
 | Queue contract (21 cases), memory driver, Redis Streams driver (Lua fetch, per-delivery deadlines) | ✅ | `internal/queue`, `docs/plans/2026-11-25-phase-1.2-redis-queue.md` |
 | Store: goose migrations, sqlc queries, `InEnv`/`Admin` | ✅ | `internal/store`, `make sqlc-generate` |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |

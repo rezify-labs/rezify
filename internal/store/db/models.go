@@ -66,6 +66,16 @@ type Environment struct {
 	PublicKey     string
 	DefaultLocale string
 	CreatedAt     time.Time
+	IdvRequired   bool
+}
+
+type IdvSecret struct {
+	ID         uuid.UUID
+	EnvID      uuid.UUID
+	Sealed     []byte
+	KeyVersion int32
+	CreatedAt  time.Time
+	ExpiresAt  *time.Time
 }
 
 type ProviderCredential struct {

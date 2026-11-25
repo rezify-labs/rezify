@@ -25,6 +25,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
+	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 )
 
@@ -36,7 +37,7 @@ const maxBody = 1 << 20
 const callTimeout = 15 * time.Second
 
 // Prefixes are the URL paths the API handler serves; the HTTP server routes them here.
-var Prefixes = []string{"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/"}
+var Prefixes = []string{"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/", "/" + rezifyv1connect.ClientServiceName + "/"}
 
 // procedureScopes is the scope each procedure needs. A procedure missing here is denied
 // to every key, so new methods are closed until someone decides who may call them.
@@ -60,6 +61,22 @@ type Options struct {
 	AuthFailures ratelimit.Limit    // failed authentications per client address
 	PerKey       ratelimit.Limit    // every request, per API key
 	Proxies      *clientip.Resolver // nil: the connection's address is the client's
+
+	// Client SDK limits have their own buckets: phones share addresses behind carrier
+	// NAT, so one bad app user must not lock out a backend calling from the same
+	// address, and backends' limits must not be sized for crowds of phones.
+	ClientPerIP        ratelimit.Limit // client calls per address
+	ClientAuthFailures ratelimit.Limit // failed client authentications per address
+	ClientPerEnv       ratelimit.Limit // client calls per environment, all addresses together
+	PerDevice          ratelimit.Limit // client calls per push token
+	// DeviceLimiter holds the per-device buckets. Tokens are chosen by callers, so in
+	// memory they must not crowd out the address and failed-login buckets. nil: Limiter.
+	DeviceLimiter ratelimit.Limiter
+
+	// IDVKeys opens identity verification secrets. Without it client SDK calls can only
+	// be anonymous.
+	IDVKeys        *secrets.KeyRing
+	ClientCacheTTL time.Duration // how long environments are cached for client calls; 0 means 30s
 }
 
 // New builds the API handler.
@@ -67,22 +84,58 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	if o.Proxies == nil {
 		o.Proxies = clientip.New(nil)
 	}
-	server := connect.NewServer(authenticate(a, log, newLimits(o, log)))
-	rezifyv1connect.RegisterSubscriberServiceHandler(server, &subscribers{st: st, log: log})
+	if o.DeviceLimiter == nil {
+		o.DeviceLimiter = o.Limiter
+	}
+	if o.ClientCacheTTL <= 0 {
+		o.ClientCacheTTL = defaultClientCacheTTL
+	}
+	lim := newLimits(o, log)
+	subs := &subscribers{st: st, log: log}
 
+	// Backends and apps get separate servers, each with its own interceptor: a service key
+	// can never reach a client method, and a public app key never a server method.
+	server := connect.NewServer(authenticate(a, log, lim))
+	rezifyv1connect.RegisterSubscriberServiceHandler(server, subs)
+	serverAPI, err := protocols(server)
+	if err != nil {
+		return nil, err
+	}
+	clientServer := connect.NewServer(clientAuthenticate(newEnvCache(o.ClientCacheTTL, loadClientEnv(st, o.IDVKeys)), lim, log))
+	rezifyv1connect.RegisterClientServiceHandler(clientServer, &clientDevices{subs: subs, lim: lim})
+	clientAPI, err := protocols(clientServer)
+	if err != nil {
+		return nil, err
+	}
+	clientAPI = cors(clientAPI)
+
+	return o.Proxies.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range clientPrefixes {
+			if strings.HasPrefix(r.URL.Path, p) {
+				clientAPI.ServeHTTP(w, r)
+				return
+			}
+		}
+		serverAPI.ServeHTTP(w, r)
+	})), nil
+}
+
+// protocols serves a connect server over gRPC, gRPC-Web and Connect, and over REST
+// (Vanguard) for paths under /v1/.
+func protocols(server *connect.Server) (http.Handler, error) {
 	rpc := http.NewServeMux()
 	connecthttp.Mount(rpc, server, connecthttp.WithReadMaxBytes(maxBody))
 	rest := http.NewServeMux() // Vanguard installs a catch-all, so it gets its own mux
 	if err := vanguard.Mount(rest, server, vanguard.WithMaxReadBytes(maxBody)); err != nil {
 		return nil, err
 	}
-	return o.Proxies.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			rest.ServeHTTP(w, r)
 			return
 		}
 		rpc.ServeHTTP(w, r)
-	})), nil
+	}), nil
 }
 
 type ctxKey struct{}
@@ -121,12 +174,16 @@ type limits struct {
 func newLimits(o Options, log *slog.Logger) *limits { return &limits{o: o, log: log} }
 
 func (l *limits) check(ctx context.Context, peek bool, key string, lim ratelimit.Limit) ratelimit.Decision {
-	if l.o.Limiter == nil || !lim.Valid() {
+	return l.checkOn(l.o.Limiter, ctx, peek, key, lim)
+}
+
+func (l *limits) checkOn(limiter ratelimit.Limiter, ctx context.Context, peek bool, key string, lim ratelimit.Limit) ratelimit.Decision { //nolint:revive // the limiter is what varies
+	if limiter == nil || !lim.Valid() {
 		return ratelimit.Decision{Allowed: true}
 	}
-	op := l.o.Limiter.Allow
+	op := limiter.Allow
 	if peek {
-		op = l.o.Limiter.Peek
+		op = limiter.Peek
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limiterTimeout)
 	defer cancel()
@@ -173,6 +230,11 @@ const (
 	bucketIP       = "ip:"
 	bucketAuthFail = "authfail:"
 	bucketKey      = "key:"
+	bucketDevice   = "device:"
+	// Client SDK buckets, apart from the server API's.
+	bucketClientIP       = "cip:"
+	bucketClientAuthFail = "cauthfail:"
+	bucketClientEnv      = "cenv:"
 )
 
 func authenticate(a *auth.Authenticator, log *slog.Logger, lim *limits) connect.ServerInterceptor {

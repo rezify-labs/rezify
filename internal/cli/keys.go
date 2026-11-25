@@ -10,6 +10,7 @@ import (
 
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/credentials"
+	"github.com/rezify-labs/rezify/internal/idv"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/tlsserve"
@@ -58,5 +59,9 @@ func rotateKeys(ctx context.Context, stdout io.Writer) error {
 	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d TLS cache entr(ies)\n", m); werr != nil {
 		return werr
 	}
-	return errors.Join(err, terr)
+	k, ierr := idv.New(st, cfg.MasterKeys).Rewrap(ctx, "cli")
+	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d identity verification secret(s)\n", k); werr != nil {
+		return werr
+	}
+	return errors.Join(err, terr, ierr)
 }

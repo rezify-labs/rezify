@@ -1,0 +1,9 @@
+# Regenerates the client SDK API's OpenAPI with its own base (public app key, not a
+# service key). Runs after buf.gen.yaml, which it overwrites for client.proto only:
+#   buf generate && buf generate --template buf.gen.client.yaml --path proto/rezify/v1/client.proto
+version: v2
+clean: false
+plugins:
+  - local: [go, tool, -modfile=tools/go.mod, protoc-gen-connect-openapi]
+    out: openapi/gen
+    opt: [format=yaml, features=google.api.http, base=openapi/base-client.yaml]

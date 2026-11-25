@@ -109,7 +109,7 @@ func (q *Queries) CreateApp(ctx context.Context, arg CreateAppParams) (App, erro
 }
 
 const createEnvironment = `-- name: CreateEnvironment :one
-INSERT INTO environments (id, app_id, kind, public_key) VALUES ($1, $2, $3, $4) RETURNING id, app_id, kind, public_key, default_locale, created_at
+INSERT INTO environments (id, app_id, kind, public_key) VALUES ($1, $2, $3, $4) RETURNING id, app_id, kind, public_key, default_locale, created_at, idv_required
 `
 
 type CreateEnvironmentParams struct {
@@ -134,6 +134,7 @@ func (q *Queries) CreateEnvironment(ctx context.Context, arg CreateEnvironmentPa
 		&i.PublicKey,
 		&i.DefaultLocale,
 		&i.CreatedAt,
+		&i.IdvRequired,
 	)
 	return i, err
 }
@@ -154,6 +155,25 @@ func (q *Queries) CreateService(ctx context.Context, arg CreateServiceParams) (S
 	return i, err
 }
 
+const deactivateAnonymousDevice = `-- name: DeactivateAnonymousDevice :execrows
+UPDATE devices SET active = false
+WHERE env_id = $1 AND provider = $2 AND token = $3 AND active AND subscriber_id IS NULL
+`
+
+type DeactivateAnonymousDeviceParams struct {
+	EnvID    uuid.UUID
+	Provider string
+	Token    string
+}
+
+func (q *Queries) DeactivateAnonymousDevice(ctx context.Context, arg DeactivateAnonymousDeviceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deactivateAnonymousDevice, arg.EnvID, arg.Provider, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deactivateDevice = `-- name: DeactivateDevice :execrows
 UPDATE devices SET active = false WHERE env_id = $1 AND provider = $2 AND token = $3 AND active
 `
@@ -170,6 +190,64 @@ func (q *Queries) DeactivateDevice(ctx context.Context, arg DeactivateDevicePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deactivateExcessDevices = `-- name: DeactivateExcessDevices :exec
+UPDATE devices SET active = false
+WHERE env_id = $1::uuid AND subscriber_id = $2::uuid AND active
+  AND id NOT IN (
+      SELECT d.id FROM devices d
+      WHERE d.env_id = $1::uuid AND d.subscriber_id = $2::uuid AND d.active
+      ORDER BY d.last_seen_at DESC, d.id DESC
+      LIMIT $3::integer
+  )
+`
+
+type DeactivateExcessDevicesParams struct {
+	EnvID        uuid.UUID
+	SubscriberID uuid.UUID
+	Keep         int32
+}
+
+// Keeps a subscriber's most recently seen active devices and deactivates the rest.
+func (q *Queries) DeactivateExcessDevices(ctx context.Context, arg DeactivateExcessDevicesParams) error {
+	_, err := q.db.Exec(ctx, deactivateExcessDevices, arg.EnvID, arg.SubscriberID, arg.Keep)
+	return err
+}
+
+const deactivateSubscriberDevice = `-- name: DeactivateSubscriberDevice :execrows
+UPDATE devices d SET active = false
+WHERE d.env_id = $1::uuid AND d.provider = $2::text AND d.token = $3::text AND d.active
+  AND d.subscriber_id = (SELECT s.id FROM subscribers s WHERE s.env_id = $1::uuid AND s.external_id = $4::text)
+`
+
+type DeactivateSubscriberDeviceParams struct {
+	EnvID      uuid.UUID
+	Provider   string
+	Token      string
+	ExternalID string
+}
+
+func (q *Queries) DeactivateSubscriberDevice(ctx context.Context, arg DeactivateSubscriberDeviceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deactivateSubscriberDevice,
+		arg.EnvID,
+		arg.Provider,
+		arg.Token,
+		arg.ExternalID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredIDVSecrets = `-- name: DeleteExpiredIDVSecrets :exec
+DELETE FROM idv_secrets WHERE env_id = $1 AND expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredIDVSecrets(ctx context.Context, envID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteExpiredIDVSecrets, envID)
+	return err
 }
 
 const deleteProviderCredential = `-- name: DeleteProviderCredential :execrows
@@ -198,6 +276,42 @@ func (q *Queries) DeleteTLSCache(ctx context.Context, name string) error {
 	return err
 }
 
+const expireCurrentIDVSecret = `-- name: ExpireCurrentIDVSecret :exec
+UPDATE idv_secrets SET expires_at = $2 WHERE env_id = $1 AND expires_at IS NULL
+`
+
+type ExpireCurrentIDVSecretParams struct {
+	EnvID     uuid.UUID
+	ExpiresAt *time.Time
+}
+
+// The current secret becomes the previous one, valid until expires_at.
+func (q *Queries) ExpireCurrentIDVSecret(ctx context.Context, arg ExpireCurrentIDVSecretParams) error {
+	_, err := q.db.Exec(ctx, expireCurrentIDVSecret, arg.EnvID, arg.ExpiresAt)
+	return err
+}
+
+const expireIDVSecretsBeyond = `-- name: ExpireIDVSecretsBeyond :exec
+UPDATE idv_secrets SET expires_at = now()
+WHERE env_id = $1::uuid AND (expires_at IS NULL OR expires_at > now())
+  AND id NOT IN (
+      SELECT s.id FROM idv_secrets s WHERE s.env_id = $1::uuid
+      ORDER BY s.created_at DESC, s.id DESC LIMIT $2::integer
+  )
+`
+
+type ExpireIDVSecretsBeyondParams struct {
+	EnvID uuid.UUID
+	Keep  int32
+}
+
+// Keeps the newest secrets valid (MaxValidSecrets in internal/idv) and ends the rest now,
+// so verification never silently skips a secret that is still meant to work.
+func (q *Queries) ExpireIDVSecretsBeyond(ctx context.Context, arg ExpireIDVSecretsBeyondParams) error {
+	_, err := q.db.Exec(ctx, expireIDVSecretsBeyond, arg.EnvID, arg.Keep)
+	return err
+}
+
 const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
 SELECT id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at, revoked_at, last_used_at, created_at FROM api_keys WHERE key_hash = $1
 `
@@ -222,8 +336,56 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash []byte) (ApiKey, 
 	return i, err
 }
 
+const getDeviceByToken = `-- name: GetDeviceByToken :one
+SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at FROM devices WHERE env_id = $1 AND provider = $2 AND token = $3
+`
+
+type GetDeviceByTokenParams struct {
+	EnvID    uuid.UUID
+	Provider string
+	Token    string
+}
+
+func (q *Queries) GetDeviceByToken(ctx context.Context, arg GetDeviceByTokenParams) (Device, error) {
+	row := q.db.QueryRow(ctx, getDeviceByToken, arg.EnvID, arg.Provider, arg.Token)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.SubscriberID,
+		&i.Platform,
+		&i.Provider,
+		&i.Token,
+		&i.AppVersion,
+		&i.Manufacturer,
+		&i.Active,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getEnvironment = `-- name: GetEnvironment :one
+SELECT id, app_id, kind, public_key, default_locale, created_at, idv_required FROM environments WHERE id = $1
+`
+
+func (q *Queries) GetEnvironment(ctx context.Context, id uuid.UUID) (Environment, error) {
+	row := q.db.QueryRow(ctx, getEnvironment, id)
+	var i Environment
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Kind,
+		&i.PublicKey,
+		&i.DefaultLocale,
+		&i.CreatedAt,
+		&i.IdvRequired,
+	)
+	return i, err
+}
+
 const getEnvironmentByPublicKey = `-- name: GetEnvironmentByPublicKey :one
-SELECT id, app_id, kind, public_key, default_locale, created_at FROM environments WHERE public_key = $1
+SELECT id, app_id, kind, public_key, default_locale, created_at, idv_required FROM environments WHERE public_key = $1
 `
 
 func (q *Queries) GetEnvironmentByPublicKey(ctx context.Context, publicKey string) (Environment, error) {
@@ -236,6 +398,7 @@ func (q *Queries) GetEnvironmentByPublicKey(ctx context.Context, publicKey strin
 		&i.PublicKey,
 		&i.DefaultLocale,
 		&i.CreatedAt,
+		&i.IdvRequired,
 	)
 	return i, err
 }
@@ -320,6 +483,31 @@ func (q *Queries) GetSubscriberByExternalID(ctx context.Context, arg GetSubscrib
 	return i, err
 }
 
+const getSubscriberByID = `-- name: GetSubscriberByID :one
+SELECT id, env_id, external_id, locale, timezone, attributes, created_at, updated_at FROM subscribers WHERE env_id = $1 AND id = $2
+`
+
+type GetSubscriberByIDParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) GetSubscriberByID(ctx context.Context, arg GetSubscriberByIDParams) (Subscriber, error) {
+	row := q.db.QueryRow(ctx, getSubscriberByID, arg.EnvID, arg.ID)
+	var i Subscriber
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.ExternalID,
+		&i.Locale,
+		&i.Timezone,
+		&i.Attributes,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getTLSCache = `-- name: GetTLSCache :one
 SELECT sealed FROM tls_cache WHERE name = $1
 `
@@ -329,6 +517,27 @@ func (q *Queries) GetTLSCache(ctx context.Context, name string) ([]byte, error) 
 	var sealed []byte
 	err := row.Scan(&sealed)
 	return sealed, err
+}
+
+const insertIDVSecret = `-- name: InsertIDVSecret :exec
+INSERT INTO idv_secrets (id, env_id, sealed, key_version) VALUES ($1, $2, $3, $4)
+`
+
+type InsertIDVSecretParams struct {
+	ID         uuid.UUID
+	EnvID      uuid.UUID
+	Sealed     []byte
+	KeyVersion int32
+}
+
+func (q *Queries) InsertIDVSecret(ctx context.Context, arg InsertIDVSecretParams) error {
+	_, err := q.db.Exec(ctx, insertIDVSecret,
+		arg.ID,
+		arg.EnvID,
+		arg.Sealed,
+		arg.KeyVersion,
+	)
+	return err
 }
 
 const listActiveDevicesForSubscribers = `-- name: ListActiveDevicesForSubscribers :many
@@ -485,6 +694,40 @@ func (q *Queries) ListEnvironmentIDs(ctx context.Context) ([]uuid.UUID, error) {
 	return items, nil
 }
 
+const listIDVSecretsNeedingRewrap = `-- name: ListIDVSecretsNeedingRewrap :many
+SELECT id, sealed FROM idv_secrets WHERE env_id = $1 AND key_version <> $2::integer ORDER BY id
+`
+
+type ListIDVSecretsNeedingRewrapParams struct {
+	EnvID          uuid.UUID
+	CurrentVersion int32
+}
+
+type ListIDVSecretsNeedingRewrapRow struct {
+	ID     uuid.UUID
+	Sealed []byte
+}
+
+func (q *Queries) ListIDVSecretsNeedingRewrap(ctx context.Context, arg ListIDVSecretsNeedingRewrapParams) ([]ListIDVSecretsNeedingRewrapRow, error) {
+	rows, err := q.db.Query(ctx, listIDVSecretsNeedingRewrap, arg.EnvID, arg.CurrentVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListIDVSecretsNeedingRewrapRow
+	for rows.Next() {
+		var i ListIDVSecretsNeedingRewrapRow
+		if err := rows.Scan(&i.ID, &i.Sealed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTLSCacheNeedingRewrap = `-- name: ListTLSCacheNeedingRewrap :many
 SELECT name, sealed FROM tls_cache WHERE key_version <> $1::integer ORDER BY name
 `
@@ -504,6 +747,39 @@ func (q *Queries) ListTLSCacheNeedingRewrap(ctx context.Context, currentVersion 
 	for rows.Next() {
 		var i ListTLSCacheNeedingRewrapRow
 		if err := rows.Scan(&i.Name, &i.Sealed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listValidIDVSecrets = `-- name: ListValidIDVSecrets :many
+SELECT id, sealed FROM idv_secrets
+WHERE env_id = $1 AND (expires_at IS NULL OR expires_at > now())
+ORDER BY created_at DESC, id DESC
+LIMIT 5
+`
+
+type ListValidIDVSecretsRow struct {
+	ID     uuid.UUID
+	Sealed []byte
+}
+
+// Newest first. Rotation keeps at most the current secret plus those still in grace.
+func (q *Queries) ListValidIDVSecrets(ctx context.Context, envID uuid.UUID) ([]ListValidIDVSecretsRow, error) {
+	rows, err := q.db.Query(ctx, listValidIDVSecrets, envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListValidIDVSecretsRow
+	for rows.Next() {
+		var i ListValidIDVSecretsRow
+		if err := rows.Scan(&i.ID, &i.Sealed); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -536,6 +812,30 @@ UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
 
 func (q *Queries) RevokeAPIKey(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, revokeAPIKey, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const rewrapIDVSecret = `-- name: RewrapIDVSecret :execrows
+UPDATE idv_secrets SET sealed = $2, key_version = $3 WHERE id = $1 AND sealed = $4::bytea
+`
+
+type RewrapIDVSecretParams struct {
+	ID         uuid.UUID
+	Sealed     []byte
+	KeyVersion int32
+	OldSealed  []byte
+}
+
+func (q *Queries) RewrapIDVSecret(ctx context.Context, arg RewrapIDVSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rewrapIDVSecret,
+		arg.ID,
+		arg.Sealed,
+		arg.KeyVersion,
+		arg.OldSealed,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -595,6 +895,39 @@ func (q *Queries) RewrapTLSCache(ctx context.Context, arg RewrapTLSCacheParams) 
 	return result.RowsAffected(), nil
 }
 
+const setIDVRequired = `-- name: SetIDVRequired :execrows
+UPDATE environments SET idv_required = $2 WHERE id = $1
+`
+
+type SetIDVRequiredParams struct {
+	ID          uuid.UUID
+	IdvRequired bool
+}
+
+func (q *Queries) SetIDVRequired(ctx context.Context, arg SetIDVRequiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setIDVRequired, arg.ID, arg.IdvRequired)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const shortenIDVSecrets = `-- name: ShortenIDVSecrets :exec
+UPDATE idv_secrets SET expires_at = $2::timestamptz
+WHERE env_id = $1 AND expires_at > $2::timestamptz
+`
+
+type ShortenIDVSecretsParams struct {
+	EnvID     uuid.UUID
+	ExpiresAt time.Time
+}
+
+// No earlier secret outlives the grace period of the newest rotation.
+func (q *Queries) ShortenIDVSecrets(ctx context.Context, arg ShortenIDVSecretsParams) error {
+	_, err := q.db.Exec(ctx, shortenIDVSecrets, arg.EnvID, arg.ExpiresAt)
+	return err
+}
+
 const touchAPIKey = `-- name: TouchAPIKey :exec
 UPDATE api_keys SET last_used_at = now()
 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
@@ -607,6 +940,60 @@ WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 mi
 func (q *Queries) TouchAPIKey(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, touchAPIKey, id)
 	return err
+}
+
+const upsertAnonymousDevice = `-- name: UpsertAnonymousDevice :one
+INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer)
+VALUES ($1, $2, NULL, $3, $4, $5, $6, $7)
+ON CONFLICT (env_id, provider, token) DO UPDATE SET
+    subscriber_id = NULL,
+    platform      = EXCLUDED.platform,
+    app_version   = EXCLUDED.app_version,
+    manufacturer  = EXCLUDED.manufacturer,
+    active        = true,
+    last_seen_at  = now()
+WHERE NOT (devices.active AND devices.subscriber_id IS NOT NULL)
+RETURNING id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at
+`
+
+type UpsertAnonymousDeviceParams struct {
+	ID           uuid.UUID
+	EnvID        uuid.UUID
+	Platform     string
+	Provider     string
+	Token        string
+	AppVersion   *string
+	Manufacturer *string
+}
+
+// A token on an active, identified device is left alone: an anonymous caller holding the
+// token cannot detach it from its subscriber (no row is returned). A deactivated device
+// (its user logged out) becomes anonymous.
+func (q *Queries) UpsertAnonymousDevice(ctx context.Context, arg UpsertAnonymousDeviceParams) (Device, error) {
+	row := q.db.QueryRow(ctx, upsertAnonymousDevice,
+		arg.ID,
+		arg.EnvID,
+		arg.Platform,
+		arg.Provider,
+		arg.Token,
+		arg.AppVersion,
+		arg.Manufacturer,
+	)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.EnvID,
+		&i.SubscriberID,
+		&i.Platform,
+		&i.Provider,
+		&i.Token,
+		&i.AppVersion,
+		&i.Manufacturer,
+		&i.Active,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const upsertDevice = `-- name: UpsertDevice :one
