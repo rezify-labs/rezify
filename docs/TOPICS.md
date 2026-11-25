@@ -107,7 +107,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Refusals:** HTTP 429 / `ResourceExhausted` with `Retry-After` in whole seconds, over REST and gRPC alike.
 - **Redis:** with Redis configured, limits are shared by every instance on Redis's clock. If Redis fails, each instance falls back to its own memory budget instead of switching limits off.
 - **IPv6:** limited per /64.
-- **Behind a proxy:** `REZIFY_TRUSTED_PROXIES`. `X-Forwarded-For` is read right to left; only `X-Forwarded-For` is supported, not `Forwarded`.
+- **Hardening:** failures are always charged, with debt capped at 10 windows. The key lookup runs on the server's clock. Redis calls are cut off at 250 ms. Rates are bounded to 0.001–100,000/s, and the window to a day.
+- **Behind a proxy:** `REZIFY_TRUSTED_PROXIES`, with ranges no wider than /8. `X-Forwarded-For` is read right to left; only `X-Forwarded-For` is supported, not `Forwarded`.
 - **To document:**
   - a misconfigured service exhausting the failed-login allowance also blocks good keys from the same address;
   - N instances without Redis allow N times the limit.
