@@ -865,6 +865,56 @@ func (q *Queries) LastSubscriberID(ctx context.Context, envID uuid.UUID) (uuid.U
 	return id, err
 }
 
+const listActiveDeviceRefsPage = `-- name: ListActiveDeviceRefsPage :many
+SELECT id, subscriber_id, provider FROM devices
+WHERE env_id = $1::uuid AND subscriber_id = ANY($2::uuid[]) AND active
+  AND (subscriber_id, id) > ($3::uuid, $4::uuid)
+ORDER BY subscriber_id, id
+LIMIT $5::integer
+`
+
+type ListActiveDeviceRefsPageParams struct {
+	EnvID           uuid.UUID
+	SubscriberIds   []uuid.UUID
+	AfterSubscriber uuid.UUID
+	AfterID         uuid.UUID
+	PageSize        int32
+}
+
+type ListActiveDeviceRefsPageRow struct {
+	ID           uuid.UUID
+	SubscriberID *uuid.UUID
+	Provider     string
+}
+
+// A batch's active devices without their tokens, one page at a time in (subscriber, id)
+// order, so a subscriber with very many devices cannot make one batch load them all.
+func (q *Queries) ListActiveDeviceRefsPage(ctx context.Context, arg ListActiveDeviceRefsPageParams) ([]ListActiveDeviceRefsPageRow, error) {
+	rows, err := q.db.Query(ctx, listActiveDeviceRefsPage,
+		arg.EnvID,
+		arg.SubscriberIds,
+		arg.AfterSubscriber,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveDeviceRefsPageRow
+	for rows.Next() {
+		var i ListActiveDeviceRefsPageRow
+		if err := rows.Scan(&i.ID, &i.SubscriberID, &i.Provider); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveDevicesForSubscribers = `-- name: ListActiveDevicesForSubscribers :many
 SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at FROM devices
 WHERE env_id = $1 AND subscriber_id = ANY($2::uuid[]) AND active

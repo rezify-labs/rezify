@@ -328,3 +328,12 @@ SELECT id, locale FROM subscribers WHERE env_id = $1 AND external_id = ANY(@exte
 SELECT id, locale FROM subscribers
 WHERE env_id = @env_id::uuid AND id > @after::uuid AND id <= @through::uuid
 ORDER BY id;
+
+-- name: ListActiveDeviceRefsPage :many
+-- A batch's active devices without their tokens, one page at a time in (subscriber, id)
+-- order, so a subscriber with very many devices cannot make one batch load them all.
+SELECT id, subscriber_id, provider FROM devices
+WHERE env_id = @env_id::uuid AND subscriber_id = ANY(@subscriber_ids::uuid[]) AND active
+  AND (subscriber_id, id) > (@after_subscriber::uuid, @after_id::uuid)
+ORDER BY subscriber_id, id
+LIMIT @page_size::integer;

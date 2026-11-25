@@ -83,7 +83,7 @@ func TestMessageKeyAgreesWithFor(t *testing.T) {
 
 func TestDecodeDeliveryRefusesBadJobs(t *testing.T) {
 	ok := DeliveryJob{NotificationID: uuid.New(), EnvID: uuid.New(), CreatedAt: time.Now(), Provider: "fcm",
-		Messages: map[string]Message{"": {Title: "t"}}, Devices: []DeliveryDevice{{ID: uuid.New(), Message: ""}}}
+		Devices: []DeliveryDevice{{ID: uuid.New(), Message: ""}}}
 	b, _ := json.Marshal(ok)
 	if _, err := DecodeDelivery(b); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,6 @@ func TestDecodeDeliveryRefusesBadJobs(t *testing.T) {
 	for name, mut := range map[string]func(*DeliveryJob){
 		"unknown provider": func(j *DeliveryJob) { j.Provider = "sms" },
 		"no devices":       func(j *DeliveryJob) { j.Devices = nil },
-		"missing message":  func(j *DeliveryJob) { j.Devices[0].Message = "bn" },
 		"too many devices": func(j *DeliveryJob) { j.Devices = make([]DeliveryDevice, MaxDevicesPerDelivery+1) },
 	} {
 		j := ok
@@ -101,5 +100,24 @@ func TestDecodeDeliveryRefusesBadJobs(t *testing.T) {
 		if _, err := DecodeDelivery(b); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// Keys follow contents: the same devices in any order share a key, and a chunk whose
+// devices differ gets a new one even at the same position.
+func TestDeliveryKeyFollowsContents(t *testing.T) {
+	a, b, c := uuid.New(), uuid.New(), uuid.New()
+	j := func(ids ...uuid.UUID) DeliveryJob {
+		out := DeliveryJob{NotificationID: uuid.Nil, Seq: 1, Chunk: 0, Provider: "fcm"}
+		for _, id := range ids {
+			out.Devices = append(out.Devices, DeliveryDevice{ID: id})
+		}
+		return out
+	}
+	if deliveryKey(j(a, b)) != deliveryKey(j(b, a)) {
+		t.Fatal("the same devices in another order got another key")
+	}
+	if deliveryKey(j(a, b)) == deliveryKey(j(a, c)) {
+		t.Fatal("different devices at the same position share a key")
 	}
 }

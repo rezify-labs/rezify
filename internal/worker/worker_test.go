@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -186,9 +187,8 @@ func TestRangeBatchByProviderAndLocale(t *testing.T) {
 			t.Fatalf("delivery job for batch %d, want 4", j.Seq)
 		}
 		for _, d := range j.Devices {
-			m := j.Messages[d.Message]
-			if isBangla[d.SubscriberID] && m.Title != "Bangla" || !isBangla[d.SubscriberID] && m.Title != "Hello" {
-				t.Fatalf("subscriber got %q for its locale", m.Title)
+			if isBangla[d.SubscriberID] && d.Message != "bn" || !isBangla[d.SubscriberID] && d.Message != "" {
+				t.Fatalf("subscriber got message key %q for its locale", d.Message)
 			}
 		}
 	}
@@ -267,5 +267,119 @@ func TestNothingForFailedNotification(t *testing.T) {
 	}
 	if n, _ := q.Depth(context.Background(), pipeline.DeliveryQueue("fcm")); n != 0 {
 		t.Fatal("delivery jobs for a failed notification")
+	}
+}
+
+// failAfter fails every enqueue after the first n.
+type failAfter struct {
+	queue.Driver
+	mu   sync.Mutex
+	left int
+}
+
+func (f *failAfter) Enqueue(ctx context.Context, m queue.Message) (string, error) {
+	f.mu.Lock()
+	f.left--
+	ok := f.left >= 0
+	f.mu.Unlock()
+	if !ok {
+		return "", errors.New("redis down")
+	}
+	return f.Driver.Enqueue(ctx, m)
+}
+
+// The review's lost-device case: a batch fails part-way, a device near the start is
+// deactivated before the retry, and every chunk shifts. No active device may be lost.
+func TestRetryAfterDevicesChangeLosesNothing(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ps := people(t, st, dev, 7, "", "hms")
+	ids := make([]uuid.UUID, 0, len(ps))
+	for _, p := range ps {
+		ids = append(ids, p.id)
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	id, at := notification(t, st, dev, pipeline.Audience{All: true}, content, "")
+	q := memqueue.New()
+	b := pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, Through: ids[len(ids)-1]}
+	o := Options{Store: st, Queue: &failAfter{Driver: q, left: 2}, Log: quiet, ChunkSize: 3}
+	if err := Handler(o)(context.Background(), batchJob(t, b)); err == nil {
+		t.Fatal("the batch reported success with the queue failing")
+	}
+	// The first subscriber (in device order) loses its device before the retry.
+	first := slices.IndexFunc(ps, func(p sub) bool { return p.id == ids[0] })
+	ctx := context.Background()
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		d, err := q.ListActiveDevicesForSubscribers(ctx, db.ListActiveDevicesForSubscribersParams{EnvID: dev, SubscriberIds: []uuid.UUID{ps[first].id}})
+		if err != nil {
+			return err
+		}
+		_, err = q.DeactivateDevice(ctx, db.DeactivateDeviceParams{EnvID: dev, Provider: "hms", Token: d[0].Token})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o.Queue = q
+	if err := Handler(o)(context.Background(), batchJob(t, b)); err != nil {
+		t.Fatal(err)
+	}
+	got := map[uuid.UUID]bool{}
+	for _, d := range devicesOf(deliveries(t, q)["hms"]) {
+		got[d] = true
+	}
+	for i, p := range ps {
+		if i != first && !got[p.devices[0]] {
+			t.Fatalf("subscriber %d's active device was never queued", i)
+		}
+	}
+}
+
+func TestBatchMustMatchTheAudience(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ps := people(t, st, dev, 1, "", "fcm")
+	id, at := notification(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext}}, content, "")
+	range_ := pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, Through: ps[0].id}
+	if err := Handler(Options{Store: st, Queue: memqueue.New(), Log: quiet})(context.Background(), batchJob(t, range_)); !queue.IsPermanent(err) {
+		t.Fatalf("a range batch for a list notification: %v, want permanent", err)
+	}
+}
+
+// One subscriber with more devices than a page: every device is queued, in full chunks.
+func TestDevicesAreReadInPages(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	var subID uuid.UUID
+	var want []uuid.UUID
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		s, err := q.UpsertSubscriber(ctx, db.UpsertSubscriberParams{ID: uuid.Must(uuid.NewV7()), EnvID: dev, ExternalID: "many", Attributes: []byte(`{}`)})
+		if err != nil {
+			return err
+		}
+		subID = s.ID
+		for range devicePage + 100 {
+			d, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: dev, SubscriberID: &s.ID, Platform: "android", Provider: "fcm", Token: uuid.NewString()})
+			if err != nil {
+				return err
+			}
+			want = append(want, d.ID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id, at := notification(t, st, dev, pipeline.Audience{All: true}, content, "")
+	q := memqueue.New()
+	if err := Handler(Options{Store: st, Queue: q, Log: quiet})(ctx, batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, Through: subID})); err != nil {
+		t.Fatal(err)
+	}
+	js := deliveries(t, q)["fcm"]
+	slices.SortFunc(want, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	if !slices.Equal(devicesOf(js), want) {
+		t.Fatalf("%d of %d devices queued", len(devicesOf(js)), len(want))
+	}
+	if len(js) != 5 {
+		t.Fatalf("%d jobs for %d devices, want 5 (four of 500, one of 100)", len(js), len(want))
 	}
 }

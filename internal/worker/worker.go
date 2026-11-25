@@ -3,12 +3,13 @@
 // each, resolves the message for each subscriber's locale, and queues delivery jobs on
 // each provider's own queue in chunks. Provider workers (1.7) send them.
 //
-// Batches arrive at least once, and a resumed planner can queue a batch twice; the same
-// batch always produces the same chunks under the same unique keys, and provider workers
-// deduplicate per device (spec 5.5).
+// Batches arrive at least once, and a resumed planner can queue a batch twice. Delivery
+// jobs are keyed by the devices they hold, so a repeat never drops a device; it may send
+// one twice, which the provider workers' per-device dedupe (spec 5.5) absorbs.
 //
 // Not yet: preferences, quiet hours and frequency caps (spec 5.4 steps 1-3) arrive with
-// their tables.
+// their tables, and so does routing a phone with several push identities (FCM and HMS)
+// to its primary one (step 5); until then each identity is sent to.
 package worker
 
 import (
@@ -76,11 +77,13 @@ type subscriber struct {
 	locale string
 }
 
+// devicePage bounds how many device rows one query returns.
+const devicePage = 2000
+
 func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 	log := o.Log.With("notification", b.NotificationID, "env", b.EnvID, "batch", b.Seq)
 	var n db.Notification
 	var subs []subscriber
-	var devices []db.Device
 	err := o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
 		var err error
 		if n, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: b.EnvID, ID: b.NotificationID, CreatedAt: b.CreatedAt}); err != nil {
@@ -89,72 +92,108 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 		if n.Status == "cancelled" || n.Status == "failed" {
 			return nil
 		}
-		if subs, err = load(ctx, q, b, n); err != nil {
-			return err
-		}
-		if len(subs) == 0 {
-			return nil
-		}
-		ids := make([]uuid.UUID, len(subs))
-		for i, s := range subs {
-			ids[i] = s.id
-		}
-		devices, err = q.ListActiveDevicesForSubscribers(ctx, db.ListActiveDevicesForSubscribersParams{EnvID: b.EnvID, SubscriberIds: ids})
+		subs, err = load(ctx, q, b, n)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		log.Warn("worker: batch for a notification that does not exist")
 		return nil
 	}
-	if err != nil {
+	if err != nil || len(subs) == 0 {
 		return err
-	}
-	if len(devices) == 0 {
-		return nil
 	}
 	var content pipeline.Content
 	if err := json.Unmarshal(n.Content, &content); err != nil {
 		log.Error("worker: notification content cannot be read")
 		return queue.Permanent(err)
 	}
-	locales := make(map[uuid.UUID]string, len(subs))
-	for _, s := range subs {
-		locales[s.id] = s.locale
+	ids := make([]uuid.UUID, len(subs))
+	keys := make(map[uuid.UUID]string, len(subs))
+	for i, s := range subs {
+		ids[i] = s.id
+		keys[s.id] = content.MessageKey(s.locale)
 	}
-	// Devices come ordered by subscriber and id, so a batch delivered twice produces the
-	// same chunks under the same unique keys.
-	byProvider := map[string][]pipeline.DeliveryDevice{}
-	messages := map[string]map[string]pipeline.Message{}
-	for _, d := range devices {
-		if d.SubscriberID == nil || !slices.Contains(pipeline.Providers, d.Provider) {
-			continue
+	// Devices are read a page at a time without their tokens, and each provider's chunk
+	// is queued as soon as it is full, so memory stays bounded however many devices a
+	// subscriber has. A retry after a failure may find the devices changed and cut
+	// different chunks; their keys follow their contents, so nothing is dropped.
+	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}}
+	afterSub, afterID := uuid.Nil, uuid.Nil
+	devices := 0
+	for {
+		var page []db.ListActiveDeviceRefsPageRow
+		if err := o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
+			var err error
+			page, err = q.ListActiveDeviceRefsPage(ctx, db.ListActiveDeviceRefsPageParams{
+				EnvID: b.EnvID, SubscriberIds: ids, AfterSubscriber: afterSub, AfterID: afterID, PageSize: devicePage,
+			})
+			return err
+		}); err != nil {
+			return err
 		}
-		key := content.MessageKey(locales[*d.SubscriberID])
-		byProvider[d.Provider] = append(byProvider[d.Provider], pipeline.DeliveryDevice{ID: d.ID, SubscriberID: *d.SubscriberID, Message: key})
-		if messages[d.Provider] == nil {
-			messages[d.Provider] = map[string]pipeline.Message{}
-		}
-		messages[d.Provider][key] = content.For(key)
-	}
-	jobs := 0
-	for _, provider := range pipeline.Providers {
-		devs := byProvider[provider]
-		for chunk := 0; chunk*o.ChunkSize < len(devs); chunk++ {
-			part := devs[chunk*o.ChunkSize : min((chunk+1)*o.ChunkSize, len(devs))]
-			used := map[string]pipeline.Message{}
-			for _, d := range part {
-				used[d.Message] = messages[provider][d.Message]
+		for _, d := range page {
+			if d.SubscriberID == nil || !slices.Contains(pipeline.Providers, d.Provider) {
+				continue
 			}
-			if err := pipeline.EnqueueDelivery(ctx, o.Queue, pipeline.DeliveryJob{
-				NotificationID: b.NotificationID, EnvID: b.EnvID, CreatedAt: b.CreatedAt, Seq: b.Seq, Chunk: chunk,
-				Provider: provider, Messages: used, Devices: part,
-			}, queue.Lane(n.Lane)); err != nil {
-				return err // the batch is retried; chunks already queued are not queued twice
+			devices++
+			if err := out.add(ctx, d.Provider, pipeline.DeliveryDevice{ID: d.ID, SubscriberID: *d.SubscriberID, Message: keys[*d.SubscriberID]}); err != nil {
+				return err
 			}
-			jobs++
+		}
+		if len(page) < devicePage {
+			break
+		}
+		last := page[len(page)-1]
+		afterSub, afterID = *last.SubscriberID, last.ID
+	}
+	if err := out.flush(ctx); err != nil {
+		return err
+	}
+	log.Debug("worker: batch expanded", "subscribers", len(subs), "devices", devices, "jobs", out.jobs)
+	return nil
+}
+
+// chunker collects devices per provider and queues a delivery job whenever a provider's
+// chunk is full.
+type chunker struct {
+	o    Options
+	b    pipeline.BatchJob
+	lane queue.Lane
+	buf  map[string][]pipeline.DeliveryDevice
+	next map[string]int
+	jobs int
+}
+
+func (c *chunker) add(ctx context.Context, provider string, d pipeline.DeliveryDevice) error {
+	c.buf[provider] = append(c.buf[provider], d)
+	if len(c.buf[provider]) < c.o.ChunkSize {
+		return nil
+	}
+	return c.send(ctx, provider)
+}
+
+func (c *chunker) flush(ctx context.Context) error {
+	for _, p := range pipeline.Providers {
+		if len(c.buf[p]) > 0 {
+			if err := c.send(ctx, p); err != nil {
+				return err
+			}
 		}
 	}
-	log.Debug("worker: batch expanded", "subscribers", len(subs), "devices", len(devices), "jobs", jobs)
+	return nil
+}
+
+func (c *chunker) send(ctx context.Context, provider string) error {
+	err := pipeline.EnqueueDelivery(ctx, c.o.Queue, pipeline.DeliveryJob{
+		NotificationID: c.b.NotificationID, EnvID: c.b.EnvID, CreatedAt: c.b.CreatedAt, Seq: c.b.Seq,
+		Chunk: c.next[provider], Provider: provider, Devices: c.buf[provider],
+	}, c.lane)
+	if err != nil {
+		return err // the batch is retried; chunks already queued are not queued twice while pending
+	}
+	c.next[provider]++
+	c.buf[provider] = nil
+	c.jobs++
 	return nil
 }
 
@@ -168,11 +207,16 @@ func load(ctx context.Context, q *db.Queries, b pipeline.BatchJob, n db.Notifica
 		}
 		out = append(out, s)
 	}
+	var aud pipeline.Audience
+	if err := json.Unmarshal(n.Audience, &aud); err != nil {
+		return nil, queue.Permanent(err)
+	}
+	// The stored audience decides what kind of batch this can be, not the payload: a
+	// range batch for a list notification would reach everyone in the range.
+	if b.List == aud.All {
+		return nil, queue.Permanent(errors.New("worker: batch does not match the notification's audience"))
+	}
 	if b.List {
-		var aud pipeline.Audience
-		if err := json.Unmarshal(n.Audience, &aud); err != nil {
-			return nil, queue.Permanent(err)
-		}
 		rows, err := q.ListSubscribersByExternalIDs(ctx, db.ListSubscribersByExternalIDsParams{EnvID: b.EnvID, ExternalIds: aud.Subscribers})
 		for _, r := range rows {
 			add(r.ID, r.Locale)
