@@ -20,6 +20,7 @@ Open source, self-hosted notification platform: push, in-app, email, SMS and cha
 | `cmd/rezify`, `cmd/rezify-fakes` | The binary, and the fake-provider runner for load tests |
 | `internal/` | One package per concern: `cli`, `config`, `health`, `httpserver`, `queue`... |
 | `internal/queue/queuetest` | Contract suite every queue driver must pass |
+| `internal/queue/redisqueue` | Production queue driver (Redis Streams + Lua); its tests start Redis with testcontainers (`go test -short` skips them) |
 | `openapi/rezify.yaml` | API contract (OpenAPI 3.0.3); a test fails if the router differs |
 | `test/fakeproviders` | Fake FCM, APNs and Web Push used by all tests |
 | `Makefile` | `make check` runs every CI gate locally |
