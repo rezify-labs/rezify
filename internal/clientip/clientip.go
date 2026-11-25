@@ -11,9 +11,15 @@ import (
 	"strings"
 )
 
+// minTrustedBits is the shortest range that may be trusted. Real proxy ranges are far
+// narrower (10.0.0.0/8 and fd00::/8 are the widest private ones); anything wider, such as
+// two /1 halves that together cover everything, would let anyone choose the address
+// they are limited by.
+const minTrustedBits = 8
+
 // ParseTrusted reads a comma-separated list of proxy addresses or CIDR ranges.
-// A range covering every address is refused: trusting everyone lets anyone choose
-// the address they are limited by.
+// IPv4-mapped IPv6 forms are read as the IPv4 addresses they are, since client
+// addresses are compared unmapped.
 func ParseTrusted(s string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, f := range strings.Split(s, ",") {
@@ -26,6 +32,12 @@ func ParseTrusted(s string) ([]netip.Prefix, error) {
 			if p, err = netip.ParsePrefix(f); err != nil {
 				return nil, errors.New("not an IP address or CIDR range")
 			}
+			if p.Addr().Is4In6() {
+				if p.Bits() < 96 {
+					return nil, errors.New("an IPv4-mapped range must be /96 or narrower")
+				}
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
 		} else {
 			a, err := netip.ParseAddr(f)
 			if err != nil || a.Zone() != "" {
@@ -33,8 +45,8 @@ func ParseTrusted(s string) ([]netip.Prefix, error) {
 			}
 			p = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
 		}
-		if p.Bits() == 0 {
-			return nil, errors.New("a range covering every address cannot be trusted")
+		if p.Bits() < minTrustedBits {
+			return nil, errors.New("ranges wider than /8 cannot be trusted")
 		}
 		out = append(out, p.Masked())
 	}

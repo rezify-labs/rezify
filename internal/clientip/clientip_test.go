@@ -18,8 +18,8 @@ func mustTrusted(t *testing.T, s string) []netip.Prefix {
 }
 
 func TestParseTrusted(t *testing.T) {
-	p := mustTrusted(t, " 10.0.0.0/8, 192.168.1.5 ,fd00::/8,::ffff:172.16.0.1, ")
-	want := []string{"10.0.0.0/8", "192.168.1.5/32", "fd00::/8", "172.16.0.1/32"}
+	p := mustTrusted(t, " 10.0.0.0/8, 192.168.1.5 ,fd00::/8,::ffff:172.16.0.1, ::ffff:10.20.0.0/112")
+	want := []string{"10.0.0.0/8", "192.168.1.5/32", "fd00::/8", "172.16.0.1/32", "10.20.0.0/16"}
 	if len(p) != len(want) {
 		t.Fatalf("got %v", p)
 	}
@@ -28,7 +28,11 @@ func TestParseTrusted(t *testing.T) {
 			t.Errorf("entry %d = %v, want %v", i, p[i], want[i])
 		}
 	}
-	for _, bad := range []string{"0.0.0.0/0", "::/0", "10.0.0.0/8,nonsense", "10.0.0.300", "fe80::1%eth0", "10.0.0.0/33"} {
+	for _, bad := range []string{
+		"0.0.0.0/0", "::/0", "0.0.0.0/1,128.0.0.0/1", "::/1", "8000::/1", "10.0.0.0/7",
+		"::ffff:0.0.0.0/96", "::ffff:0:0/95",
+		"10.0.0.0/8,nonsense", "10.0.0.300", "fe80::1%eth0", "10.0.0.0/33",
+	} {
 		if _, err := ParseTrusted(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -112,5 +116,15 @@ func TestKey(t *testing.T) {
 	}
 	if Key(netip.Addr{}) != "unknown" {
 		t.Error("invalid address not keyed as unknown")
+	}
+}
+
+func TestMappedRangeMatchesIPv4Peers(t *testing.T) {
+	r := New(mustTrusted(t, "::ffff:10.0.0.0/104"))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.1.2.3:443"
+	req.Header.Set("X-Forwarded-For", "198.51.100.7")
+	if got := r.Resolve(req).String(); got != "198.51.100.7" {
+		t.Fatalf("Resolve = %s; a proxy inside a mapped range must be trusted", got)
 	}
 }
