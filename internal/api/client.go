@@ -176,7 +176,7 @@ func validPublicKey(pk string) (live bool, ok bool) {
 		return false, false
 	}
 	for _, r := range rest {
-		if !('0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z') {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
 			return false, false
 		}
 	}

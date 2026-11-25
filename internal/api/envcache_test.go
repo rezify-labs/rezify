@@ -46,10 +46,10 @@ func TestEnvCacheExpires(t *testing.T) {
 		loads.Add(1)
 		return clientEnv{}, false, nil
 	})
-	c.get(context.Background(), "k")
-	c.get(context.Background(), "k")
+	_, _, _ = c.get(context.Background(), "k")
+	_, _, _ = c.get(context.Background(), "k")
 	time.Sleep(40 * time.Millisecond)
-	c.get(context.Background(), "k")
+	_, _, _ = c.get(context.Background(), "k")
 	if n := loads.Load(); n != 2 {
 		t.Fatalf("loads = %d, want 2 (one cached hit, one reload after expiry)", n)
 	}
@@ -61,10 +61,10 @@ func TestEnvCacheStaysBounded(t *testing.T) {
 	})
 	ctx := context.Background()
 	for i := range maxCachedMisses + 5_000 {
-		c.get(ctx, fmt.Sprint("m", i))
+		_, _, _ = c.get(ctx, fmt.Sprint("m", i))
 	}
 	for i := range maxCachedEnvs + 500 {
-		c.get(ctx, fmt.Sprint("f", i))
+		_, _, _ = c.get(ctx, fmt.Sprint("f", i))
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

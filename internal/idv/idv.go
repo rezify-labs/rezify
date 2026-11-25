@@ -26,7 +26,7 @@ import (
 )
 
 // SecretPrefix marks identity verification secrets, so secret scanners can find leaks.
-const SecretPrefix = "rzf_idv_"
+const SecretPrefix = "rzf_idv_" //nolint:gosec // a prefix, not a credential
 
 // MaxGrace bounds how long a replaced secret may keep working.
 const MaxGrace = 30 * 24 * time.Hour
