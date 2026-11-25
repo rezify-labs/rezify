@@ -1,0 +1,284 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/rezify-labs/rezify/internal/store/db"
+)
+
+// postgresImage is pinned by digest; 17 is the oldest PostgreSQL line Rezify is tested on.
+const postgresImage = "postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+
+var (
+	appURL   string // a regular role, as production must use
+	superURL string // the container's superuser
+	st       *Store
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if testing.Short() {
+		os.Exit(m.Run())
+	}
+	ctx := context.Background()
+	ctr, err := tcpostgres.Run(ctx, postgresImage,
+		tcpostgres.WithDatabase("postgres"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"),
+		tcpostgres.BasicWaitStrategies())
+	if err != nil {
+		panic("start postgres: " + err.Error())
+	}
+	superURL, err = ctr.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		panic(err)
+	}
+	admin, err := pgx.Connect(ctx, superURL)
+	if err != nil {
+		panic(err)
+	}
+	for _, q := range []string{
+		`CREATE ROLE rezify LOGIN PASSWORD 'rezify' NOSUPERUSER NOBYPASSRLS`,
+		`CREATE DATABASE rezify OWNER rezify`,
+	} {
+		if _, err := admin.Exec(ctx, q); err != nil {
+			panic(err)
+		}
+	}
+	_ = admin.Close(ctx)
+	appURL = strings.Replace(strings.Replace(superURL, "postgres:postgres@", "rezify:rezify@", 1), "/postgres?", "/rezify?", 1)
+	st, err = Open(ctx, appURL)
+	if err != nil {
+		panic(err)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	st.Close()
+	_ = ctr.Terminate(ctx)
+	os.Exit(code)
+}
+
+func needDB(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("needs Docker")
+	}
+}
+
+// newEnvs creates one app with a development and a production environment.
+func newEnvs(t *testing.T) (dev, prod uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	err := st.Admin(ctx, func(q *db.Queries) error {
+		app, err := q.CreateApp(ctx, db.CreateAppParams{ID: uuid.Must(uuid.NewV7()), Name: "test app"})
+		if err != nil {
+			return err
+		}
+		for _, kind := range []string{"development", "production"} {
+			env, err := q.CreateEnvironment(ctx, db.CreateEnvironmentParams{
+				ID: uuid.Must(uuid.NewV7()), AppID: app.ID, Kind: kind, PublicKey: "pk_" + uuid.NewString(),
+			})
+			if err != nil {
+				return err
+			}
+			if kind == "development" {
+				dev = env.ID
+			} else {
+				prod = env.ID
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dev, prod
+}
+
+func upsertSub(ctx context.Context, q *db.Queries, env uuid.UUID, ext string, attrs string) (db.Subscriber, error) {
+	return q.UpsertSubscriber(ctx, db.UpsertSubscriberParams{
+		ID: uuid.Must(uuid.NewV7()), EnvID: env, ExternalID: ext, Attributes: json.RawMessage(attrs),
+	})
+}
+
+func TestRefusesRolesThatBypassRLS(t *testing.T) {
+	needDB(t)
+	if _, err := Open(context.Background(), superURL); !errors.Is(err, ErrUnsafeRole) {
+		t.Fatalf("Open as superuser: err = %v, want ErrUnsafeRole", err)
+	}
+}
+
+func TestOpenErrorDoesNotEchoURL(t *testing.T) {
+	_, err := Open(context.Background(), "postgres://admin:s3cret@%zz")
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestMigrateIsIdempotent(t *testing.T) {
+	needDB(t)
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnvironmentsCannotSeeEachOther(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	dev, prod := newEnvs(t)
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		_, err := upsertSub(ctx, q, dev, "user-1", `{}`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := st.InEnv(ctx, prod, func(q *db.Queries) error {
+		// Even a query that names the other environment explicitly finds nothing.
+		_, err := q.GetSubscriberByExternalID(ctx, db.GetSubscriberByExternalIDParams{EnvID: dev, ExternalID: "user-1"})
+		return err
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("prod scope read dev's subscriber: err = %v, want ErrNoRows", err)
+	}
+}
+
+func TestRLSBlocksWritesIntoAnotherEnvironment(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	dev, prod := newEnvs(t)
+	err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		_, err := upsertSub(ctx, q, prod, "intruder", `{}`) // a bug passing the wrong env
+		return err
+	})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+		t.Fatalf("cross-environment insert: err = %v, want an RLS violation (42501)", err)
+	}
+}
+
+func TestUnscopedAccessSeesNothing(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	dev, _ := newEnvs(t)
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		_, err := upsertSub(ctx, q, dev, "user-unscoped", `{}`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM subscribers`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("a query outside InEnv saw %d subscribers, want 0", n)
+	}
+	if err := st.InEnv(ctx, uuid.Nil, func(*db.Queries) error { return nil }); err == nil {
+		t.Fatal("InEnv accepted the nil environment")
+	}
+}
+
+func TestScopeDoesNotLeakToNextPoolUser(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	dev, _ := newEnvs(t)
+	for i := range 20 { // reuse pooled connections many times
+		if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+			_, err := upsertSub(ctx, q, dev, fmt.Sprint("leak-", i), `{}`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var setting *string
+		if err := st.pool.QueryRow(ctx, `SELECT NULLIF(current_setting('rezify.env_id', true), '')`).Scan(&setting); err != nil {
+			t.Fatal(err)
+		}
+		if setting != nil {
+			t.Fatalf("environment scope %q survived the transaction", *setting)
+		}
+	}
+}
+
+func TestSubscriberUpsertMergesAttributes(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	dev, _ := newEnvs(t)
+	var got db.Subscriber
+	err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		if _, err := upsertSub(ctx, q, dev, "u", `{"plan":"free","city":"Dhaka"}`); err != nil {
+			return err
+		}
+		var err error
+		got, err = upsertSub(ctx, q, dev, "u", `{"plan":"premium"}`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attrs map[string]string
+	_ = json.Unmarshal(got.Attributes, &attrs)
+	if attrs["plan"] != "premium" || attrs["city"] != "Dhaka" {
+		t.Fatalf("attributes = %v, want plan updated and city kept", attrs)
+	}
+}
+
+func TestDeviceTokenFollowsSubscriberAndDeactivates(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	dev, _ := newEnvs(t)
+	err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		a, err := upsertSub(ctx, q, dev, "alice", `{}`)
+		if err != nil {
+			return err
+		}
+		b, err := upsertSub(ctx, q, dev, "bob", `{}`)
+		if err != nil {
+			return err
+		}
+		reg := func(sub uuid.UUID) (db.Device, error) {
+			return q.UpsertDevice(ctx, db.UpsertDeviceParams{
+				ID: uuid.Must(uuid.NewV7()), EnvID: dev, SubscriberID: &sub,
+				Platform: "android", Provider: "fcm", Token: "tok-shared",
+			})
+		}
+		first, err := reg(a.ID)
+		if err != nil {
+			return err
+		}
+		second, err := reg(b.ID) // same phone, bob logs in
+		if err != nil {
+			return err
+		}
+		if first.ID != second.ID || *second.SubscriberID != b.ID {
+			return fmt.Errorf("token did not move: first %v, second %v", first, second)
+		}
+		list, err := q.ListActiveDevicesForSubscribers(ctx, db.ListActiveDevicesForSubscribersParams{EnvID: dev, SubscriberIds: []uuid.UUID{a.ID, b.ID}})
+		if err != nil || len(list) != 1 || *list[0].SubscriberID != b.ID {
+			return fmt.Errorf("active devices = %v: %w", list, err)
+		}
+		n, err := q.DeactivateDevice(ctx, db.DeactivateDeviceParams{EnvID: dev, Provider: "fcm", Token: "tok-shared"})
+		if err != nil || n != 1 {
+			return fmt.Errorf("deactivate %d rows: %w", n, err)
+		}
+		list, err = q.ListActiveDevicesForSubscribers(ctx, db.ListActiveDevicesForSubscribersParams{EnvID: dev, SubscriberIds: []uuid.UUID{b.ID}})
+		if err != nil || len(list) != 0 {
+			return fmt.Errorf("inactive device still listed %v: %w", list, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
