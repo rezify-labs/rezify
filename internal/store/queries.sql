@@ -124,3 +124,59 @@ SELECT name, sealed FROM tls_cache WHERE key_version <> @current_version::intege
 -- name: RewrapTLSCache :execrows
 UPDATE tls_cache SET sealed = $2, key_version = $3, updated_at = now()
 WHERE name = $1 AND sealed = @old_sealed::bytea;
+
+-- name: SetIDVRequired :execrows
+UPDATE environments SET idv_required = $2 WHERE id = $1;
+
+-- name: InsertIDVSecret :exec
+INSERT INTO idv_secrets (id, env_id, sealed, key_version) VALUES ($1, $2, $3, $4);
+
+-- name: ExpireCurrentIDVSecret :exec
+-- The current secret becomes the previous one, valid until expires_at.
+UPDATE idv_secrets SET expires_at = $2 WHERE env_id = $1 AND expires_at IS NULL;
+
+-- name: ShortenIDVSecrets :exec
+-- No earlier secret outlives the grace period of the newest rotation.
+UPDATE idv_secrets SET expires_at = @expires_at::timestamptz
+WHERE env_id = $1 AND expires_at > @expires_at::timestamptz;
+
+-- name: DeleteExpiredIDVSecrets :exec
+DELETE FROM idv_secrets WHERE env_id = $1 AND expires_at <= now();
+
+-- name: ListValidIDVSecrets :many
+-- Newest first. Rotation keeps at most the current secret plus those still in grace.
+SELECT id, sealed FROM idv_secrets
+WHERE env_id = $1 AND (expires_at IS NULL OR expires_at > now())
+ORDER BY created_at DESC, id DESC
+LIMIT 5;
+
+-- name: ListIDVSecretsNeedingRewrap :many
+SELECT id, sealed FROM idv_secrets WHERE env_id = $1 AND key_version <> @current_version::integer ORDER BY id;
+
+-- name: RewrapIDVSecret :execrows
+UPDATE idv_secrets SET sealed = $2, key_version = $3 WHERE id = $1 AND sealed = @old_sealed::bytea;
+
+-- name: UpsertAnonymousDevice :one
+-- A token on an active, identified device is left alone: an anonymous caller holding the
+-- token cannot detach it from its subscriber (no row is returned). A deactivated device
+-- (its user logged out) becomes anonymous.
+INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer)
+VALUES ($1, $2, NULL, $3, $4, $5, $6, $7)
+ON CONFLICT (env_id, provider, token) DO UPDATE SET
+    subscriber_id = NULL,
+    platform      = EXCLUDED.platform,
+    app_version   = EXCLUDED.app_version,
+    manufacturer  = EXCLUDED.manufacturer,
+    active        = true,
+    last_seen_at  = now()
+WHERE NOT (devices.active AND devices.subscriber_id IS NOT NULL)
+RETURNING *;
+
+-- name: DeactivateSubscriberDevice :execrows
+UPDATE devices d SET active = false
+WHERE d.env_id = @env_id::uuid AND d.provider = @provider::text AND d.token = @token::text AND d.active
+  AND d.subscriber_id = (SELECT s.id FROM subscribers s WHERE s.env_id = @env_id::uuid AND s.external_id = @external_id::text);
+
+-- name: DeactivateAnonymousDevice :execrows
+UPDATE devices SET active = false
+WHERE env_id = $1 AND provider = $2 AND token = $3 AND active AND subscriber_id IS NULL;
