@@ -64,7 +64,7 @@ One Go binary, `rezify`, with roles. Small installs run `rezify all`. Large inst
 | `planner` | Turns an accepted notification into delivery batches (audience resolution, fan-out) | Bulk sends |
 | `worker` | Runs workflow steps, renders templates, calls providers | Queue depth. One pool per provider. |
 | `scheduler` | Delays, digests, fallback timers, scheduled sends, outbox sweeper, retention jobs | Light. Leader-elected. |
-| `realtime` | In-app inbox connections (SSE, WebSocket later) | Open connections |
+| `realtime` | In-app inbox connections (SSE and WebSocket) | Open connections |
 
 **Dependencies:** PostgreSQL (source of truth) and Redis (queues, rate limits, dedupe, pub/sub, caches). ClickHouse is optional for analytics at large scale. Nothing else is required.
 
@@ -78,6 +78,49 @@ Services ──► api ──┘──► Redis queue ──► planner ──�
                                                        ├─► Redis counters ─► rollups
                                                        └─► realtime (inbox) ──► SDK
 ```
+
+### 4.1 How other systems connect
+
+| Surface | Direction | Used by | Protocol | Release |
+|---|---|---|---|---|
+| Public API | In | Backends, dashboard, scripts | REST, HTTP/JSON under `/v1` | v1 |
+| gRPC API | In | Backends calling service-to-service | gRPC, gRPC-Web and Connect over HTTP/2, same port | v1 |
+| Bulk ingest | In | Backends importing millions of subscribers or devices | gRPC client streaming | v1.x |
+| Event stream | Out (client pulls) | Backends behind a firewall that cannot receive webhooks | gRPC server streaming, resumable by event id | v1.x |
+| Event webhooks | Out (Rezify pushes) | Backends that want delivery status | HTTPS POST, HMAC-signed | Phase 2 |
+| Realtime inbox | Out | Client SDKs | SSE by default, WebSocket for two-way clients | Phase 4 |
+| Provider callbacks | In | SMS and email providers (delivery reports, bounces) | HTTPS POST, verified with the provider's signature | v2 |
+| Webhook channel | Out | A notification sent to any URL | HTTPS POST, HMAC-signed | v3 |
+
+**One contract for every protocol.**
+- **Source of truth:** protobuf (`proto/rezify/v1`, managed with `buf`).
+- **Serving:** ConnectRPC serves gRPC, gRPC-Web and Connect from the same handlers. Vanguard transcodes REST onto those same handlers through `google.api.http` annotations.
+- **Docs and SDKs:** the OpenAPI document is generated from the protos and drives the REST docs and REST SDKs. A test keeps the router and the contract in sync.
+- **Probes:** health probes stay plain HTTP.
+- **Phase 1 spike:** Phase 1 opens with a spike that proves Vanguard and the OpenAPI generator are mature enough, following the 14-day release rule. If the spike fails, the fallback is OpenAPI as the source, with gRPC postponed.
+
+**One rule set for every protocol.** Business logic lives in a transport-agnostic service layer. A single interceptor applies authentication (the same service API key, sent as `authorization: Bearer` header or metadata), scope checks, rate limits and the audit log to REST and gRPC alike, so no protocol can bypass a check.
+
+**Event webhooks** (Phase 2):
+- **Registration:** each environment registers endpoints and picks the events it wants: `notification.accepted`, `delivery.sent`, `delivery.failed`, `delivery.opened`, `device.invalidated`.
+- **Body:** `{ "id", "type", "createdAt", "data" }`.
+- **Signature:**
+  - Headers: `Rezify-Event-Id` and `Rezify-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`.
+  - Receivers reject a timestamp more than 5 minutes off and deduplicate on the event id, which blocks forgery and replay.
+- **Secret:** shown once. It rotates with an overlap: during the overlap, both the old and the new secret sign every request.
+- **Delivery:**
+  - Goes through the queue on its own `webhooks` queue, at least once, with no ordering guarantee.
+  - Retries back off for up to 24 hours, then the event is dead-lettered.
+  - An endpoint that keeps failing for 3 days is disabled, and the admins are alerted.
+  - Every URL passes the egress guard (9.7).
+  - The dashboard shows the delivery log and has a replay button.
+
+**Event stream** (v1.x): the same events, served over a gRPC server stream with a resume cursor. Events are retained for 24 hours, so a client that reconnects with its last event id misses nothing within that window.
+
+**Realtime inbox** (Phase 4):
+- SSE is the default: it passes through proxies and resumes with `Last-Event-ID`.
+- WebSocket serves clients that need two-way traffic, for example marking items read without a separate call.
+- Both use the same inbox API and the same identity verification (9.4).
 
 ---
 
@@ -199,6 +242,10 @@ delivery_stats(notification_id, step, channel, provider, sent, delivered, opened
                failed, invalid, bucket_minute)
 inbox_items(id, env_id, subscriber_id, notification_id, content jsonb, read_at,
             archived_at, created_at)                        PARTITION BY RANGE (created_at) monthly
+webhook_endpoints(id, env_id, url, events text[], secret_enc, prev_secret_enc,
+                  prev_secret_expires_at, status, failing_since)
+webhook_deliveries(id, env_id, endpoint_id, event_id, status, attempts, last_status_code,
+                   ts)                                      PARTITION BY RANGE (ts) daily
 audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb)  append-only
 ```
 
@@ -270,6 +317,8 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 | Database dump exposes provider credentials | Envelope encryption with a key outside the database (9.2) |
 | One app reads another app's data | Scope enforcement in the data layer, plus Row-Level Security (9.6) |
 | SSRF through webhook URLs or remote images | Egress guard (9.7) |
+| Forged or replayed event webhooks | HMAC signature over timestamp and body, 5-minute window, event-id dedupe (4.1) |
+| A protocol that skips a check | One interceptor for REST and gRPC; per-route authorization tests run against both (4.1) |
 | Template injection or XSS in the dashboard or email | Sandboxed templates, contextual escaping (9.7) |
 | Compromised release or dependency | Signed builds, SBOM, vulnerability scanning (9.10) |
 
@@ -352,7 +401,7 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 
 - Releases built with goreleaser, signed with cosign, with an SBOM (SPDX) for each release.
 - Container image on a distroless base, running as non-root with a read-only filesystem.
-- CI runs `govulncheck`, `gosec`, dependency review, `npm audit` for the dashboard, and secret scanning. Renovate keeps dependencies current.
+- CI runs `govulncheck`, `gosec`, dependency review, `npm audit` for the dashboard, and secret scanning. Dependabot keeps Go modules and GitHub Actions current with a 14-day cooldown (built into GitHub, no app to install). Every action is pinned to a commit SHA.
 - `SECURITY.md` explains private disclosure through GitHub Security Advisories, with a 90-day disclosure window.
 
 ---
@@ -378,7 +427,7 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 |---|---|---|
 | Language | Go | Single static binary, cheap concurrency for I/O fan-out, low memory per node |
 | HTTP | `net/http` + chi | Standard library first, small router |
-| API contract | OpenAPI 3.1 first, server stubs via oapi-codegen | The same spec generates the server SDKs |
+| API contract | Protobuf as the source of truth (`buf`), ConnectRPC for gRPC/gRPC-Web/Connect, Vanguard for REST, generated OpenAPI 3.0.3 for docs (4.1) | One contract for every protocol, so they cannot drift. Confirmed by a Phase 1 spike; Phase 0 hand-writes OpenAPI only for the health probes |
 | Database access | pgx + sqlc | Type-safe SQL, no ORM, full control of every query plan |
 | Migrations | goose (embedded) | Simple up/down SQL, runs from the binary |
 | Queue | Pluggable `queue.Driver`, selected by `REZIFY_QUEUE_DRIVER`. v1: `redis` (our own Redis Streams consumer groups). v1.x: `nats` (JetStream). Later, optional: `postgres`. | Redis is already required, and our own driver gives full control of lanes, delay, ack and claim. asynq was rejected: one release in the 22 months before 2026-11, 292 open issues. JetStream adds native clustering, redelivery and dedupe for very large installs. |
@@ -451,13 +500,13 @@ Every provider passes the same contract test suite against its fake server.
 | Phase | Output |
 |---|---|
 | 0. Foundation | Decisions in section 12, repo skeleton, CI, OpenAPI skeleton, fake provider servers, `queue.Driver` interface and its contract test suite |
-| 1. Core | Tenancy, members and roles, services and keys, credential encryption, subscribers and devices, trigger API, outbox, planner, worker, FCM, APNs, Web Push, retries, dedupe, token cleanup, audit log |
-| 2. Dashboard v1 | Setup wizard (credential upload and test send), compose and send, templates with locales, subscriber search, delivery stats, keys and members |
+| 1. Core | API contract spike (protobuf + ConnectRPC + Vanguard), Redis Streams queue driver passing `queuetest`, then tenancy, members and roles, services and keys, credential encryption, subscribers and devices, trigger API, outbox, planner, worker, FCM, APNs, Web Push, retries, dedupe, token cleanup, audit log |
+| 2. Dashboard v1 | Setup wizard (credential upload and test send), compose and send, templates with locales, subscriber search, delivery stats, keys and members, event webhooks with delivery log and replay |
 | 3. SDKs v1 | Android, iOS, Web, Flutter, React Native: registration, identity verification, opens, OEM battery guidance (Android) |
-| 4. In-app inbox | `realtime`, inbox API, web and mobile inbox components |
+| 4. In-app inbox | `realtime` with SSE and WebSocket, inbox API, web and mobile inbox components |
 | 5. Dogfood | BanglaReels and MuslimReels on Rezify next to OneSignal, compare delivery, then cut over |
 | 6. v1.0 | Load-test targets met, security review done, docs site, public release |
-| Then | v2 and v3 channels (section 2), workflows with fallback and digest, segments UI, ClickHouse sink, Redis Cluster |
+| Then | gRPC bulk ingest and event stream, v2 and v3 channels (section 2), workflows with fallback and digest, segments UI, ClickHouse sink, Redis Cluster |
 
 ## 14. Open questions
 
@@ -465,3 +514,4 @@ Every provider passes the same contract test suite against its fake server.
 2. Large-send approval default threshold (proposed 100k).
 3. Is SMTP enough for email in v2, or are API providers needed at the same time?
 4. Will hosted Rezify ever be offered? AGPL plus a CLA keeps that option open.
+5. API source of truth: confirm protobuf after the Phase 1 spike (4.1).

@@ -17,6 +17,12 @@ Open source, self-hosted notification platform: push, in-app, email, SMS and cha
 | `brand/` | Logo source (SVG) and exported PNGs |
 | `LICENSE` | AGPL-3.0 (server). Each SDK directory carries its own Apache-2.0 `LICENSE` |
 | `.private/` | Owner's private notes. Gitignored, never commit or quote it in public files |
+| `cmd/rezify`, `cmd/rezify-fakes` | The binary, and the fake-provider runner for load tests |
+| `internal/` | One package per concern: `cli`, `config`, `health`, `httpserver`, `queue`... |
+| `internal/queue/queuetest` | Contract suite every queue driver must pass |
+| `openapi/rezify.yaml` | API contract (OpenAPI 3.0.3); a test fails if the router differs |
+| `test/fakeproviders` | Fake FCM, APNs and Web Push used by all tests |
+| `Makefile` | `make check` runs every CI gate locally |
 
 Everything for this project lives inside this folder. There is no need to search elsewhere on the machine.
 
@@ -25,7 +31,8 @@ Everything for this project lives inside this folder. There is no need to search
 - One install = one company. Inside it: apps, each with `development` and `production` environments, and services that call the API with scoped keys. No `org` table. Every tenant row carries `env_id`.
 - Omnichannel core (subscriber, preference, workflow, template, provider plugin). Channels ship in tiers: v1 push (FCM, APNs, Web Push) and the in-app inbox.
 - Go, PostgreSQL and Redis. Queue is a pluggable `queue.Driver`: own Redis Streams driver first, NATS JetStream later. No asynq.
-- pgx + sqlc (no ORM), chi, OpenAPI-first, goose migrations, React + Vite dashboard embedded with `go:embed`.
+- pgx + sqlc (no ORM), chi, goose migrations, React + Vite dashboard embedded with `go:embed`.
+- API: one protobuf contract served as REST, gRPC, gRPC-Web and Connect (ConnectRPC + Vanguard), confirmed by a Phase 1 spike. One interceptor applies auth, scopes and rate limits to every protocol. Event webhooks are HMAC-signed; the realtime inbox uses SSE and WebSocket (spec 4.1).
 - Every provider implements the same `Provider` interface and passes one shared contract test suite against an in-repo fake server.
 
 ## Rules for working here
