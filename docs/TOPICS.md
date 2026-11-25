@@ -38,9 +38,15 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 
-### 1.2 Roles and process layout 🚧 (api ✅, scheduler ✅, planner 🚧, others 📋)
+### 1.2 Roles and process layout 🚧 (api, scheduler and planner ✅; worker 🚧; realtime 📋)
 - **Command:** `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`).
-- **What runs today:** `api`, `planner` and `scheduler`. The other roles log "not built yet". Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
+- **What runs today:** `api`, `planner`, `worker` (its batch step) and `scheduler`. `realtime` logs "not built yet".
+- **Worker (batch step, spec 5.4):**
+  - Each batch loads its subscribers and their active devices with one query each, and picks each subscriber's message by locale.
+  - It queues delivery jobs of up to 500 devices on each provider's own queue (`deliver.fcm`, `deliver.apns`, `deliver.webpush`, `deliver.hms`), in the notification's lane.
+  - Jobs carry device ids, not tokens. A batch delivered twice queues each chunk once.
+  - Provider workers that send them arrive in 1.7; until then delivery jobs wait in their queues, so **do not run 1.6 in production**.
+  - Preferences, quiet hours and frequency caps are 📋. Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
 - **Planner:**
   - It needs the database. Any number of instances can run it.
   - Each delivery of a plan job claims its notification with a 2-minute lease under its own token, so two plan jobs (or two deliveries in one process) never fan out twice. A dead planner is replaced.
@@ -233,7 +239,8 @@ Design: spec section 4.1.
 | Store: goose migrations, sqlc queries, `InEnv`/`Admin` | ✅ | `internal/store`, `make sqlc-generate` |
 | Partitioned tables: the partition function runs as owner (`SECURITY DEFINER`), partitions grant nothing, the catalog tests check them separately; `Store.TryLead` leader election | 🚧 | migration 00007, `internal/store` |
 | Pipeline jobs and queues (`plan`, `batch`), stored content and locale resolution | 🚧 | `internal/pipeline` |
-| Planner: lease claim, resumable keyset fan-out, backpressure through `queue.Driver.Depth` | 🚧 | `internal/planner`, migration 00008 |
+| Planner: lease claim, resumable keyset fan-out, backpressure through `queue.Driver.Depth` | ✅ | `internal/planner`, migrations 00008/00009 |
+| Batch worker: one query per table per batch, delivery jobs per provider (bulkhead), deterministic chunks | 🚧 | `internal/worker`, `internal/pipeline` |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
 | Fake providers for tests and load tests | ✅ | `test/fakeproviders`, `rezify-fakes` |
 | Testing practice: real PostgreSQL/Redis via testcontainers, mutation checks, independent reviews | ✅ | `CONTRIBUTING.md`, phase plans |
