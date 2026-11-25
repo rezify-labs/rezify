@@ -22,6 +22,7 @@ func Run(t *testing.T, newDriver func(t *testing.T) queue.Driver) {
 	t.Run("dead-letters after max attempts", func(t *testing.T) { testDeadLetter(t, newDriver(t)) })
 	t.Run("dead-letters permanent errors at once", func(t *testing.T) { testPermanent(t, newDriver(t)) })
 	t.Run("honours RetryAfter", func(t *testing.T) { testRetryAfter(t, newDriver(t)) })
+	t.Run("depth counts unfinished jobs", func(t *testing.T) { testDepth(t, newDriver(t)) })
 	t.Run("honours enqueue delay", func(t *testing.T) { testDelay(t, newDriver(t)) })
 	t.Run("serves transactional before bulk", func(t *testing.T) { testLanePriority(t, newDriver(t)) })
 	t.Run("rejects duplicate unique keys while pending", func(t *testing.T) { testUnique(t, newDriver(t)) })
@@ -590,4 +591,53 @@ func testNoStartAfterCancel(t *testing.T, d queue.Driver) {
 	if attempt.Load() != 1 {
 		t.Fatalf("first live delivery is attempt %d, want 1 (no attempt burned)", attempt.Load())
 	}
+}
+
+func testDepth(t *testing.T, d queue.Driver) {
+	ctx := context.Background()
+	q := qname(t)
+	depth := func() int64 {
+		t.Helper()
+		n, err := d.Depth(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := depth(); n != 0 {
+		t.Fatalf("empty queue depth = %d", n)
+	}
+	for _, m := range []queue.Message{
+		{Queue: q, Lane: queue.LaneTransactional, Kind: "k"},
+		{Queue: q, Lane: queue.LaneBulk, Kind: "k"},
+		{Queue: q, Lane: queue.LaneBulk, Kind: "k", Delay: time.Hour},
+	} {
+		if _, err := d.Enqueue(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := depth(); n != 3 {
+		t.Fatalf("depth = %d, want 3 (two ready, one delayed)", n)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	release := make(chan struct{})
+	started := make(chan struct{}, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- d.Consume(cctx, queue.ConsumeOptions{Queue: q, Concurrency: 2}, func(context.Context, queue.Job) error {
+			started <- struct{}{}
+			<-release
+			return nil
+		})
+	}()
+	<-started
+	<-started
+	if n := depth(); n != 3 {
+		t.Fatalf("depth with two jobs in flight = %d, want 3", n)
+	}
+	close(release)
+	eventually(t, 2*time.Second, func() bool { return depth() == 1 }, "settled jobs leave the depth")
+	cancel()
+	<-done
 }

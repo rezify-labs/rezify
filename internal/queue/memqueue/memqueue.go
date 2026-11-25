@@ -253,6 +253,17 @@ func (d *Driver) Consume(ctx context.Context, o queue.ConsumeOptions, h queue.Ha
 	}
 }
 
+// Depth implements queue.Driver.
+func (d *Driver) Depth(_ context.Context, q string) (int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s, ok := d.queues[q]
+	if !ok {
+		return 0, nil
+	}
+	return int64(len(s.ready) + len(s.held)), nil
+}
+
 // DeadLetters implements queue.Driver. It returns copies; unknown queues are not created.
 func (d *Driver) DeadLetters(_ context.Context, q string, limit int) ([]queue.Job, error) {
 	d.mu.Lock()
