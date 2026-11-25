@@ -333,7 +333,7 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 
 ### 9.3 Service API keys
 
-- **Format:** `rzf_live_` or `rzf_test_` + 32 random bytes in base62. The prefix makes leaked keys easy to find with secret scanners (we register the pattern with GitHub secret scanning).
+- **Format:** `rzf_live_` or `rzf_test_` + 32 random bytes in base62. A live key may only cover production environments and a test key only development ones, so a test key can never reach real users (built in Phase 1.4). The prefix makes leaked keys easy to find with secret scanners (we register the pattern with GitHub secret scanning).
 - **Storage:** only the SHA-256 hash is stored, which is safe for high-entropy keys. The full key is shown once. Comparison is constant-time.
 - **Scope:** environments, permissions (`notifications:send`, `subscribers:write`, `subscribers:read`, `templates:write`, `analytics:read`), lane (`transactional` / `bulk`), optional IP allowlist, optional expiry.
 - **Rotation:** create a new key, use both during an overlap, then revoke the old one. `last_used_at` is shown so stale keys can be removed.
@@ -385,7 +385,7 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 
 ### 9.9 Audit and privacy
 
-- **Audit log:** append-only (no `UPDATE`/`DELETE` grants for the app role). It records:
+- **Audit log:** append-only. The runtime role owns no tables and holds only `SELECT`/`INSERT` on `audit_log`, and triggers block changes even for the owner. Migrations run as a separate owner role (built in Phase 1.4, `docs/operations/database-roles.md`). It records:
   - every credential, key, member, role, template, workflow and settings change,
   - every dashboard send,
   - every large-send approval,

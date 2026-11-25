@@ -18,10 +18,10 @@ func migrate(ctx context.Context, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("invalid configuration:\n%w", err)
 	}
-	if cfg.DatabaseURL == "" {
-		return errors.New("REZIFY_DATABASE_URL is required for migrate")
+	if cfg.MigrationURL == "" {
+		return errors.New("REZIFY_MIGRATION_DATABASE_URL (the owner role) is required for migrate")
 	}
-	st, err := store.Open(ctx, cfg.DatabaseURL)
+	st, err := store.OpenMigrator(ctx, cfg.MigrationURL)
 	if err != nil {
 		return err
 	}

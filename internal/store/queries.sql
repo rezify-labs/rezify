@@ -41,3 +41,69 @@ ORDER BY subscriber_id, id;
 
 -- name: DeactivateDevice :execrows
 UPDATE devices SET active = false WHERE env_id = $1 AND provider = $2 AND token = $3 AND active;
+
+-- name: ListEnvironmentIDs :many
+SELECT id FROM environments ORDER BY id;
+
+-- name: CreateService :one
+INSERT INTO services (id, name) VALUES ($1, $2) RETURNING *;
+
+-- name: CreateAPIKey :one
+INSERT INTO api_keys (id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING *;
+
+-- name: GetAPIKeyByHash :one
+SELECT * FROM api_keys WHERE key_hash = $1;
+
+-- name: TouchAPIKey :exec
+-- At most one write per key per minute, so verifying keys at high request rates does not
+-- turn every request into a database write.
+-- Revoked and expired keys are never touched, so "last used" stays truthful.
+UPDATE api_keys SET last_used_at = now()
+WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
+  AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now());
+
+-- name: RevokeAPIKey :execrows
+UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL;
+
+-- name: UpsertProviderCredential :one
+INSERT INTO provider_credentials (id, env_id, provider, sealed, key_version, fingerprint)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (env_id, provider) DO UPDATE SET
+    sealed      = EXCLUDED.sealed,
+    key_version = EXCLUDED.key_version,
+    fingerprint = EXCLUDED.fingerprint,
+    status      = 'active',
+    updated_at  = now()
+RETURNING id, env_id, provider, key_version, fingerprint, status, created_at, updated_at;
+
+-- name: GetProviderCredential :one
+SELECT * FROM provider_credentials WHERE env_id = $1 AND provider = $2;
+
+-- name: ListCredentialsNeedingRewrap :many
+-- Keyset pagination: the caller passes the last id it saw.
+SELECT id, provider, sealed, key_version FROM provider_credentials
+WHERE env_id = $1 AND key_version <> @current_version::integer AND id > @after_id::uuid
+ORDER BY id
+LIMIT $2;
+
+-- name: RewrapProviderCredential :execrows
+-- Compare-and-swap on the exact blob that was read: a Save in between (even one sealed
+-- under the same key version by an instance not yet restarted) must win, or rotation
+-- would silently bring back a credential that was just replaced.
+UPDATE provider_credentials SET sealed = $2, key_version = $3, updated_at = now()
+WHERE id = $1 AND sealed = @old_sealed::bytea;
+
+-- name: DeleteProviderCredential :execrows
+DELETE FROM provider_credentials WHERE env_id = $1 AND provider = $2;
+
+-- name: AppendAudit :exec
+INSERT INTO audit_log (id, actor_type, actor_id, action, target, env_id, ip, meta)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: GetEnvironmentKinds :many
+SELECT id, kind FROM environments WHERE id = ANY(@ids::uuid[]);
+
+-- name: ListAuditByTarget :many
+SELECT * FROM audit_log WHERE target = $1 ORDER BY at, id LIMIT 100;

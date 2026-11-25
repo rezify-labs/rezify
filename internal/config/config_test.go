@@ -2,9 +2,13 @@ package config
 
 import (
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rezify-labs/rezify/internal/secrets"
 )
 
 func env(m map[string]string) func(string) string {
@@ -77,5 +81,36 @@ func TestDatabaseURLValidation(t *testing.T) {
 	_, err = Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_DATABASE_URL": "mysql://u:hunter2@db/x"}))
 	if err == nil || !strings.Contains(err.Error(), "REZIFY_DATABASE_URL") || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestMasterKeys(t *testing.T) {
+	key := secrets.GenerateKey()
+	c, err := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_MASTER_KEYS": "3:" + key}))
+	if err != nil || c.MasterKeys == nil || c.MasterKeys.Current() != 3 {
+		t.Fatalf("inline keys: %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "keys")
+	if err := os.WriteFile(file, []byte("4:"+key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_MASTER_KEYS_FILE": file}))
+	if err != nil || c.MasterKeys.Current() != 4 {
+		t.Fatalf("keys file: %v", err)
+	}
+	for name, e := range map[string]map[string]string{
+		"both set":     {"REZIFY_MASTER_KEYS": "1:" + key, "REZIFY_MASTER_KEYS_FILE": file},
+		"short key":    {"REZIFY_MASTER_KEYS": "1:" + key[:20]},
+		"missing file": {"REZIFY_MASTER_KEYS_FILE": filepath.Join(t.TempDir(), "nope")},
+	} {
+		e["REZIFY_QUEUE_DRIVER"] = "memory"
+		_, err := Load(env(e))
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if strings.Contains(err.Error(), key[:20]) {
+			t.Errorf("%s: error leaks key material: %v", name, err)
+		}
 	}
 }
