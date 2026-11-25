@@ -1144,6 +1144,79 @@ func (q *Queries) ListStalledPlans(ctx context.Context, arg ListStalledPlansPara
 	return items, nil
 }
 
+const listSubscribersByExternalIDs = `-- name: ListSubscribersByExternalIDs :many
+SELECT id, locale FROM subscribers WHERE env_id = $1 AND external_id = ANY($2::text[])
+`
+
+type ListSubscribersByExternalIDsParams struct {
+	EnvID       uuid.UUID
+	ExternalIds []string
+}
+
+type ListSubscribersByExternalIDsRow struct {
+	ID     uuid.UUID
+	Locale *string
+}
+
+// A list batch: the notification's external ids, resolved in one query; unknown ids drop out.
+func (q *Queries) ListSubscribersByExternalIDs(ctx context.Context, arg ListSubscribersByExternalIDsParams) ([]ListSubscribersByExternalIDsRow, error) {
+	rows, err := q.db.Query(ctx, listSubscribersByExternalIDs, arg.EnvID, arg.ExternalIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubscribersByExternalIDsRow
+	for rows.Next() {
+		var i ListSubscribersByExternalIDsRow
+		if err := rows.Scan(&i.ID, &i.Locale); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSubscribersInRange = `-- name: ListSubscribersInRange :many
+SELECT id, locale FROM subscribers
+WHERE env_id = $1::uuid AND id > $2::uuid AND id <= $3::uuid
+ORDER BY id
+`
+
+type ListSubscribersInRangeParams struct {
+	EnvID   uuid.UUID
+	After   uuid.UUID
+	Through uuid.UUID
+}
+
+type ListSubscribersInRangeRow struct {
+	ID     uuid.UUID
+	Locale *string
+}
+
+// A range batch: (after, through] in id order, served by subscribers_by_env_id.
+func (q *Queries) ListSubscribersInRange(ctx context.Context, arg ListSubscribersInRangeParams) ([]ListSubscribersInRangeRow, error) {
+	rows, err := q.db.Query(ctx, listSubscribersInRange, arg.EnvID, arg.After, arg.Through)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubscribersInRangeRow
+	for rows.Next() {
+		var i ListSubscribersInRangeRow
+		if err := rows.Scan(&i.ID, &i.Locale); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTLSCacheNeedingRewrap = `-- name: ListTLSCacheNeedingRewrap :many
 SELECT name, sealed FROM tls_cache WHERE key_version <> $1::integer ORDER BY name
 `

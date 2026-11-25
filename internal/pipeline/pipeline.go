@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,6 +104,90 @@ func DecodeBatch(payload []byte) (BatchJob, error) {
 		return BatchJob{}, errors.New("pipeline: incomplete batch job")
 	}
 	return j, nil
+}
+
+// Delivery jobs ask a provider worker (spec 5.5) to send to a chunk of devices. Each
+// provider has its own queue (bulkhead): a slow provider cannot hold up the others.
+const (
+	KindDeliver = "deliver.devices"
+	// MaxDevicesPerDelivery bounds one delivery job.
+	MaxDevicesPerDelivery = 500
+)
+
+// Providers that have a delivery queue.
+var Providers = []string{"fcm", "apns", "webpush", "hms"}
+
+// DeliveryQueue names a provider's queue.
+func DeliveryQueue(provider string) string { return "deliver." + provider }
+
+// DeliveryJob is up to MaxDevicesPerDelivery devices of one provider from one batch. It
+// carries device ids, not push tokens: the provider worker reads the token when it
+// sends, so tokens stay out of the queue and a device deactivated meanwhile is skipped.
+type DeliveryJob struct {
+	NotificationID uuid.UUID          `json:"notification_id"`
+	EnvID          uuid.UUID          `json:"env_id"`
+	CreatedAt      time.Time          `json:"created_at"`
+	Seq            int                `json:"seq"`   // the batch
+	Chunk          int                `json:"chunk"` // within the batch and provider
+	Provider       string             `json:"provider"`
+	Messages       map[string]Message `json:"messages"` // by locale key ("" is the default)
+	Devices        []DeliveryDevice   `json:"devices"`
+}
+
+// DeliveryDevice is one device and the locale key of the message it receives.
+type DeliveryDevice struct {
+	ID           uuid.UUID `json:"id"`
+	SubscriberID uuid.UUID `json:"subscriber_id"`
+	Message      string    `json:"message"`
+}
+
+// EnqueueDelivery queues j. A job already pending for the same batch, provider and chunk
+// counts as success: a batch delivered twice produces the same chunks.
+func EnqueueDelivery(ctx context.Context, q queue.Driver, j DeliveryJob, lane queue.Lane) error {
+	payload, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	_, err = q.Enqueue(ctx, queue.Message{
+		Queue: DeliveryQueue(j.Provider), Lane: lane, Kind: KindDeliver, Payload: payload,
+		UniqueKey: "deliver:" + j.NotificationID.String() + ":" + strconv.Itoa(j.Seq) + ":" + j.Provider + ":" + strconv.Itoa(j.Chunk),
+	})
+	if errors.Is(err, queue.ErrDuplicate) {
+		return nil
+	}
+	return err
+}
+
+// DecodeDelivery reads a delivery job's payload.
+func DecodeDelivery(payload []byte) (DeliveryJob, error) {
+	var j DeliveryJob
+	if err := json.Unmarshal(payload, &j); err != nil {
+		return DeliveryJob{}, err
+	}
+	if j.NotificationID == uuid.Nil || j.EnvID == uuid.Nil || j.CreatedAt.IsZero() || len(j.Devices) == 0 ||
+		len(j.Devices) > MaxDevicesPerDelivery || !slices.Contains(Providers, j.Provider) {
+		return DeliveryJob{}, errors.New("pipeline: incomplete delivery job")
+	}
+	for _, d := range j.Devices {
+		if _, ok := j.Messages[d.Message]; !ok {
+			return DeliveryJob{}, errors.New("pipeline: delivery job names a missing message")
+		}
+	}
+	return j, nil
+}
+
+// MessageKey is the Localized key Content.For uses for locale: the exact locale, its
+// language, or "" for the defaults. Devices sharing a key share one message.
+func (c Content) MessageKey(locale string) string {
+	if _, ok := c.Localized[locale]; ok && locale != "" {
+		return locale
+	}
+	if lang, _, cut := strings.Cut(locale, "-"); cut {
+		if _, ok := c.Localized[lang]; ok {
+			return lang
+		}
+	}
+	return ""
 }
 
 // Content is a notification's message as stored (spec 5.1). Workflows and templates
