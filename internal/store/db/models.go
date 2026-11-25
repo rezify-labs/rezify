@@ -96,3 +96,10 @@ type Subscriber struct {
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
+
+type TlsCache struct {
+	Name       string
+	Sealed     []byte
+	KeyVersion int32
+	UpdatedAt  time.Time
+}

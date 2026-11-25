@@ -189,6 +189,15 @@ func (q *Queries) DeleteProviderCredential(ctx context.Context, arg DeleteProvid
 	return result.RowsAffected(), nil
 }
 
+const deleteTLSCache = `-- name: DeleteTLSCache :exec
+DELETE FROM tls_cache WHERE name = $1
+`
+
+func (q *Queries) DeleteTLSCache(ctx context.Context, name string) error {
+	_, err := q.db.Exec(ctx, deleteTLSCache, name)
+	return err
+}
+
 const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
 SELECT id, service_id, key_hash, display_prefix, live, env_ids, scopes, lane, expires_at, revoked_at, last_used_at, created_at FROM api_keys WHERE key_hash = $1
 `
@@ -309,6 +318,17 @@ func (q *Queries) GetSubscriberByExternalID(ctx context.Context, arg GetSubscrib
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getTLSCache = `-- name: GetTLSCache :one
+SELECT sealed FROM tls_cache WHERE name = $1
+`
+
+func (q *Queries) GetTLSCache(ctx context.Context, name string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getTLSCache, name)
+	var sealed []byte
+	err := row.Scan(&sealed)
+	return sealed, err
 }
 
 const listActiveDevicesForSubscribers = `-- name: ListActiveDevicesForSubscribers :many
@@ -465,6 +485,51 @@ func (q *Queries) ListEnvironmentIDs(ctx context.Context) ([]uuid.UUID, error) {
 	return items, nil
 }
 
+const listTLSCacheNeedingRewrap = `-- name: ListTLSCacheNeedingRewrap :many
+SELECT name, sealed FROM tls_cache WHERE key_version <> $1::integer ORDER BY name
+`
+
+type ListTLSCacheNeedingRewrapRow struct {
+	Name   string
+	Sealed []byte
+}
+
+func (q *Queries) ListTLSCacheNeedingRewrap(ctx context.Context, currentVersion int32) ([]ListTLSCacheNeedingRewrapRow, error) {
+	rows, err := q.db.Query(ctx, listTLSCacheNeedingRewrap, currentVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTLSCacheNeedingRewrapRow
+	for rows.Next() {
+		var i ListTLSCacheNeedingRewrapRow
+		if err := rows.Scan(&i.Name, &i.Sealed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const putTLSCache = `-- name: PutTLSCache :exec
+INSERT INTO tls_cache (name, sealed, key_version) VALUES ($1, $2, $3)
+ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, key_version = EXCLUDED.key_version, updated_at = now()
+`
+
+type PutTLSCacheParams struct {
+	Name       string
+	Sealed     []byte
+	KeyVersion int32
+}
+
+func (q *Queries) PutTLSCache(ctx context.Context, arg PutTLSCacheParams) error {
+	_, err := q.db.Exec(ctx, putTLSCache, arg.Name, arg.Sealed, arg.KeyVersion)
+	return err
+}
+
 const revokeAPIKey = `-- name: RevokeAPIKey :execrows
 UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
 `
@@ -495,6 +560,31 @@ type RewrapProviderCredentialParams struct {
 func (q *Queries) RewrapProviderCredential(ctx context.Context, arg RewrapProviderCredentialParams) (int64, error) {
 	result, err := q.db.Exec(ctx, rewrapProviderCredential,
 		arg.ID,
+		arg.Sealed,
+		arg.KeyVersion,
+		arg.OldSealed,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const rewrapTLSCache = `-- name: RewrapTLSCache :execrows
+UPDATE tls_cache SET sealed = $2, key_version = $3, updated_at = now()
+WHERE name = $1 AND sealed = $4::bytea
+`
+
+type RewrapTLSCacheParams struct {
+	Name       string
+	Sealed     []byte
+	KeyVersion int32
+	OldSealed  []byte
+}
+
+func (q *Queries) RewrapTLSCache(ctx context.Context, arg RewrapTLSCacheParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rewrapTLSCache,
+		arg.Name,
 		arg.Sealed,
 		arg.KeyVersion,
 		arg.OldSealed,
