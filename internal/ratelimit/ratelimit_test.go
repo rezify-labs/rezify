@@ -120,7 +120,7 @@ func TestFallbackTimesOutSlowPrimary(t *testing.T) {
 		t.Skip("needs Docker")
 	}
 	slow := redis.NewClient(&redis.Options{Addr: "10.255.255.1:6379", DialTimeout: 5 * time.Second}) // unroutable: dials hang
-	defer slow.Close()
+	defer func() { _ = slow.Close() }()
 	f := &ratelimit.Fallback{Primary: ratelimit.NewRedis(slow, "x:"), Secondary: ratelimit.NewMemory(100), Timeout: 100 * time.Millisecond}
 	start := time.Now()
 	if d, err := f.Allow(context.Background(), "k", ratelimit.Limit{Rate: 1, Burst: 1}); err != nil || !d.Allowed {
