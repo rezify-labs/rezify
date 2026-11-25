@@ -36,6 +36,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_AUTH_FAILURES` | `2,20` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_KEY` | `1000,2000` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
+| `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 
 ### 1.2 Roles and process layout ✅ (api only) / 📋 (others)
 `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`). Only `api` runs today; the others log "not built yet". Code: `internal/cli/roles.go`, `serve.go`. Spec section 4.
@@ -154,7 +155,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - an anonymous caller cannot detach or deactivate a logged-in user's device;
   - a verified login moves the token;
   - responses never reveal whether anything exists.
-- **Limits:** the 1.10 limits apply; an unknown key or a wrong hash counts as a failed login. There is also a per-device limit.
+- **Limits:** client calls have their own address, failed-login and per-environment buckets, apart from the server API's (carrier NAT). There is also a per-device limit, kept in its own limiter, and at most 20 active devices per subscriber.
 - **Caching:** environments and secrets are cached for 30 s, so a rotation takes up to 30 s to apply.
 - **CORS:** any origin, without credentials, on client paths only.
 - **To document:**

@@ -71,7 +71,7 @@ rezify admin idv-secret ENVIRONMENT_ID 24h
 
 - **Grace period:** the previous secret keeps working for the grace period, so you can deploy the new secret to your backends first. The default is 24h; 720h is the most allowed.
 - **Ending it at once:** use `0` to end the old secret immediately, for example after a leak.
-- **Several rotations:** no older secret ever outlives the newest grace period.
+- **Several rotations:** no older secret ever outlives the newest grace period, and at most five secrets are valid at once. A sixth rotation within the grace period ends the oldest at once.
 - **Propagation:** instances cache environments for 30 s, so a rotation takes up to 30 s to reach all of them.
 - **Master key rotation:** `rezify keys rotate` re-wraps identity verification secrets along with the other sealed data.
 
@@ -87,14 +87,28 @@ rezify admin idv-required ENVIRONMENT_ID false
 
 ## Limits
 
-- **Per address and failed logins** (see `rate-limits.md`) apply here too. An unknown app key or a wrong hash counts as a failed login.
-- **Per device:** each push token also has its own limit, `REZIFY_RATE_LIMIT_PER_DEVICE`, default `0.2,10` (a burst of 10, then one call every 5 s).
+Client calls have their own limits, separate from the server API's. Phones share addresses behind carrier NAT, so these limits are looser, and a misbehaving app user can never lock out a backend that calls from the same address.
+
+| Variable | Default | Counts |
+|---|---|---|
+| `REZIFY_RATE_LIMIT_CLIENT_PER_IP` | `10,100` | Client calls from one address |
+| `REZIFY_RATE_LIMIT_CLIENT_AUTH_FAILURES` | `10,100` | Unknown app keys and wrong hashes from one address. Once used up, the address is refused before any lookup |
+| `REZIFY_RATE_LIMIT_CLIENT_PER_ENV` | `1000,10000` | One app's client calls from every address together. This bounds what the public key can write |
+| `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Calls for one push token (a burst of 10, then one every 5 s) |
+
+- **Raising the per-environment limit:** do this for a large app whose launches register more than 1000 devices a second.
+- **Devices per subscriber:** a subscriber keeps at most **20** active devices through the client API. Registering another deactivates the one seen least recently, so made-up tokens cannot multiply every notification to a user into provider sends.
 
 ## Browsers
 
 - **CORS:** client API paths answer CORS for any origin, without credentials.
 - **Why that is safe:** client calls authenticate with headers, never cookies, so a page on another site can do nothing it could not do by sending the same headers itself.
 - **Server API:** it does not answer CORS. Browsers must never hold a service key.
+
+## What a hash does not protect
+
+- **A hash never expires.** It is a permanent credential for its user until the environment's secret is rotated, so treat it like a session token. JWT identity verification, with expiry, is planned.
+- **A push token is the only proof that a device is owned.** A verified user who learns someone else's token can move it to themselves. Push tokens are not shown anywhere and are never logged, but an app should not expose them.
 
 ## Not yet
 

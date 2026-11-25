@@ -9,6 +9,8 @@ Rezify limits API calls in three ways, over REST and gRPC alike:
 | Per key | `REZIFY_RATE_LIMIT_PER_KEY` | `1000,2000` | Every call made with one API key |
 | Per device | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls for one push token (see `identity-verification.md`) |
 
+Client SDK calls (`/v1/client/…`) use their own per-address, failed-login and per-environment limits instead of the first two rows: `REZIFY_RATE_LIMIT_CLIENT_PER_IP`, `_CLIENT_AUTH_FAILURES` and `_CLIENT_PER_ENV`. See `identity-verification.md`.
+
 ## Setting a limit
 
 - **Format:** each value is `RATE,BURST`.
