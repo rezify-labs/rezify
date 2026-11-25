@@ -67,6 +67,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		defer st.Close()
 		opts.Checks = append(opts.Checks, health.Check{Name: "database", Run: st.Ping})
+		if cfg.MasterKeys == nil {
+			log.Warn("REZIFY_MASTER_KEYS is not set; client SDK calls can only register anonymous devices")
+		}
 		limiter, closeLimiter, err := rateLimiter(cfg, log)
 		if err != nil {
 			return err
@@ -77,7 +80,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			PerIP:        cfg.RateLimits.PerIP,
 			AuthFailures: cfg.RateLimits.AuthFailures,
 			PerKey:       cfg.RateLimits.PerKey,
+			PerDevice:    cfg.RateLimits.PerDevice,
 			Proxies:      clientip.New(cfg.TrustedProxies),
+			IDVKeys:      cfg.MasterKeys,
 		})
 		if err != nil {
 			return err

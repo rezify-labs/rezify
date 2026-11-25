@@ -48,6 +48,7 @@ type RateLimits struct {
 	PerIP        ratelimit.Limit // every API request, before authentication
 	AuthFailures ratelimit.Limit // failed authentications per client address
 	PerKey       ratelimit.Limit // every request, per API key
+	PerDevice    ratelimit.Limit // client SDK calls, per push token
 }
 
 // TLS modes.
@@ -81,6 +82,7 @@ func Load(getenv func(string) string) (Config, error) {
 			PerIP:        ratelimit.Limit{Rate: 2000, Burst: 4000},
 			AuthFailures: ratelimit.Limit{Rate: 2, Burst: 20},
 			PerKey:       ratelimit.Limit{Rate: 1000, Burst: 2000},
+			PerDevice:    ratelimit.Limit{Rate: 0.2, Burst: 10},
 		},
 	}
 	var errs []error
@@ -239,6 +241,7 @@ func loadProxiesAndLimits(getenv func(string) string, c *Config, errs []error) [
 		"REZIFY_RATE_LIMIT_PER_IP":        &c.RateLimits.PerIP,
 		"REZIFY_RATE_LIMIT_AUTH_FAILURES": &c.RateLimits.AuthFailures,
 		"REZIFY_RATE_LIMIT_PER_KEY":       &c.RateLimits.PerKey,
+		"REZIFY_RATE_LIMIT_PER_DEVICE":    &c.RateLimits.PerDevice,
 	} {
 		v := getenv(name)
 		if v == "" {
