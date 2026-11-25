@@ -97,7 +97,7 @@ Services ──► api ──┘──► Redis queue ──► planner ──�
 - **Serving:** ConnectRPC serves gRPC, gRPC-Web and Connect from the same handlers. Vanguard transcodes REST onto those same handlers through `google.api.http` annotations.
 - **Docs and SDKs:** the OpenAPI document is generated from the protos and drives the REST docs and REST SDKs. A test keeps the router and the contract in sync.
 - **Probes:** health probes stay plain HTTP.
-- **Phase 1 spike:** Phase 1 opens with a spike that proves Vanguard and the OpenAPI generator are mature enough, following the 14-day release rule. If the spike fails, the fallback is OpenAPI as the source, with gRPC postponed.
+- **Spike result:** confirmed on 2026-11-25 by spike 1.1 (`docs/spikes/2026-11-25-api-contract.md`). connect-go v2, Vanguard v0.5.0 (pinned), errors in the `google.rpc.Status` shape.
 
 **One rule set for every protocol.** Business logic lives in a transport-agnostic service layer. A single interceptor applies authentication (the same service API key, sent as `authorization: Bearer` header or metadata), scope checks, rate limits and the audit log to REST and gRPC alike, so no protocol can bypass a check.
 
@@ -427,7 +427,7 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 |---|---|---|
 | Language | Go | Single static binary, cheap concurrency for I/O fan-out, low memory per node |
 | HTTP | `net/http` + chi | Standard library first, small router |
-| API contract | Protobuf as the source of truth (`buf`), ConnectRPC for gRPC/gRPC-Web/Connect, Vanguard for REST, generated OpenAPI 3.0.3 for docs (4.1) | One contract for every protocol, so they cannot drift. Confirmed by a Phase 1 spike; Phase 0 hand-writes OpenAPI only for the health probes |
+| API contract | Protobuf as the source of truth (`buf`), ConnectRPC for gRPC/gRPC-Web/Connect, Vanguard for REST, generated OpenAPI 3.0.3 for docs (4.1) | One contract for every protocol, so they cannot drift. Confirmed by spike 1.1; Phase 0 hand-writes OpenAPI only for the health probes |
 | Database access | pgx + sqlc | Type-safe SQL, no ORM, full control of every query plan |
 | Migrations | goose (embedded) | Simple up/down SQL, runs from the binary |
 | Queue | Pluggable `queue.Driver`, selected by `REZIFY_QUEUE_DRIVER`. v1: `redis` (our own Redis Streams consumer groups). v1.x: `nats` (JetStream). Later, optional: `postgres`. | Redis is already required, and our own driver gives full control of lanes, delay, ack and claim. asynq was rejected: one release in the 22 months before 2026-11, 292 open issues. JetStream adds native clustering, redelivery and dedupe for very large installs. |
@@ -514,4 +514,4 @@ Every provider passes the same contract test suite against its fake server.
 2. Large-send approval default threshold (proposed 100k).
 3. Is SMTP enough for email in v2, or are API providers needed at the same time?
 4. Will hosted Rezify ever be offered? AGPL plus a CLA keeps that option open.
-5. API source of truth: confirm protobuf after the Phase 1 spike (4.1).
+5. ~~API source of truth~~: resolved 2026-11-25, protobuf (spike 1.1).
