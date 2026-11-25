@@ -12,16 +12,17 @@ CREATE TABLE deliveries (
     device_id           uuid NOT NULL,
     provider            text NOT NULL CHECK (provider IN ('fcm', 'apns', 'webpush', 'hms')),
     -- sent: the provider accepted it; invalid: the device is gone (deactivated);
-    -- failed: the provider refused it, or retries ran out.
+    -- failed: the provider refused it, retries ran out, or it could not be sent at all.
     status              text NOT NULL CHECK (status IN ('sent', 'invalid', 'failed')),
-    error_class         text CHECK (error_class IN ('retry_exhausted', 'bad_request', 'credential', 'no_credential')),
+    error_class         text CHECK (error_class IN ('retry_exhausted', 'bad_request', 'credential', 'no_credential', 'no_provider', 'internal')),
     provider_message_id text CHECK (length(provider_message_id) <= 512),
     attempts            integer NOT NULL,
     ts                  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (id, ts)
 ) PARTITION BY RANGE (ts);
 
-CREATE INDEX deliveries_by_notification ON deliveries (env_id, notification_id);
+-- Counting a notification's outcomes is an index-only scan.
+CREATE INDEX deliveries_by_notification ON deliveries (env_id, notification_id, status);
 
 ALTER TABLE deliveries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE deliveries FORCE ROW LEVEL SECURITY;

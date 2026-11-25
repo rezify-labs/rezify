@@ -364,6 +364,7 @@ WHERE env_id = @env_id::uuid AND id = ANY(@device_ids::uuid[]) AND active;
 UPDATE devices SET active = false WHERE env_id = @env_id::uuid AND id = @id::uuid AND token = @token::text;
 
 -- name: CountDeliveries :many
+-- Bounded by the notification's creation, so only partitions since then are read.
 SELECT status, count(*)::bigint AS n FROM deliveries
-WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid
+WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid AND ts >= @since::timestamptz
 GROUP BY status;

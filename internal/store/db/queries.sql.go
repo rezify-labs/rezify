@@ -165,13 +165,14 @@ func (q *Queries) ClaimIdempotencyKey(ctx context.Context, arg ClaimIdempotencyK
 
 const countDeliveries = `-- name: CountDeliveries :many
 SELECT status, count(*)::bigint AS n FROM deliveries
-WHERE env_id = $1::uuid AND notification_id = $2::uuid
+WHERE env_id = $1::uuid AND notification_id = $2::uuid AND ts >= $3::timestamptz
 GROUP BY status
 `
 
 type CountDeliveriesParams struct {
 	EnvID          uuid.UUID
 	NotificationID uuid.UUID
+	Since          time.Time
 }
 
 type CountDeliveriesRow struct {
@@ -179,8 +180,9 @@ type CountDeliveriesRow struct {
 	N      int64
 }
 
+// Bounded by the notification's creation, so only partitions since then are read.
 func (q *Queries) CountDeliveries(ctx context.Context, arg CountDeliveriesParams) ([]CountDeliveriesRow, error) {
-	rows, err := q.db.Query(ctx, countDeliveries, arg.EnvID, arg.NotificationID)
+	rows, err := q.db.Query(ctx, countDeliveries, arg.EnvID, arg.NotificationID, arg.Since)
 	if err != nil {
 		return nil, err
 	}
