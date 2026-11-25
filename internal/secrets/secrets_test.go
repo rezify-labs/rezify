@@ -116,6 +116,7 @@ func TestParseKeyRingRejectsBadSpecs(t *testing.T) {
 		"1:not-base64!!",       // bad encoding
 		k1,                     // missing version
 		"1:" + k1 + ",2:" + k1, // the same key under two versions
+		"2147483648:" + k1,     // does not fit the integer column
 	} {
 		_, err := ParseKeyRing(spec)
 		if err == nil {

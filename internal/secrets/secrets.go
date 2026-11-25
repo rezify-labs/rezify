@@ -67,7 +67,7 @@ func ParseKeyRing(spec string) (*KeyRing, error) {
 		if !ok {
 			return nil, fmt.Errorf("secrets: master key entry %d must look like <version>:<base64 key>", i+1)
 		}
-		v64, err := strconv.ParseUint(vs, 10, 32)
+		v64, err := strconv.ParseUint(vs, 10, 31) // stored as a PostgreSQL integer
 		if err != nil || v64 == 0 {
 			return nil, fmt.Errorf("secrets: master key entry %d needs a positive integer version", i+1)
 		}
