@@ -364,7 +364,7 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 ### 9.6 Tenant isolation
 
 - **Primary control:** the repository layer takes a mandatory `Scope{EnvID}` argument. No query function exists without it. sqlc-generated queries all have `env_id = $1`.
-- **Defense in depth:** Postgres Row-Level Security on tenant tables. Each transaction sets `SET LOCAL rezify.env_id`. This works with PgBouncer transaction pooling.
+- **Defense in depth:** Postgres Row-Level Security with `FORCE` on tenant tables, policies with `USING` and `WITH CHECK`. Each transaction sets `set_config('rezify.env_id', ..., true)`, which is transaction-local, so it works with PgBouncer transaction pooling. Rezify refuses to start as a superuser or `BYPASSRLS` role, since those skip RLS (built in Phase 1.3).
 - **Tests:** integration tests create two environments and prove that every endpoint refuses cross-environment access.
 
 ### 9.7 Input, templates and egress
