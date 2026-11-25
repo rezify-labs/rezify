@@ -67,6 +67,9 @@ func New(o Options) *http.Server {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
+		// The server's own errors (mostly failed TLS handshakes from scanners) carry the
+		// client address and attacker-chosen text: keep them in slog, at debug level.
+		ErrorLog: slog.NewLogLogger(o.Logger.Handler(), slog.LevelDebug),
 	}
 }
 
