@@ -1,0 +1,221 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/rezify-labs/rezify/internal/pipeline"
+	"github.com/rezify-labs/rezify/internal/queue"
+	"github.com/rezify-labs/rezify/internal/queue/memqueue"
+	"github.com/rezify-labs/rezify/internal/store"
+	"github.com/rezify-labs/rezify/internal/store/db"
+	"github.com/rezify-labs/rezify/internal/store/storetest"
+)
+
+var quiet = slog.New(slog.DiscardHandler)
+
+// accept stores a notification and its outbox row the way the API does, without queueing.
+func accept(t *testing.T, st *store.Store, env uuid.UUID) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	id := uuid.Must(uuid.NewV7())
+	sec, nsec := id.Time().UnixTime()
+	at := time.Unix(sec, nsec).UTC().Truncate(time.Millisecond)
+	if err := st.InEnv(ctx, env, func(q *db.Queries) error {
+		if err := q.InsertNotification(ctx, db.InsertNotificationParams{
+			ID: id, EnvID: env, Lane: "transactional", Audience: []byte(`{"all":true}`), Content: []byte(`{"title":"x"}`), CreatedAt: at,
+		}); err != nil {
+			return err
+		}
+		return q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: env, Lane: "transactional", NotificationCreatedAt: at})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func drain(t *testing.T, q queue.Driver) map[uuid.UUID]queue.Lane {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var mu sync.Mutex
+	got := map[uuid.UUID]queue.Lane{}
+	_ = q.Consume(ctx, queue.ConsumeOptions{Queue: pipeline.QueuePlan, Concurrency: 4}, func(_ context.Context, j queue.Job) error {
+		p, err := pipeline.DecodePlan(j.Payload)
+		if err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		got[p.NotificationID] = j.Lane
+		mu.Unlock()
+		return nil
+	})
+	return got
+}
+
+func outboxHas(t *testing.T, st *store.Store, id uuid.UUID) bool {
+	t.Helper()
+	ctx := context.Background()
+	found := false
+	_ = st.Admin(ctx, func(q *db.Queries) error {
+		rows, err := q.ListStaleOutbox(ctx, db.ListStaleOutboxParams{OlderThanSeconds: 0, Limit: 100_000})
+		for _, r := range rows {
+			found = found || r.NotificationID == id
+		}
+		return err
+	})
+	return found
+}
+
+func TestSweepQueuesStaleRowsOnly(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	q := memqueue.New()
+	stale := accept(t, st, dev)
+	time.Sleep(300 * time.Millisecond)
+	fresh := accept(t, st, dev)
+	o := Options{Store: st, Queue: q, Log: quiet, OutboxGrace: 200 * time.Millisecond}
+	if _, err := Sweep(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	got := drain(t, q)
+	if got[stale] != queue.LaneTransactional || got[fresh] != "" {
+		t.Fatalf("queued %v; want only the stale notification, in its lane", got)
+	}
+	if outboxHas(t, st, stale) || !outboxHas(t, st, fresh) {
+		t.Fatal("the stale row must be removed and the fresh one kept for the API")
+	}
+}
+
+type downQueue struct{ queue.Driver }
+
+func (downQueue) Enqueue(context.Context, queue.Message) (string, error) {
+	return "", errors.New("redis down")
+}
+
+func TestSweepKeepsRowsWhileTheQueueIsDown(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	id := accept(t, st, dev)
+	o := Options{Store: st, Queue: downQueue{memqueue.New()}, Log: quiet, OutboxGrace: time.Nanosecond}
+	if _, err := Sweep(context.Background(), o); err == nil {
+		t.Fatal("sweep with the queue down reported success")
+	}
+	if !outboxHas(t, st, id) {
+		t.Fatal("the row was removed although its job was never queued")
+	}
+}
+
+func TestOnlyOneLeader(t *testing.T) {
+	st := storetest.Get(t)
+	ctx := context.Background()
+	q := memqueue.New()
+	var logs [2]syncLog
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = Run(ctx, Options{Store: st, Queue: q, Log: slog.New(slog.NewTextHandler(&logs[i], nil)), SweepEvery: 20 * time.Millisecond, RetryLeadEvery: 20 * time.Millisecond})
+		}()
+	}
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	wg.Wait()
+	leaders := 0
+	for i := range logs {
+		if strings.Contains(logs[i].String(), "scheduler: leading") {
+			leaders++
+		}
+	}
+	if leaders != 1 {
+		t.Fatalf("%d of 2 schedulers led at once, want 1", leaders)
+	}
+}
+
+type syncLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncLog) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncLog) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// The end-to-end promise of spec 5.1: a notification accepted while the queue was down
+// is queued by the scheduler once the queue is back.
+func TestRunQueuesWhatTheAPICouldNot(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	id := accept(t, st, dev) // as if the API's enqueue had failed
+	q := memqueue.New()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{Store: st, Queue: q, Log: quiet, SweepEvery: 20 * time.Millisecond, OutboxGrace: time.Nanosecond, RetryLeadEvery: 20 * time.Millisecond})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for outboxHas(t, st, id) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := drain(t, q)[id]; !ok {
+		t.Fatal("the scheduler never queued the plan job")
+	}
+	// Leadership was released on shutdown, so another instance need not wait for expiry.
+	probe := st.NewLease(LeaseName, time.Minute)
+	if ok, _ := probe.Acquire(context.Background()); !ok {
+		t.Fatal("leadership was not released when Run returned")
+	}
+	_ = probe.Release(context.Background())
+
+}
+
+func TestMaintainPrunesOldIdempotencyKeys(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	svc := storetest.NewService(t, st)
+	ctx := context.Background()
+	claim := func(key string) {
+		if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+			_, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{EnvID: dev, ServiceID: svc, IdempotencyKey: key, NotificationID: uuid.Must(uuid.NewV7())})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim("k1")
+	held := func() bool {
+		var err error
+		_ = st.InEnv(ctx, dev, func(q *db.Queries) error {
+			_, err = q.GetIdempotentNotificationID(ctx, db.GetIdempotentNotificationIDParams{EnvID: dev, ServiceID: svc, IdempotencyKey: "k1"})
+			return nil
+		})
+		return err == nil
+	}
+	if err := Maintain(ctx, Options{Store: st, Log: quiet}); err != nil || !held() {
+		t.Fatalf("a fresh key was pruned: %v", err)
+	}
+	if err := Maintain(ctx, Options{Store: st, Log: quiet, Now: func() time.Time { return time.Now().Add(25 * time.Hour) }}); err != nil || held() {
+		t.Fatalf("a key older than 24h was kept: %v", err)
+	}
+}

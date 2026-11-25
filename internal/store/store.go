@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -29,6 +30,7 @@ var migrationFiles embed.FS
 // Errors for roles Rezify refuses to run as.
 var (
 	ErrUnsafeRole = errors.New("store: the database role is a superuser or has BYPASSRLS, which skips row-level security; connect as the runtime role")
+	ErrCreateRole = errors.New("store: the database role can create objects in a schema, which would let it plant functions and tables; revoke CREATE (PostgreSQL 14 and older grant it on public to everyone: REVOKE CREATE ON SCHEMA public FROM PUBLIC)")
 	ErrOwnerRole  = errors.New("store: the database role owns Rezify's tables, so it could disable row-level security and the audit trigger; connect as the runtime role and use the owner only for migrations")
 )
 
@@ -67,13 +69,16 @@ func open(ctx context.Context, url string, runtime bool) (*Store, error) {
 }
 
 func checkRuntimeRole(ctx context.Context, pool *pgxpool.Pool) error {
-	var super, bypass, owns bool
+	var super, bypass, owns, creates bool
 	err := pool.QueryRow(ctx, `
 		SELECT r.rolsuper, r.rolbypassrls,
 		       EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		               WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-		                 AND pg_has_role(current_user, c.relowner, 'USAGE'))
-		FROM pg_roles r WHERE r.rolname = current_user`).Scan(&super, &bypass, &owns)
+		                 AND pg_has_role(current_user, c.relowner, 'USAGE')),
+		       EXISTS (SELECT 1 FROM pg_namespace n
+		               WHERE n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+		                 AND has_schema_privilege(current_user, n.oid, 'CREATE'))
+		FROM pg_roles r WHERE r.rolname = current_user`).Scan(&super, &bypass, &owns, &creates)
 	if err != nil {
 		return fmt.Errorf("store: check role: %w", err)
 	}
@@ -82,6 +87,8 @@ func checkRuntimeRole(ctx context.Context, pool *pgxpool.Pool) error {
 		return ErrUnsafeRole
 	case owns:
 		return ErrOwnerRole
+	case creates:
+		return ErrCreateRole
 	}
 	return nil
 }
@@ -112,8 +119,16 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("store: migrate: %w", err)
 	}
+	// Partitions run ahead of time; the scheduler keeps them ahead between migrations.
+	if _, err := s.pool.Exec(ctx, `SELECT rezify_ensure_notification_partitions($1)`, PartitionMonthsAhead); err != nil {
+		return fmt.Errorf("store: notification partitions: %w", err)
+	}
 	return nil
 }
+
+// PartitionMonthsAhead is how many months of notification partitions exist beyond the
+// current one.
+const PartitionMonthsAhead = 3
 
 // InEnv runs fn in one transaction that can see and write only env's rows.
 func (s *Store) InEnv(ctx context.Context, env uuid.UUID, fn func(q *db.Queries) error) error {
@@ -134,4 +149,37 @@ func (s *Store) InEnv(ctx context.Context, env uuid.UUID, fn func(q *db.Queries)
 // Environment-scoped tables return no rows here.
 func (s *Store) Admin(ctx context.Context, fn func(q *db.Queries) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return fn(db.New(tx)) })
+}
+
+// Lease is leadership held as a row with an expiry (table leader_leases). Unlike an
+// advisory lock it works through any connection pooler. The holder renews it; if the
+// holder stops (crash, pause, network loss) another instance takes over once it expires.
+type Lease struct {
+	st     *Store
+	name   string
+	holder uuid.UUID
+	ttl    time.Duration
+}
+
+// NewLease returns a lease on name for a new, random holder.
+func (s *Store) NewLease(name string, ttl time.Duration) *Lease {
+	return &Lease{st: s, name: name, holder: uuid.New(), ttl: ttl}
+}
+
+// Acquire takes or renews the lease and reports whether this holder has it.
+func (l *Lease) Acquire(ctx context.Context) (bool, error) {
+	var n int64
+	err := l.st.Admin(ctx, func(q *db.Queries) error {
+		var err error
+		n, err = q.AcquireLease(ctx, db.AcquireLeaseParams{Name: l.name, Holder: l.holder, TtlSeconds: l.ttl.Seconds()})
+		return err
+	})
+	return n == 1, err
+}
+
+// Release ends the lease if this holder has it, so another instance need not wait.
+func (l *Lease) Release(ctx context.Context) error {
+	return l.st.Admin(ctx, func(q *db.Queries) error {
+		return q.ReleaseLease(ctx, db.ReleaseLeaseParams{Name: l.name, Holder: l.holder})
+	})
 }

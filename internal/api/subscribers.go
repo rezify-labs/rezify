@@ -48,6 +48,8 @@ func (s *subscribers) dbError(op string, err error) error {
 		switch {
 		case pg.Code == "23514" && pg.ConstraintName == "subscribers_attributes_limit":
 			return invalid("attributes would exceed 50 keys or about 8 KiB in total")
+		case pg.Code == "23514" && (pg.ConstraintName == "notifications_audience_check" || pg.ConstraintName == "notifications_content_check"):
+			return invalid("the notification is too large")
 		case pg.Code == "22021" || pg.Code == "22P05": // bytes PostgreSQL text cannot hold
 			return invalid("text must not contain NUL characters")
 		}

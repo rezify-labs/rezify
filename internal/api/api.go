@@ -24,6 +24,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
+	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
@@ -37,15 +38,20 @@ const maxBody = 1 << 20
 const callTimeout = 15 * time.Second
 
 // Prefixes are the URL paths the API handler serves; the HTTP server routes them here.
-var Prefixes = []string{"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/", "/" + rezifyv1connect.ClientServiceName + "/"}
+var Prefixes = []string{
+	"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/", "/" + rezifyv1connect.ClientServiceName + "/",
+	"/" + rezifyv1connect.NotificationServiceName + "/",
+}
 
 // procedureScopes is the scope each procedure needs. A procedure missing here is denied
 // to every key, so new methods are closed until someone decides who may call them.
 var procedureScopes = map[string]string{
-	rezifyv1connect.SubscriberServiceUpsertSubscriberProcedure: auth.ScopeSubscribersWrite,
-	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:    auth.ScopeSubscribersRead,
-	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:   auth.ScopeSubscribersWrite,
-	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure: auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceUpsertSubscriberProcedure:   auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:      auth.ScopeSubscribersRead,
+	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:     auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:   auth.ScopeSubscribersWrite,
+	rezifyv1connect.NotificationServiceSendNotificationProcedure: auth.ScopeSend,
+	rezifyv1connect.NotificationServiceGetNotificationProcedure:  auth.ScopeSend,
 }
 
 // ScopeFor reports the scope a procedure requires.
@@ -75,7 +81,10 @@ type Options struct {
 
 	// IDVKeys opens identity verification secrets. Without it client SDK calls can only
 	// be anonymous.
-	IDVKeys        *secrets.KeyRing
+	IDVKeys *secrets.KeyRing
+	// Queue receives plan jobs as notifications are accepted. nil leaves them all to the
+	// scheduler's outbox sweeper, which queues them within seconds.
+	Queue          queue.Driver
 	ClientCacheTTL time.Duration // how long environments are cached for client calls; 0 means 30s
 }
 
@@ -97,6 +106,7 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	// can never reach a client method, and a public app key never a server method.
 	server := connect.NewServer(authenticate(a, log, lim))
 	rezifyv1connect.RegisterSubscriberServiceHandler(server, subs)
+	rezifyv1connect.RegisterNotificationServiceHandler(server, &notifications{st: st, q: o.Queue, log: log})
 	serverAPI, err := protocols(server)
 	if err != nil {
 		return nil, err

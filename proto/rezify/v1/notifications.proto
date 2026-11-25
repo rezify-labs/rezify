@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package rezify.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1";
+
+// NotificationService accepts notifications from backends (scope notifications:send).
+// An accepted notification is stored before the call returns, then planned and delivered
+// in the background; GetNotification reports its progress.
+service NotificationService {
+  rpc SendNotification(SendNotificationRequest) returns (SendNotificationResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/notifications"
+      body: "*"
+    };
+  }
+
+  rpc GetNotification(GetNotificationRequest) returns (GetNotificationResponse) {
+    option (google.api.http) = {
+      get: "/v1/environments/{environment_id}/notifications/{notification_id}"
+      response_body: "notification"
+    };
+  }
+}
+
+// Lane separates urgent notifications (one-time codes, payments) from bulk ones.
+// Transactional work is always handled first, so a broadcast never delays an OTP.
+enum Lane {
+  LANE_UNSPECIFIED = 0; // bulk
+  LANE_TRANSACTIONAL = 1;
+  LANE_BULK = 2;
+}
+
+// Audience is who receives the notification. It is fixed when the notification is planned.
+message Audience {
+  oneof target {
+    // Up to 1,000 subscribers by external id. Unknown ids are skipped.
+    SubscriberList subscribers = 1;
+    // Every subscriber in the environment. Must be true when set.
+    bool all = 2;
+  }
+}
+
+message SubscriberList {
+  repeated string external_ids = 1;
+}
+
+// Content is what the notification says. Each subscriber gets the variant for their
+// locale (bn-BD, then bn, then this default). Each variant must fit in about 3.5 KB.
+message Content {
+  string title = 1;
+  string body = 2;
+  // Delivered to the app with the notification. Keys must not start with "google." or
+  // "gcm.", and "from", "notification" and "message_type" are reserved by FCM.
+  map<string, string> data = 3;
+  // https only.
+  string image_url = 4;
+  // Variants by BCP 47 locale, such as "bn-BD" or "bn". Unset fields fall back to the
+  // fields above.
+  map<string, LocalizedContent> localized = 5;
+}
+
+message LocalizedContent {
+  string title = 1;
+  string body = 2;
+  string image_url = 3;
+}
+
+message SendNotificationRequest {
+  string environment_id = 1;
+  Audience audience = 2;
+  Content content = 3;
+  Lane lane = 4;
+  // Optional. A second request with the same key in the same environment, within at
+  // least 24 hours, returns the first notification instead of sending again.
+  string idempotency_key = 5;
+}
+
+message SendNotificationResponse {
+  Notification notification = 1;
+  // True when idempotency_key matched an earlier request; nothing new was sent.
+  bool duplicate = 2;
+}
+
+message GetNotificationRequest {
+  string environment_id = 1;
+  string notification_id = 2;
+}
+
+message GetNotificationResponse {
+  Notification notification = 1;
+}
+
+enum NotificationStatus {
+  NOTIFICATION_STATUS_UNSPECIFIED = 0;
+  NOTIFICATION_STATUS_ACCEPTED = 1; // stored; planning has not started
+  NOTIFICATION_STATUS_PLANNING = 2; // the audience is being split into batches
+  NOTIFICATION_STATUS_PLANNED = 3; // every batch is queued for delivery
+  NOTIFICATION_STATUS_FAILED = 4;
+  NOTIFICATION_STATUS_CANCELLED = 5;
+}
+
+message Notification {
+  string id = 1;
+  NotificationStatus status = 2;
+  Lane lane = 3;
+  google.protobuf.Timestamp created_at = 4;
+}

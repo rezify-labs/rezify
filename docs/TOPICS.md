@@ -24,7 +24,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 |---|---|---|
 | `REZIFY_HTTP_ADDR` | `127.0.0.1:8080` | Listen address. Anything beyond loopback needs TLS or `REZIFY_TLS_BEHIND_PROXY=true` (1.6) |
 | `REZIFY_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `REZIFY_QUEUE_DRIVER` | `redis` | `redis` or `memory` (tests and local runs only; loses jobs on restart) |
+| `REZIFY_QUEUE_DRIVER` | `redis` | `redis` or `memory` (one process only, for tests and local runs; loses jobs on restart) |
 | `REZIFY_REDIS_URL` | | `redis://` or `rediss://`; required for the redis driver |
 | `REZIFY_DATABASE_URL` | | Runtime role (owns nothing). Without it only health probes are served |
 | `REZIFY_MIGRATION_DATABASE_URL` | | Owner role, used only by `rezify migrate` |
@@ -38,12 +38,19 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 
-### 1.2 Roles and process layout ✅ (api only) / 📋 (others)
-`rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`). Only `api` runs today; the others log "not built yet". Code: `internal/cli/roles.go`, `serve.go`. Spec section 4.
+### 1.2 Roles and process layout 🚧 (api ✅, scheduler 🚧, others 📋)
+- **Command:** `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`).
+- **What runs today:** `api` and `scheduler`. The other roles log "not built yet". Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
+- **Scheduler:**
+  - It needs the database.
+  - Any number of instances can run it. One leads, through a lease row (`leader_leases`, 15 s, renewed before every task), which works through any pooler including PgBouncer in transaction mode. Another instance takes over within about 20 s if the leader dies.
+  - While leading, it sweeps the outbox every 2 s, and every hour it keeps notification partitions 3 months ahead and prunes idempotency keys older than 24 h.
+- **Queue:** `REZIFY_QUEUE_DRIVER=memory` keeps jobs inside one process. With a database configured, Rezify refuses to start unless that process runs every role (`--roles all`).
+- **Code:** `internal/cli/roles.go`, `serve.go`, `internal/scheduler`. Spec section 4.
 
 ### 1.3 Database setup and roles ✅
 - **Two roles:** an owner that migrates, and a runtime role (member of `rezify_runtime`) that owns nothing.
-- **Start-up refuses** a superuser, a `BYPASSRLS` role, or any role that owns tables.
+- **Start-up refuses** a superuser, a `BYPASSRLS` role, any role that owns tables, or any role that can create objects in a schema. PostgreSQL ≤ 14 grants CREATE on `public` to everyone: revoke it.
 - Step-by-step setup: `docs/operations/database-roles.md`.
 - **Code:** `internal/store/store.go` (`Open`, `OpenMigrator`), `migrations/00003_runtime_role.sql`.
 - **Migrations:** `rezify migrate` runs them under an advisory lock, so it is safe from several instances.
@@ -166,8 +173,28 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Guide:** `docs/operations/identity-verification.md`.
 - **Code:** `internal/api/client.go`, `internal/idv`, `proto/rezify/v1/client.proto`, migration 00006.
 
-### 2.5 Sending notifications 📋 (1.6–1.7)
-Trigger API, workflows, fan-out, FCM/APNs/Web Push delivery, retries, token cleanup.
+### 2.5 Sending notifications 🚧 (1.6a trigger on branch `feat/phase-1.6a-trigger-outbox`; planning, workers and providers 📋)
+- **Endpoint:** `POST /v1/environments/{env}/notifications` (`NotificationService.SendNotification`, scope `notifications:send`).
+  - **Audience:** `{"subscribers":{"externalIds":[…]}}` (1–1,000, duplicates dropped, unknown ids skipped later), or `{"all":true}`.
+- **Content:** inline, until workflows and templates arrive with the dashboard.
+  - Fields: `title`, `body`, `data`, `imageUrl` (https), and `localized` variants by BCP 47 locale.
+  - Locale resolution: the exact locale (bn-BD), then its language (bn), then the defaults. Empty variant fields fall back to the defaults.
+  - **Limits:**
+    - each resolved variant must fit in 3.5 KB of JSON;
+    - at most 50 locales;
+    - at most 30 data keys of up to 64 characters;
+    - FCM-reserved data keys (`from`, `notification`, `message_type`, `google.*`, `gcm.*`) are refused.
+- **Lane:** `LANE_TRANSACTIONAL` or `LANE_BULK` (the default). A key limited to one lane gets 403 for the other. An audience of `all` must be bulk, because lanes are shared by every tenant.
+- **Audience size:** at most 60,000 bytes of external ids. Locale keys are at most 35 characters.
+- **Idempotency:** `idempotencyKey` (up to 255 characters), scoped to the calling service. A repeat within at least 24 h, even a concurrent one, returns the first notification with `duplicate: true` and sends nothing. The first request's content wins; a later request with the same key and different content is not compared.
+- **Response:** 200 (Vanguard cannot answer 202) with `notification {id, status: ACCEPTED, lane, createdAt}`.
+- **Status:** `GET /v1/environments/{env}/notifications/{id}` returns the notification, or 404 without echoing the id.
+- **Durability:** the notification and an outbox row are written in one transaction. The plan job is queued after commit, and the scheduler re-queues anything left over after 10 s, so a queue outage never loses an accepted notification.
+- **Storage:** `notifications` is partitioned by month. The id is a UUIDv7 and `created_at` is the time inside it.
+  - Partitions are created by a `SECURITY DEFINER` function owned by the migrating role, called by `migrate`, by the scheduler, and by the API as a fallback.
+  - Dropping old partitions (13-month retention) is 📋.
+- **Code:** `internal/api/notifications.go`, `internal/pipeline`, `internal/scheduler`, migration 00007, `proto/rezify/v1/notifications.proto`.
+- **Next:** 1.6b planner, 1.6c worker, 1.7 providers.
 
 ### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋
 Design: spec section 4.1.
@@ -195,6 +222,8 @@ Design: spec section 4.1.
 | Rate limiter contract (memory, Redis Lua GCRA, Redis-with-fallback) | ✅ | `internal/ratelimit/ratelimittest` |
 | Queue contract (21 cases), memory driver, Redis Streams driver (Lua fetch, per-delivery deadlines) | ✅ | `internal/queue`, `docs/plans/2026-11-25-phase-1.2-redis-queue.md` |
 | Store: goose migrations, sqlc queries, `InEnv`/`Admin` | ✅ | `internal/store`, `make sqlc-generate` |
+| Partitioned tables: the partition function runs as owner (`SECURITY DEFINER`), partitions grant nothing, the catalog tests check them separately; `Store.TryLead` leader election | 🚧 | migration 00007, `internal/store` |
+| Pipeline jobs and queues (`plan`), stored content and locale resolution | 🚧 | `internal/pipeline` |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
 | Fake providers for tests and load tests | ✅ | `test/fakeproviders`, `rezify-fakes` |
 | Testing practice: real PostgreSQL/Redis via testcontainers, mutation checks, independent reviews | ✅ | `CONTRIBUTING.md`, phase plans |

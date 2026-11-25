@@ -210,3 +210,52 @@ WHERE env_id = @env_id::uuid AND subscriber_id = @subscriber_id::uuid AND active
       ORDER BY d.last_seen_at DESC, d.id DESC
       LIMIT @keep::integer
   );
+
+-- name: EnsureNotificationPartitions :one
+SELECT rezify_ensure_notification_partitions(@months_ahead::integer)::integer AS created;
+
+-- name: InsertNotification :exec
+INSERT INTO notifications (id, env_id, service_id, api_key_id, lane, audience, content, idempotency_key, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+
+-- name: ClaimIdempotencyKey :execrows
+-- 1 when this request owns the key; 0 when an earlier request already holds it.
+INSERT INTO notification_idempotency (env_id, service_id, idempotency_key, notification_id)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (env_id, service_id, idempotency_key) DO NOTHING;
+
+-- name: GetIdempotentNotificationID :one
+SELECT notification_id FROM notification_idempotency WHERE env_id = $1 AND service_id = $2 AND idempotency_key = $3;
+
+-- name: PruneIdempotencyKeys :execrows
+DELETE FROM notification_idempotency WHERE env_id = $1 AND created_at < @before::timestamptz;
+
+-- name: GetNotification :one
+SELECT * FROM notifications WHERE env_id = $1 AND id = $2 AND created_at = $3;
+
+-- name: InsertOutbox :exec
+INSERT INTO outbox (notification_id, env_id, lane, notification_created_at) VALUES ($1, $2, $3, $4);
+
+-- name: DeleteOutbox :exec
+DELETE FROM outbox WHERE notification_id = $1;
+
+-- name: ListStaleOutbox :many
+-- Rows whose plan job may never have been queued: older than the grace the API gets
+-- to queue it itself. Not locked: the sweeper calls the queue outside any transaction,
+-- and a plan job queued twice is harmless (the planner claims a notification once).
+SELECT * FROM outbox
+WHERE created_at < now() - make_interval(secs => @older_than_seconds::double precision)
+ORDER BY created_at
+LIMIT $1;
+
+-- name: AcquireLease :execrows
+-- 1 when holder now holds the lease (newly, or renewed); 0 when another holder's lease
+-- has not expired.
+INSERT INTO leader_leases (name, holder, expires_at)
+VALUES (@name::text, @holder::uuid, now() + make_interval(secs => @ttl_seconds::double precision))
+ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+WHERE leader_leases.expires_at < now() OR leader_leases.holder = EXCLUDED.holder;
+
+-- name: ReleaseLease :exec
+UPDATE leader_leases SET expires_at = now() WHERE name = @name::text AND holder = @holder::uuid;
+
