@@ -85,15 +85,15 @@ The worker role sends notifications through push providers.
   - `fcm.googleapis.com` (Chrome, Edge on Android, Opera, Samsung Internet);
   - `push.services.mozilla.com` and `updates.push.services.mozilla.com` (Firefox);
   - `web.push.apple.com` (Safari);
-  - `notify.windows.com` (Edge on Windows);
-  - and their subdomains.
+  - `*.notify.windows.com`, one label deep (Edge on Windows).
 
-  The keys must be a P-256 public key and a 16-byte secret. Anything else is refused with 400. The endpoint is checked again before each send, and redirects are never followed.
-- **One subscription, one device:** tokens are stored in one canonical form, so a subscription sent again with padding or its fields in another order is the same device.
+  Hosts must match exactly: no other subdomains. The endpoint may hold only URI characters (RFC 3986), and the keys must be a P-256 public key and a 16-byte secret. Anything else is refused with 400. The endpoint is checked again before each send, and redirects are never followed. A device whose push service is no longer on the list is recorded as a bad request, not deactivated.
+- **One subscription, one device:** tokens are stored in one canonical form (host in lower case, no `:443`, keys unpadded), so a subscription sent again in another form is the same device.
 - **Payload:** encrypted for the browser (RFC 8291, `aes128gcm`). Your service worker receives JSON: `{"title","body","image","data","notification_id"}`. The encrypted message must fit in 4 KB; a longer one is recorded as a bad request without being sent.
 - **Headers:** a VAPID token (ES256, valid 12 hours, reused until an hour before it expires) per push service; `TTL` of one day; `Urgency: high` for transactional notifications, `normal` otherwise; `Topic` set to the notification, so a retried copy waiting at the push service replaces the first.
 - **Only 404 and 410 deactivate a device.** Push services answer those for a subscription that has expired or been removed.
-- **401 and 403** are recorded as credential errors for that device only. Unlike APNs and FCM, a refusal is not remembered for other sends: a browser subscribed with another key is refused alone, and anyone can register one.
+- **401 and 403** are recorded as credential errors for that device only. Unlike APNs and FCM, a refusal is not remembered for other sends: a browser subscribed with another key is refused alone, and anyone can register one. The worker logs a credential error only when most of a job is refused.
+- **After changing the key,** old subscriptions are refused for ever but stay active until the browsers subscribe again. Deactivating a device after repeated refusals is not built yet.
 
 ## What happens to each device
 

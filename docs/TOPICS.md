@@ -224,7 +224,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Providers:**
   - FCM ✅;
   - APNs 🚧 (1.7c, `set-credential ENV apns FILE`);
-  - Web Push 🚧 (1.7c, `generate-vapid SUBJECT FILE`, then `set-credential ENV webpush FILE`). Subscriptions must be https on a known push service, are checked again at send time, and are stored in one canonical form;
+  - Web Push 🚧 (1.7c, `generate-vapid SUBJECT FILE`, then `set-credential ENV webpush FILE`). Subscriptions must be https on an exact known push host, are checked again at send time, and are stored in one canonical form;
   - HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush 📋. UnifiedPush is off until an admin trust-reviews each push server.
 - **One identity per phone** ✅ (1.7b):
   - devices sharing an `installation_id` are one phone, sent once through its best identity with a provider worker;
