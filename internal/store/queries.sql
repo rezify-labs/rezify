@@ -59,8 +59,10 @@ SELECT * FROM api_keys WHERE key_hash = $1;
 -- name: TouchAPIKey :exec
 -- At most one write per key per minute, so verifying keys at high request rates does not
 -- turn every request into a database write.
+-- Revoked and expired keys are never touched, so "last used" stays truthful.
 UPDATE api_keys SET last_used_at = now()
-WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute');
+WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
+  AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now());
 
 -- name: RevokeAPIKey :execrows
 UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL;

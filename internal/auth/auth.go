@@ -114,10 +114,17 @@ func (a *Authenticator) Authenticate(ctx context.Context, raw string) (Principal
 		return Principal{}, ErrUnauthenticated
 	}
 	var row db.ApiKey
+	valid := false
+	// Revoked, expired and unknown keys all cost exactly one read, so response timing does
+	// not reveal which one a caller holds; only a valid key is touched.
 	err = a.st.Admin(ctx, func(q *db.Queries) error {
 		var err error
 		if row, err = q.GetAPIKeyByHash(ctx, hash[:]); err != nil {
 			return err
+		}
+		valid = row.RevokedAt == nil && (row.ExpiresAt == nil || a.now().Before(*row.ExpiresAt)) && row.Live == live
+		if !valid {
+			return nil
 		}
 		return q.TouchAPIKey(ctx, row.ID)
 	})
@@ -127,7 +134,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, raw string) (Principal
 	if err != nil {
 		return Principal{}, fmt.Errorf("auth: verify key: %w", err)
 	}
-	if row.RevokedAt != nil || (row.ExpiresAt != nil && !a.now().Before(*row.ExpiresAt)) || row.Live != live {
+	if !valid {
 		return Principal{}, ErrUnauthenticated
 	}
 	return Principal{KeyID: row.ID, ServiceID: row.ServiceID, EnvIDs: row.EnvIds, Scopes: row.Scopes, Lane: row.Lane, Live: row.Live}, nil

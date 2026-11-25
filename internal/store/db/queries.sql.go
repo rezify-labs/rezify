@@ -508,10 +508,12 @@ func (q *Queries) RewrapProviderCredential(ctx context.Context, arg RewrapProvid
 const touchAPIKey = `-- name: TouchAPIKey :exec
 UPDATE api_keys SET last_used_at = now()
 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
+  AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
 `
 
 // At most one write per key per minute, so verifying keys at high request rates does not
 // turn every request into a database write.
+// Revoked and expired keys are never touched, so "last used" stays truthful.
 func (q *Queries) TouchAPIKey(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, touchAPIKey, id)
 	return err

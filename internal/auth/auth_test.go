@@ -198,3 +198,30 @@ func TestAuditNeverContainsTheKey(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestRevokedKeyIsNeverTouched(t *testing.T) {
+	a := newAuth(t)
+	ctx := context.Background()
+	dev, _ := storetest.NewEnvs(t, a.st)
+	svc := storetest.NewService(t, a.st)
+	key, row, err := a.CreateKey(ctx, CreateKeyRequest{ServiceID: svc, EnvIDs: []uuid.UUID{dev}, Scopes: []string{ScopeSend}, Actor: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RevokeKey(ctx, row.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Authenticate(ctx, key); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("revoked key: %v", err)
+	}
+	var after db.ApiKey
+	if err := a.st.Admin(ctx, func(q *db.Queries) error {
+		after, err = q.GetAPIKeyByHash(ctx, row.KeyHash)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if after.LastUsedAt != nil {
+		t.Fatal("a revoked key refreshed last_used_at")
+	}
+}
