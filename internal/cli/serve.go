@@ -30,6 +30,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/provider"
 	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
+	"github.com/rezify-labs/rezify/internal/provider/webpush"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/queue/redisqueue"
@@ -154,8 +155,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
 	if runWorker {
 		factories := map[string]provider.Factory{
-			"fcm":  fcm.New(fcm.Options{}),
-			"apns": apns.New(apns.Options{}),
+			"fcm":     fcm.New(fcm.Options{}),
+			"apns":    apns.New(apns.Options{}),
+			"webpush": webpush.New(webpush.Options{}),
 		}
 		dedupe, closeDedupe, err := newDeduper(cfg)
 		if err != nil {
