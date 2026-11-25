@@ -47,13 +47,13 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - **Job contents:** device ids and message keys only. No tokens, and no message text (the provider worker reads that from the notification).
   - **Unique keys** hash a job's device ids, so a retried batch never drops a device. A duplicate is possible, and the 1.7 per-device dedupe absorbs it.
   - **Mismatch:** a batch whose kind does not match the stored audience is refused.
-- **Worker (provider step, spec 5.5):** it sends FCM. It needs `REZIFY_MASTER_KEYS` to open credentials, and refuses to start without them.
+- **Worker (provider step, spec 5.5):** it sends FCM, APNs and Web Push. It needs `REZIFY_MASTER_KEYS` to open credentials, and refuses to start without them.
   - Each device is deduplicated per notification: a 2-minute in-flight claim owned by its job (and inherited by retries), then 24 hours (Redis, or memory with the memory queue). No send starts within 30 s of a job's deadline.
   - Invalid tokens are deactivated; retryable devices are sent again as new jobs, up to 5 sends.
   - Outcomes go to `deliveries` in one statement per job.
-  - **APNs, Web Push and HMS:** until 1.7b, the batch worker records their devices as `failed` (`no_provider`) instead of queueing them.
+  - **HMS and the Chinese OEMs:** until their providers arrive (1.7d, 1.7e), the batch worker records their devices as `failed` (`no_provider`) instead of queueing them.
   - Guide: `docs/operations/providers.md`.
-  - **Not yet (📋):** preferences, quiet hours, frequency caps, and routing a phone with several push identities to its primary one. Until the last arrives, each identity is sent to.
+  - **Not yet (📋):** preferences, quiet hours and frequency caps.
 - **Planner backpressure** also pauses while the provider queues together hold 20,000 jobs.
 - **Devices per subscriber:** at most 100 stay active through the server API, and 20 through the client API. Registering more deactivates the least recently seen. Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
 - **Planner:**
@@ -175,6 +175,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Register a device:** `POST /v1/environments/{env}/devices`.
   - A token moves to the newest subscriber.
   - The provider must match the platform: apns→ios, webpush→web, hms→android, fcm→any.
+  - A web push token is the browser's subscription JSON. Its endpoint must be https on a known push service, and it is stored in one canonical form (both APIs).
 - **Deactivate a device:** `POST …/devices:deactivate`.
 - **Limits:** 1 MiB body, 15 s per call. NUL bytes are rejected.
 - Code: `internal/api/subscribers.go`.
@@ -197,7 +198,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Guide:** `docs/operations/identity-verification.md`.
 - **Code:** `internal/api/client.go`, `internal/idv`, `proto/rezify/v1/client.proto`, migration 00006.
 
-### 2.5 Sending notifications 🚧 (trigger, planning and batch worker ✅; FCM delivery 🚧; APNs, Web Push and HMS 📋)
+### 2.5 Sending notifications 🚧 (trigger, planning and batch worker ✅; FCM, APNs and Web Push delivery 🚧; HMS and the Chinese OEMs 📋)
 - **Endpoint:** `POST /v1/environments/{env}/notifications` (`NotificationService.SendNotification`, scope `notifications:send`).
   - **Audience:** `{"subscribers":{"externalIds":[…]}}` (1–1,000, duplicates dropped, unknown ids skipped later), or `{"all":true}`.
 - **Content:** inline, until workflows and templates arrive with the dashboard.
@@ -223,7 +224,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Providers:**
   - FCM ✅;
   - APNs 🚧 (1.7c, `set-credential ENV apns FILE`);
-  - Web Push, HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush 📋. UnifiedPush is off until an admin trust-reviews each push server.
+  - Web Push 🚧 (1.7c, `generate-vapid SUBJECT FILE`, then `set-credential ENV webpush FILE`). Subscriptions must be https on a known push service, are checked again at send time, and are stored in one canonical form;
+  - HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush 📋. UnifiedPush is off until an admin trust-reviews each push server.
 - **One identity per phone** ✅ (1.7b):
   - devices sharing an `installation_id` are one phone, sent once through its best identity with a provider worker;
   - the others are fallback;

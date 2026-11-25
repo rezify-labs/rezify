@@ -62,17 +62,50 @@ The worker role sends notifications through push providers.
 - **Refused credential:** a credential Apple refused is not used again for a minute.
 - **Duplicates:** `apns-collapse-id` carries the notification, so a retried copy replaces one that had already arrived.
 
+## Web Push (browsers)
+
+1. **Make a VAPID key** for each environment:
+
+   ```sh
+   rezify admin generate-vapid mailto:ops@example.com vapid.json
+   ```
+
+   It writes a new file readable only by you (it never overwrites one) and prints the public key. The subject is a `mailto:` or `https:` URL push services can contact you at.
+2. **Give the public key to your web app.** It is the `applicationServerKey` for `pushManager.subscribe()`. A browser's subscription only works with the key it was made with, so changing the key later means every browser subscribes again.
+3. **Store it:**
+
+   ```sh
+   rezify admin set-credential ENVIRONMENT_ID webpush vapid.json
+   ```
+
+   It prints only the public key and subject.
+4. **Register each browser** with provider `PROVIDER_WEBPUSH`, platform `PLATFORM_WEB`, and the token set to `JSON.stringify(subscription)`.
+
+- **Which endpoints are accepted:** the subscription names the URL Rezify will send to, and any browser can register one. So the endpoint must be https on port 443 at a known push service:
+  - `fcm.googleapis.com` (Chrome, Edge on Android, Opera, Samsung Internet);
+  - `push.services.mozilla.com` and `updates.push.services.mozilla.com` (Firefox);
+  - `web.push.apple.com` (Safari);
+  - `notify.windows.com` (Edge on Windows);
+  - and their subdomains.
+
+  The keys must be a P-256 public key and a 16-byte secret. Anything else is refused with 400. The endpoint is checked again before each send, and redirects are never followed.
+- **One subscription, one device:** tokens are stored in one canonical form, so a subscription sent again with padding or its fields in another order is the same device.
+- **Payload:** encrypted for the browser (RFC 8291, `aes128gcm`). Your service worker receives JSON: `{"title","body","image","data","notification_id"}`. The encrypted message must fit in 4 KB; a longer one is recorded as a bad request without being sent.
+- **Headers:** a VAPID token (ES256, valid 12 hours, reused until an hour before it expires) per push service; `TTL` of one day; `Urgency: high` for transactional notifications, `normal` otherwise; `Topic` set to the notification, so a retried copy waiting at the push service replaces the first.
+- **Only 404 and 410 deactivate a device.** Push services answer those for a subscription that has expired or been removed.
+- **401 and 403** are recorded as credential errors for that device only. Unlike APNs and FCM, a refusal is not remembered for other sends: a browser subscribed with another key is refused alone, and anyone can register one.
+
 ## What happens to each device
 
 | Provider answer | Rezify |
 |---|---|
 | Accepted | Recorded as `sent`, with the provider's message id |
-| Token gone (FCM `UNREGISTERED`) | The device is deactivated and recorded as `invalid`. It is never retried |
+| Token gone (FCM `UNREGISTERED`, APNs 410, Web Push 404 or 410) | The device is deactivated and recorded as `invalid`. It is never retried |
 | 429, 5xx, timeout | Retried as a new job after `Retry-After` or a backoff, at most 5 sends, then recorded as `failed` (`retry_exhausted`) |
 | The message was refused (bad request) | `failed` (`bad_request`) |
 | The credential was refused (401 on a fresh token, 403, unknown project, `SENDER_ID_MISMATCH`) | `failed` (`credential`), with one error logged per job. Fix the credential with `set-credential`. `SENDER_ID_MISMATCH` is how FCM answers every device when the credential belongs to another project, so it never deactivates devices |
 | No credential stored | `failed` (`no_credential`), with a warning at most once a minute per environment |
-| No worker for the provider yet (APNs, Web Push, HMS until 1.7b) | `failed` (`no_provider`); nothing is queued for them |
+| No worker for the provider yet (HMS, Xiaomi, OPPO, vivo, Honor) | `failed` (`no_provider`); nothing is queued for them |
 
 - **Message priority:** transactional notifications are sent with high priority (Android `HIGH`, APNs `10`); bulk ones with normal priority.
 - **Counts:** `GET /v1/environments/{env}/notifications/{id}` returns `deliveries {sent, invalid, failed}`.
@@ -98,7 +131,7 @@ The worker role sends notifications through push providers.
 
 ## Not yet
 
-- APNs, Web Push and HMS.
+- HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush.
 - A circuit breaker that pauses an environment's provider after a credential failure, instead of failing its deliveries (spec 5.5).
 - Per-credential rate limits in Redis.
 - Routing a phone with several identities (for example FCM and HMS) to one.
