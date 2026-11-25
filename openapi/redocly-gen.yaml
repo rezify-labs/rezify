@@ -1,0 +1,5 @@
+extends:
+  - recommended
+rules:
+  # Generated from protobuf: shared well-known types are emitted even when unused.
+  no-unused-components: off

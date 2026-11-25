@@ -8,7 +8,7 @@ REDOCLY_VERSION := 2.83.0
 SQLC_IMAGE      := sqlc/sqlc:1.31.1@sha256:70f53171d27b2424e9358869975455a6e955a5aa8e58a998a270a6e34e525537
 SQLC            := docker run --rm -u "$$(id -u):$$(id -g)" -v "$$PWD:/src" -w /src $(SQLC_IMAGE)
 
-.PHONY: build test lint vuln spec-lint tidy-check fakes check sqlc-diff sqlc-generate
+.PHONY: build test lint vuln spec-lint tidy-check fakes check sqlc-diff sqlc-generate proto-generate proto-check
 
 build:
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/rezify ./cmd/rezify
@@ -24,6 +24,7 @@ vuln:
 
 spec-lint:
 	npx --yes @redocly/cli@$(REDOCLY_VERSION) lint --config openapi/redocly.yaml openapi/rezify.yaml
+	npx --yes @redocly/cli@$(REDOCLY_VERSION) lint --config openapi/redocly-gen.yaml openapi/gen/rezify/v1/*.openapi.yaml
 
 tidy-check:
 	$(GO) mod tidy && git diff --exit-code go.mod go.sum
@@ -31,10 +32,19 @@ tidy-check:
 fakes:
 	$(GO) run ./cmd/rezify-fakes
 
-check: tidy-check lint vuln test spec-lint sqlc-diff
+check: tidy-check lint vuln test spec-lint sqlc-diff proto-check
 
 sqlc-diff:
 	$(SQLC) diff
 
 sqlc-generate:
 	$(SQLC) generate
+
+BUF := $(GO) tool -modfile=tools/buf/go.mod buf
+
+proto-generate:
+	$(BUF) lint
+	$(BUF) generate
+
+proto-check: proto-generate
+	git diff --exit-code -- internal/gen openapi/gen

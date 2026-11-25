@@ -10,6 +10,15 @@ updates:
     groups:
       go-deps:
         patterns: ["*"]
+  - package-ecosystem: gomod
+    directories: [/tools, /tools/buf]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      codegen-tools:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
