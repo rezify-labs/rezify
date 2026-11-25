@@ -4,8 +4,11 @@ package pipeline
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,6 +106,106 @@ func DecodeBatch(payload []byte) (BatchJob, error) {
 		return BatchJob{}, errors.New("pipeline: incomplete batch job")
 	}
 	return j, nil
+}
+
+// Delivery jobs ask a provider worker (spec 5.5) to send to a chunk of devices. Each
+// provider has its own queue (bulkhead): a slow provider cannot hold up the others.
+const (
+	KindDeliver = "deliver.devices"
+	// MaxDevicesPerDelivery bounds one delivery job.
+	MaxDevicesPerDelivery = 500
+)
+
+// Providers that have a delivery queue.
+var Providers = []string{"fcm", "apns", "webpush", "hms"}
+
+// DeliveryQueue names a provider's queue.
+func DeliveryQueue(provider string) string { return "deliver." + provider }
+
+// DeliveryJob is up to MaxDevicesPerDelivery devices of one provider from one batch.
+// It names devices and message keys only: no push tokens (they stay out of the queue)
+// and no message text (the provider worker reads it from the notification once per job,
+// which keeps jobs to a few dozen kilobytes however many locales a notification has).
+//
+// Rules for the provider worker (1.7), which sends what this job names:
+//   - read each token inside InEnv(EnvID) with id, subscriber_id and active all
+//     matching: a device row that has since moved to another subscriber (a logout and
+//     login on the same phone) must not receive this subscriber's message;
+//   - check the notification is still deliverable (not cancelled or failed);
+//   - deduplicate per notification and device before sending (spec 5.5): a batch
+//     delivered twice queues its chunks again once the first ones are acknowledged.
+type DeliveryJob struct {
+	NotificationID uuid.UUID        `json:"notification_id"`
+	EnvID          uuid.UUID        `json:"env_id"`
+	CreatedAt      time.Time        `json:"created_at"`
+	Seq            int              `json:"seq"`   // the batch
+	Chunk          int              `json:"chunk"` // within the batch and provider, for logs
+	Provider       string           `json:"provider"`
+	Devices        []DeliveryDevice `json:"devices"`
+}
+
+// DeliveryDevice is one device and the key of the message it receives (Content.For).
+type DeliveryDevice struct {
+	ID           uuid.UUID `json:"id"`
+	SubscriberID uuid.UUID `json:"subscriber_id"`
+	Message      string    `json:"message"`
+}
+
+// deliveryKey names a job by what it contains, not by its position: if a retried batch
+// finds its devices changed and its chunks shifted, the new chunks get new keys and are
+// queued, rather than dropped as "duplicates" of chunks that held other devices. A
+// duplicate send is absorbed by the provider worker's per-device dedupe; a lost one is not.
+func deliveryKey(j DeliveryJob) string {
+	ids := make([]string, len(j.Devices))
+	for i, d := range j.Devices {
+		ids[i] = d.ID.String()
+	}
+	slices.Sort(ids)
+	sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
+	return "deliver:" + j.NotificationID.String() + ":" + strconv.Itoa(j.Seq) + ":" + j.Provider + ":" + hex.EncodeToString(sum[:16])
+}
+
+// EnqueueDelivery queues j. A job already pending with the same devices counts as
+// success.
+func EnqueueDelivery(ctx context.Context, q queue.Driver, j DeliveryJob, lane queue.Lane) error {
+	payload, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	_, err = q.Enqueue(ctx, queue.Message{
+		Queue: DeliveryQueue(j.Provider), Lane: lane, Kind: KindDeliver, Payload: payload, UniqueKey: deliveryKey(j),
+	})
+	if errors.Is(err, queue.ErrDuplicate) {
+		return nil
+	}
+	return err
+}
+
+// DecodeDelivery reads a delivery job's payload.
+func DecodeDelivery(payload []byte) (DeliveryJob, error) {
+	var j DeliveryJob
+	if err := json.Unmarshal(payload, &j); err != nil {
+		return DeliveryJob{}, err
+	}
+	if j.NotificationID == uuid.Nil || j.EnvID == uuid.Nil || j.CreatedAt.IsZero() || len(j.Devices) == 0 ||
+		len(j.Devices) > MaxDevicesPerDelivery || !slices.Contains(Providers, j.Provider) {
+		return DeliveryJob{}, errors.New("pipeline: incomplete delivery job")
+	}
+	return j, nil
+}
+
+// MessageKey is the Localized key Content.For uses for locale: the exact locale, its
+// language, or "" for the defaults. Devices sharing a key share one message.
+func (c Content) MessageKey(locale string) string {
+	if _, ok := c.Localized[locale]; ok && locale != "" {
+		return locale
+	}
+	if lang, _, cut := strings.Cut(locale, "-"); cut {
+		if _, ok := c.Localized[lang]; ok {
+			return lang
+		}
+	}
+	return ""
 }
 
 // Content is a notification's message as stored (spec 5.1). Workflows and templates

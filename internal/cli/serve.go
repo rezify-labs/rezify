@@ -33,6 +33,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/scheduler"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/tlsserve"
+	"github.com/rezify-labs/rezify/internal/worker"
 )
 
 func serve(ctx context.Context, args []string, stderr io.Writer) error {
@@ -52,17 +53,18 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	runAPI, runScheduler, runPlanner := slices.Contains(roles, RoleAPI), slices.Contains(roles, RoleScheduler), slices.Contains(roles, RolePlanner)
+	runAPI, runScheduler, runPlanner, runWorker := slices.Contains(roles, RoleAPI), slices.Contains(roles, RoleScheduler),
+		slices.Contains(roles, RolePlanner), slices.Contains(roles, RoleWorker)
 	for _, r := range roles {
-		if r != RoleAPI && r != RoleScheduler && r != RolePlanner {
+		if r == RoleRealtime {
 			log.Warn("role is not built yet, skipping", "role", string(r))
 		}
 	}
-	if !runAPI && !runScheduler && !runPlanner {
-		return errors.New("this build can only run the api, planner and scheduler roles")
+	if !runAPI && !runScheduler && !runPlanner && !runWorker {
+		return errors.New("this build can only run the api, planner, worker and scheduler roles")
 	}
-	if (runScheduler || runPlanner) && cfg.DatabaseURL == "" {
-		return errors.New("the planner and scheduler roles need REZIFY_DATABASE_URL")
+	if (runScheduler || runPlanner || runWorker) && cfg.DatabaseURL == "" {
+		return errors.New("the planner, worker and scheduler roles need REZIFY_DATABASE_URL")
 	}
 	// The memory queue lives in one process. With roles split across processes the API
 	// would queue plan jobs no planner can see, and delete their outbox rows.
@@ -143,6 +145,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	// Every role serves health probes; a role that fails stops the others.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
+	if runWorker {
+		g.Go(func() error {
+			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log}); err != nil {
+				return fmt.Errorf("worker: %w", err)
+			}
+			return nil
+		})
+	}
 	if runPlanner {
 		g.Go(func() error {
 			if err := planner.Run(gctx, planner.Options{Store: st, Queue: q, Log: log}); err != nil {

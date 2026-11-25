@@ -66,8 +66,8 @@ func TestServeRejectsBadConfig(t *testing.T) {
 
 func TestServeNeedsAPIRole(t *testing.T) {
 	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
-	err := Run(context.Background(), []string{"serve", "--roles", "worker"}, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "api, planner and scheduler roles") {
+	err := Run(context.Background(), []string{"serve", "--roles", "realtime"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "api, planner, worker and scheduler roles") {
 		t.Fatalf("err = %v", err)
 	}
 }

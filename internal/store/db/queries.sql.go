@@ -865,6 +865,56 @@ func (q *Queries) LastSubscriberID(ctx context.Context, envID uuid.UUID) (uuid.U
 	return id, err
 }
 
+const listActiveDeviceRefsPage = `-- name: ListActiveDeviceRefsPage :many
+SELECT id, subscriber_id, provider FROM devices
+WHERE env_id = $1::uuid AND subscriber_id = ANY($2::uuid[]) AND active
+  AND (subscriber_id, id) > ($3::uuid, $4::uuid)
+ORDER BY subscriber_id, id
+LIMIT $5::integer
+`
+
+type ListActiveDeviceRefsPageParams struct {
+	EnvID           uuid.UUID
+	SubscriberIds   []uuid.UUID
+	AfterSubscriber uuid.UUID
+	AfterID         uuid.UUID
+	PageSize        int32
+}
+
+type ListActiveDeviceRefsPageRow struct {
+	ID           uuid.UUID
+	SubscriberID *uuid.UUID
+	Provider     string
+}
+
+// A batch's active devices without their tokens, one page at a time in (subscriber, id)
+// order, so a subscriber with very many devices cannot make one batch load them all.
+func (q *Queries) ListActiveDeviceRefsPage(ctx context.Context, arg ListActiveDeviceRefsPageParams) ([]ListActiveDeviceRefsPageRow, error) {
+	rows, err := q.db.Query(ctx, listActiveDeviceRefsPage,
+		arg.EnvID,
+		arg.SubscriberIds,
+		arg.AfterSubscriber,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveDeviceRefsPageRow
+	for rows.Next() {
+		var i ListActiveDeviceRefsPageRow
+		if err := rows.Scan(&i.ID, &i.SubscriberID, &i.Provider); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveDevicesForSubscribers = `-- name: ListActiveDevicesForSubscribers :many
 SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at FROM devices
 WHERE env_id = $1 AND subscriber_id = ANY($2::uuid[]) AND active
@@ -1134,6 +1184,79 @@ func (q *Queries) ListStalledPlans(ctx context.Context, arg ListStalledPlansPara
 	for rows.Next() {
 		var i ListStalledPlansRow
 		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.Lane); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSubscribersByExternalIDs = `-- name: ListSubscribersByExternalIDs :many
+SELECT id, locale FROM subscribers WHERE env_id = $1 AND external_id = ANY($2::text[])
+`
+
+type ListSubscribersByExternalIDsParams struct {
+	EnvID       uuid.UUID
+	ExternalIds []string
+}
+
+type ListSubscribersByExternalIDsRow struct {
+	ID     uuid.UUID
+	Locale *string
+}
+
+// A list batch: the notification's external ids, resolved in one query; unknown ids drop out.
+func (q *Queries) ListSubscribersByExternalIDs(ctx context.Context, arg ListSubscribersByExternalIDsParams) ([]ListSubscribersByExternalIDsRow, error) {
+	rows, err := q.db.Query(ctx, listSubscribersByExternalIDs, arg.EnvID, arg.ExternalIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubscribersByExternalIDsRow
+	for rows.Next() {
+		var i ListSubscribersByExternalIDsRow
+		if err := rows.Scan(&i.ID, &i.Locale); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSubscribersInRange = `-- name: ListSubscribersInRange :many
+SELECT id, locale FROM subscribers
+WHERE env_id = $1::uuid AND id > $2::uuid AND id <= $3::uuid
+ORDER BY id
+`
+
+type ListSubscribersInRangeParams struct {
+	EnvID   uuid.UUID
+	After   uuid.UUID
+	Through uuid.UUID
+}
+
+type ListSubscribersInRangeRow struct {
+	ID     uuid.UUID
+	Locale *string
+}
+
+// A range batch: (after, through] in id order, served by subscribers_by_env_id.
+func (q *Queries) ListSubscribersInRange(ctx context.Context, arg ListSubscribersInRangeParams) ([]ListSubscribersInRangeRow, error) {
+	rows, err := q.db.Query(ctx, listSubscribersInRange, arg.EnvID, arg.After, arg.Through)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubscribersInRangeRow
+	for rows.Next() {
+		var i ListSubscribersInRangeRow
+		if err := rows.Scan(&i.ID, &i.Locale); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

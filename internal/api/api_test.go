@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
 	"github.com/rezify-labs/rezify/internal/store"
+	"github.com/rezify-labs/rezify/internal/store/db"
 	"github.com/rezify-labs/rezify/internal/store/storetest"
 )
 
@@ -319,5 +321,31 @@ func TestBearerSchemeParsing(t *testing.T) {
 		if resp.StatusCode != want {
 			t.Errorf("Authorization %q: %d, want %d", header[:min(len(header), 12)], resp.StatusCode, want)
 		}
+	}
+}
+
+func TestServerDevicesPerSubscriberAreCapped(t *testing.T) {
+	f := setup(t)
+	k := f.key(t, f.dev, auth.ScopeSubscribersWrite)
+	url := f.url + "/v1/environments/" + f.dev.String() + "/devices"
+	for i := range api.MaxServerDevicesPerSubscriber + 3 {
+		body := fmt.Sprintf(`{"subscriberExternalId":"busy","platform":"PLATFORM_ANDROID","provider":"PROVIDER_FCM","token":"t-%d"}`, i)
+		if code, raw := call(t, http.MethodPost, url, k, body); code != 200 {
+			t.Fatalf("register %d: %d %s", i, code, raw)
+		}
+	}
+	ctx := context.Background()
+	var active int
+	_ = f.st.InEnv(ctx, f.dev, func(q *db.Queries) error {
+		s, err := q.GetSubscriberByExternalID(ctx, db.GetSubscriberByExternalIDParams{EnvID: f.dev, ExternalID: "busy"})
+		if err != nil {
+			return err
+		}
+		d, err := q.ListActiveDevicesForSubscribers(ctx, db.ListActiveDevicesForSubscribersParams{EnvID: f.dev, SubscriberIds: []uuid.UUID{s.ID}})
+		active = len(d)
+		return err
+	})
+	if active != api.MaxServerDevicesPerSubscriber {
+		t.Fatalf("%d active devices, want %d", active, api.MaxServerDevicesPerSubscriber)
 	}
 }

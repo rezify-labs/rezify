@@ -36,12 +36,16 @@ type Options struct {
 	Queue queue.Driver
 	Log   *slog.Logger
 
-	BatchSize     int           // 1000 subscribers per batch
-	MaxBatchDepth int64         // 10,000: pause while the batch queue holds more
-	Lease         time.Duration // 2m: how long a silent planner keeps a notification
-	PauseBefore   time.Duration // 30s: pause this long before the delivery's deadline
-	Concurrency   int           // 4 plan jobs at once
-	Visibility    time.Duration // 10m: how long one delivery of a plan job may run
+	BatchSize     int   // 1000 subscribers per batch
+	MaxBatchDepth int64 // 10,000: pause while the batch queue holds more
+	// MaxDeliveryDepth pauses while the provider queues together hold more delivery
+	// jobs (20,000, up to 10M devices), so a slow provider holds back new broadcasts
+	// instead of filling Redis.
+	MaxDeliveryDepth int64
+	Lease            time.Duration // 2m: how long a silent planner keeps a notification
+	PauseBefore      time.Duration // 30s: pause this long before the delivery's deadline
+	Concurrency      int           // 4 plan jobs at once
+	Visibility       time.Duration // 10m: how long one delivery of a plan job may run
 }
 
 func (o *Options) defaults() {
@@ -50,6 +54,9 @@ func (o *Options) defaults() {
 	}
 	if o.MaxBatchDepth < 1 {
 		o.MaxBatchDepth = 10_000
+	}
+	if o.MaxDeliveryDepth < 1 {
+		o.MaxDeliveryDepth = 20_000
 	}
 	set := func(d *time.Duration, v time.Duration) {
 		if *d <= 0 {
@@ -204,6 +211,19 @@ func (p *run) mayContinue(ctx context.Context) error {
 	}
 	if depth >= p.o.MaxBatchDepth {
 		p.log().Info("planner: pausing, the batch queue is full", "depth", depth, "batches", p.seq)
+		p.release(ctx)
+		return errStop
+	}
+	var deliveries int64
+	for _, prov := range pipeline.Providers {
+		d, err := p.o.Queue.Depth(ctx, pipeline.DeliveryQueue(prov))
+		if err != nil {
+			return err
+		}
+		deliveries += d
+	}
+	if deliveries >= p.o.MaxDeliveryDepth {
+		p.log().Info("planner: pausing, the provider queues are full", "depth", deliveries, "batches", p.seq)
 		p.release(ctx)
 		return errStop
 	}

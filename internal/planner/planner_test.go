@@ -492,3 +492,23 @@ func TestStaleDeliveryCannotWriteAfterTakeover(t *testing.T) {
 		t.Fatal("the stale delivery overwrote the progress of the delivery that took over")
 	}
 }
+
+// A slow provider holds back new broadcasts: full provider queues pause planning too.
+func TestFullProviderQueuesPausePlanning(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	subscribers(t, st, dev, 250)
+	q := memqueue.New()
+	if _, err := q.Enqueue(context.Background(), queue.Message{Queue: pipeline.DeliveryQueue("apns"), Lane: queue.LaneBulk, Kind: pipeline.KindDeliver}); err != nil {
+		t.Fatal(err)
+	}
+	j := notification(t, st, dev, pipeline.Audience{All: true})
+	o := opts(st, q)
+	o.MaxDeliveryDepth = 1
+	if err := Handler(o)(context.Background(), jobFor(t, j)); err != nil {
+		t.Fatal(err)
+	}
+	if n := status(t, st, j); n.Status != "planning" || n.PlanSeq != 0 {
+		t.Fatalf("status %s seq %d; want paused before any batch", n.Status, n.PlanSeq)
+	}
+}
