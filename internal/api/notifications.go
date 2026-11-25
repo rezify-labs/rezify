@@ -305,7 +305,7 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 		if row, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: id, CreatedAt: at}); err != nil {
 			return err
 		}
-		counts, err = q.CountDeliveries(ctx, db.CountDeliveriesParams{EnvID: env, NotificationID: id})
+		counts, err = q.CountDeliveries(ctx, db.CountDeliveriesParams{EnvID: env, NotificationID: id, Since: at})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
