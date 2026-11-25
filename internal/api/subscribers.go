@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"strings"
 	"time"
 	_ "time/tzdata" // the distroless image has no zoneinfo; timezones are validated against this copy
 	"unicode/utf8"
@@ -13,6 +14,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -38,14 +40,27 @@ type subscribers struct {
 
 func invalid(msg string) error { return connect.NewError(connect.CodeInvalidArgument, msg) }
 
-// internal hides database details from callers; the log keeps the procedure only.
-func (s *subscribers) internal(op string, err error) error {
+// dbError turns database errors caused by the caller's input into InvalidArgument and
+// hides everything else as an internal error; the log keeps the operation only.
+func (s *subscribers) dbError(op string, err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch {
+		case pg.Code == "23514" && pg.ConstraintName == "subscribers_attributes_limit":
+			return invalid("attributes would exceed 50 keys or about 8 KiB in total")
+		case pg.Code == "22021" || pg.Code == "22P05": // bytes PostgreSQL text cannot hold
+			return invalid("text must not contain NUL characters")
+		}
+	}
 	s.log.Error("api: "+op+" failed", "err", err)
 	return connect.NewError(connect.CodeInternal, "internal error")
 }
 
+// hasNUL reports a NUL byte, which PostgreSQL text and jsonb reject.
+func hasNUL(s string) bool { return strings.IndexByte(s, 0) >= 0 }
+
 func validExternalID(id string) error {
-	if id == "" || len(id) > 255 || !utf8.ValidString(id) {
+	if id == "" || len(id) > 255 || !utf8.ValidString(id) || hasNUL(id) {
 		return invalid("external_id must be 1 to 255 characters")
 	}
 	return nil
@@ -87,11 +102,11 @@ func (s *subscribers) UpsertSubscriber(ctx context.Context, req *rezifyv1.Upsert
 		return err
 	})
 	if err != nil {
-		return nil, s.internal("upsert subscriber", err)
+		return nil, s.dbError("upsert subscriber", err)
 	}
 	sub, err := toSubscriber(row)
 	if err != nil {
-		return nil, s.internal("encode subscriber", err)
+		return nil, s.dbError("encode subscriber", err)
 	}
 	return &rezifyv1.UpsertSubscriberResponse{Subscriber: sub}, nil
 }
@@ -113,11 +128,11 @@ func (s *subscribers) GetSubscriber(ctx context.Context, req *rezifyv1.GetSubscr
 		return nil, connect.NewError(connect.CodeNotFound, "subscriber not found")
 	}
 	if err != nil {
-		return nil, s.internal("get subscriber", err)
+		return nil, s.dbError("get subscriber", err)
 	}
 	sub, err := toSubscriber(row)
 	if err != nil {
-		return nil, s.internal("encode subscriber", err)
+		return nil, s.dbError("encode subscriber", err)
 	}
 	return &rezifyv1.GetSubscriberResponse{Subscriber: sub}, nil
 }
@@ -136,7 +151,7 @@ var (
 )
 
 func validToken(token string) error {
-	if token == "" || len(token) > maxTokenLen {
+	if token == "" || len(token) > maxTokenLen || hasNUL(token) {
 		return invalid("token must be 1 to 4096 characters")
 	}
 	return nil
@@ -159,7 +174,7 @@ func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.Register
 			return nil, err
 		}
 	}
-	if len(req.GetAppVersion()) > 64 || len(req.GetManufacturer()) > 64 {
+	if len(req.GetAppVersion()) > 64 || len(req.GetManufacturer()) > 64 || hasNUL(req.GetAppVersion()) || hasNUL(req.GetManufacturer()) {
 		return nil, invalid("app_version and manufacturer must be at most 64 characters")
 	}
 	var row db.Device
@@ -182,7 +197,7 @@ func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.Register
 		return err
 	})
 	if err != nil {
-		return nil, s.internal("register device", err)
+		return nil, s.dbError("register device", err)
 	}
 	return &rezifyv1.RegisterDeviceResponse{Device: &rezifyv1.Device{
 		Id: row.ID.String(), SubscriberExternalId: req.GetSubscriberExternalId(), Platform: platform,
@@ -208,7 +223,7 @@ func (s *subscribers) DeactivateDevice(ctx context.Context, req *rezifyv1.Deacti
 		return err
 	})
 	if err != nil {
-		return nil, s.internal("deactivate device", err)
+		return nil, s.dbError("deactivate device", err)
 	}
 	return &rezifyv1.DeactivateDeviceResponse{Deactivated: n > 0}, nil
 }
@@ -220,9 +235,12 @@ func encodeAttributes(attrs *structpb.Struct) (json.RawMessage, error) {
 	if len(attrs.GetFields()) > maxAttributes {
 		return nil, invalid("at most 50 attributes")
 	}
-	for k := range attrs.GetFields() {
-		if k == "" || len(k) > maxKeyLen {
-			return nil, invalid("attribute names must be 1 to 64 characters")
+	for k, v := range attrs.GetFields() {
+		if k == "" || len(k) > maxKeyLen || hasNUL(k) {
+			return nil, invalid("attribute names must be 1 to 64 characters without NUL")
+		}
+		if valueHasNUL(v) {
+			return nil, invalid("attribute values must not contain NUL characters")
 		}
 	}
 	b, err := protojson.Marshal(attrs)
@@ -230,6 +248,26 @@ func encodeAttributes(attrs *structpb.Struct) (json.RawMessage, error) {
 		return nil, invalid("attributes must be at most 8 KiB as JSON")
 	}
 	return b, nil
+}
+
+func valueHasNUL(v *structpb.Value) bool {
+	switch k := v.GetKind().(type) {
+	case *structpb.Value_StringValue:
+		return hasNUL(k.StringValue)
+	case *structpb.Value_StructValue:
+		for name, f := range k.StructValue.GetFields() {
+			if hasNUL(name) || valueHasNUL(f) {
+				return true
+			}
+		}
+	case *structpb.Value_ListValue:
+		for _, e := range k.ListValue.GetValues() {
+			if valueHasNUL(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func toSubscriber(row db.Subscriber) (*rezifyv1.Subscriber, error) {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -24,6 +25,10 @@ import (
 
 // maxBody bounds every request body, whatever the protocol.
 const maxBody = 1 << 20
+
+// callTimeout bounds every call, including waiting for a database connection, so a flood
+// of requests cannot hold handlers open for as long as clients like.
+const callTimeout = 15 * time.Second
 
 // Prefixes are the URL paths the API handler serves; the HTTP server routes them here.
 var Prefixes = []string{"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/"}
@@ -73,6 +78,8 @@ type caller struct {
 func authenticate(a *auth.Authenticator, log *slog.Logger) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			ctx, cancel := context.WithTimeout(ctx, callTimeout)
+			defer cancel()
 			scope, ok := procedureScopes[spec.Procedure]
 			if !ok {
 				return connect.NewError(connect.CodePermissionDenied, "this method is not available")
@@ -81,8 +88,7 @@ func authenticate(a *auth.Authenticator, log *slog.Logger) connect.ServerInterce
 			if !ok {
 				return connect.NewError(connect.CodeInternal, "internal error")
 			}
-			raw, _ := strings.CutPrefix(info.RequestHeader().Get("Authorization"), "Bearer ")
-			p, err := a.Authenticate(ctx, raw)
+			p, err := a.Authenticate(ctx, bearerToken(info.RequestHeader().Get("Authorization")))
 			if errors.Is(err, auth.ErrUnauthenticated) {
 				return connect.NewError(connect.CodeUnauthenticated, "invalid or expired API key")
 			}
@@ -96,6 +102,16 @@ func authenticate(a *auth.Authenticator, log *slog.Logger) connect.ServerInterce
 			return next(context.WithValue(ctx, ctxKey{}, caller{principal: p, scope: scope}), spec, stream)
 		}
 	}
+}
+
+// bearerToken returns the credential from "Bearer <key>". The scheme is matched without
+// regard to case (RFC 7235); anything else, including a bare key, yields no credential.
+func bearerToken(header string) string {
+	scheme, token, ok := strings.Cut(strings.TrimSpace(header), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(token)
 }
 
 // environment parses the request's environment and checks the caller may use it with

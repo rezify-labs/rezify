@@ -13,6 +13,9 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/rezify-labs/rezify/internal/api"
 	"github.com/rezify-labs/rezify/internal/auth"
@@ -78,16 +81,25 @@ func (f fixture) subURL(env uuid.UUID, ext string) string {
 
 // Deny by default: a procedure added to the contract without a scope is unreachable.
 func TestEveryProcedureDeclaresAScope(t *testing.T) {
-	services := rezifyv1.File_rezify_v1_subscribers_proto.Services()
-	for i := range services.Len() {
-		s := services.Get(i)
-		methods := s.Methods()
-		for j := range methods.Len() {
-			proc := "/" + string(s.FullName()) + "/" + string(methods.Get(j).Name())
-			if _, ok := api.ScopeFor(proc); !ok {
-				t.Errorf("%s has no scope; it would be denied to every key", proc)
+	_ = rezifyv1.File_rezify_v1_subscribers_proto // registers the package's files
+	checked := 0
+	protoregistry.GlobalFiles.RangeFilesByPackage("rezify.v1", func(fd protoreflect.FileDescriptor) bool {
+		services := fd.Services()
+		for i := range services.Len() {
+			s := services.Get(i)
+			methods := s.Methods()
+			for j := range methods.Len() {
+				checked++
+				proc := "/" + string(s.FullName()) + "/" + string(methods.Get(j).Name())
+				if _, ok := api.ScopeFor(proc); !ok {
+					t.Errorf("%s has no scope; it would be denied to every key", proc)
+				}
 			}
 		}
+		return true
+	})
+	if checked == 0 {
+		t.Fatal("no rezify.v1 methods found")
 	}
 	if _, ok := api.ScopeFor("/rezify.v1.SubscriberService/Nope"); ok {
 		t.Fatal("unknown procedure has a scope")
@@ -216,11 +228,90 @@ func TestDevices(t *testing.T) {
 	}
 }
 
+// 1.5 MiB is over Rezify's 1 MiB limit but under Vanguard's 4 MiB default, so only the
+// configured limit can produce ResourceExhausted; the 8 KiB attribute check would say 400.
 func TestBodySizeIsLimited(t *testing.T) {
 	f := setup(t)
 	k := f.key(t, f.dev, auth.ScopeSubscribersWrite)
-	big := `{"attributes":{"blob":"` + strings.Repeat("x", 2<<20) + `"}}`
-	if code, _ := call(t, http.MethodPut, f.subURL(f.dev, "u"), k, big); code < 400 {
-		t.Fatalf("2 MiB body accepted with %d", code)
+	blob := strings.Repeat("x", 3<<19)
+	if code, body := call(t, http.MethodPut, f.subURL(f.dev, "u"), k, `{"attributes":{"blob":"`+blob+`"}}`); code != 429 {
+		t.Fatalf("REST 1.5 MiB body: %d %s, want 429", code, body)
+	}
+	p := new(http.Protocols)
+	p.SetUnencryptedHTTP2(true)
+	client := rezifyv1connect.NewSubscriberServiceClient(connect.NewClient(
+		connecthttp.NewTransport(&http.Client{Transport: &http.Transport{Protocols: p}}, f.url, connecthttp.WithGRPC())))
+	ctx, info := connect.NewClientContext(context.Background())
+	info.RequestHeader().Set("Authorization", "Bearer "+k)
+	attrs, _ := structpb.NewStruct(map[string]any{"blob": blob})
+	_, err := client.UpsertSubscriber(ctx, &rezifyv1.UpsertSubscriberRequest{EnvironmentId: f.dev.String(), ExternalId: "u", Attributes: attrs})
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Code() != connect.CodeResourceExhausted {
+		t.Fatalf("gRPC 1.5 MiB message: %v, want resource_exhausted", err)
+	}
+}
+
+func TestStoredAttributesStayWithinLimits(t *testing.T) {
+	f := setup(t)
+	k := f.key(t, f.dev, auth.ScopeSubscribersWrite)
+	batch := func(prefix string, n int) string {
+		parts := make([]string, n)
+		for i := range parts {
+			parts[i] = `"` + prefix + strings.Repeat("k", i%7) + string(rune('a'+i%26)) + string(rune('a'+i/26)) + `":1`
+		}
+		return `{"attributes":{` + strings.Join(parts, ",") + `}}`
+	}
+	if code, body := call(t, http.MethodPut, f.subURL(f.dev, "grow"), k, batch("a", 30)); code != 200 {
+		t.Fatalf("first batch: %d %s", code, body)
+	}
+	if code, body := call(t, http.MethodPut, f.subURL(f.dev, "grow"), k, batch("b", 30)); code != 400 {
+		t.Fatalf("merging past 50 keys: %d %s, want 400", code, body)
+	}
+	long := strings.Repeat("v", 3000)
+	for i, want := range []int{200, 200, 200, 400} {
+		body := `{"attributes":{"big` + string(rune('a'+i)) + `":"` + long + `"}}`
+		if code, b := call(t, http.MethodPut, f.subURL(f.dev, "heavy"), k, body); code != want {
+			t.Fatalf("write %d of 3 KB: %d %s, want %d", i+1, code, b, want)
+		}
+	}
+}
+
+func TestNULBytesAreRejectedNotLogged(t *testing.T) {
+	f := setup(t)
+	k := f.key(t, f.dev, auth.ScopeSubscribersWrite)
+	devices := f.url + "/v1/environments/" + f.dev.String() + "/devices"
+	for name, c := range map[string]struct{ method, url, body string }{
+		"token":           {http.MethodPost, devices, `{"platform":"PLATFORM_ANDROID","provider":"PROVIDER_FCM","token":"a\u0000b"}`},
+		"subscriber id":   {http.MethodPost, devices, `{"subscriberExternalId":"x\u0000","platform":"PLATFORM_ANDROID","provider":"PROVIDER_FCM","token":"t"}`},
+		"attribute value": {http.MethodPut, f.subURL(f.dev, "u"), `{"attributes":{"a":"\u0000"}}`},
+		"nested value":    {http.MethodPut, f.subURL(f.dev, "u"), `{"attributes":{"a":{"b":["\u0000"]}}}`},
+		"path":            {http.MethodPut, f.url + "/v1/environments/" + f.dev.String() + "/subscribers/u%00", `{}`},
+	} {
+		if code, body := call(t, c.method, c.url, k, c.body); code != 400 {
+			t.Errorf("%s: %d %s, want 400", name, code, body)
+		}
+	}
+}
+
+func TestBearerSchemeParsing(t *testing.T) {
+	f := setup(t)
+	k := f.key(t, f.dev, auth.ScopeSubscribersRead)
+	for header, want := range map[string]int{
+		"Bearer " + k:  404, // authenticated; the subscriber simply does not exist
+		"bearer " + k:  404,
+		"Bearer  " + k: 404,
+		k:              401, // a bare key is not a credential
+		"Basic " + k:   401,
+	} {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, f.subURL(f.dev, "nobody"), nil)
+		req.Header.Set("Authorization", header)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("Authorization %q: %d, want %d", header[:min(len(header), 12)], resp.StatusCode, want)
+		}
 	}
 }
