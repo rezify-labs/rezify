@@ -225,3 +225,31 @@ func TestRevokedKeyIsNeverTouched(t *testing.T) {
 		t.Fatal("a revoked key refreshed last_used_at")
 	}
 }
+
+func TestBadKeysAreNotLookedUpRepeatedly(t *testing.T) {
+	a := newAuth(t)
+	ctx := context.Background()
+	unknown, _, _ := NewKey(false)
+	for range 50 {
+		if _, err := a.Authenticate(ctx, unknown); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatal(err)
+		}
+	}
+	if n := a.lookups.Load(); n != 1 {
+		t.Fatalf("50 attempts with one unknown key cost %d database reads, want 1", n)
+	}
+}
+
+func TestMissCacheIsBounded(t *testing.T) {
+	m := newMissCache(3, time.Minute)
+	now := time.Now()
+	for i := range 10 {
+		m.add([32]byte{byte(i)}, now)
+	}
+	if len(m.until) > 3 {
+		t.Fatalf("cache holds %d entries, max 3", len(m.until))
+	}
+	if m.has([32]byte{9}, now.Add(2*time.Minute)) {
+		t.Fatal("expired entry still counts")
+	}
+}
