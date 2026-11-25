@@ -9,10 +9,13 @@ The worker role sends notifications through push providers.
 - **Why a phone has several:** a Xiaomi or Huawei phone often has both an FCM token and its vendor's own token, and the vendor's service is the one its system keeps alive.
 - **Register every identity with one `installation_id`:** a stable id for the app installation, of up to 128 characters, sent with each registration.
 - **What Rezify does:**
-  - It sends each notification **once per phone**, through the best identity that has a provider worker. The order is APNs, HMS, Xiaomi, OPPO, vivo, Honor, FCM, Web Push: a vendor's own service comes before FCM.
-  - If that identity cannot deliver (its token is gone, its credential was refused or is missing, the message was refused, or its retries ran out), Rezify sends through the phone's next identity. The first is recorded as `replaced`, or `invalid` when its token is gone, so the counts show the phone as delivered, not failed.
+  - It sends each notification **once per phone**, through the best identity that has a provider worker. The order is APNs, HMS, Xiaomi, OPPO, vivo, Honor, FCM, Web Push: a vendor's own service comes before FCM. Between two identities of one provider (a refreshed token), the one seen most recently is used. Up to three other identities are kept as fallback.
+  - If that identity cannot deliver, Rezify sends through the phone's next identity at once. That covers a gone token, a refused or missing credential, a refused message, and a retryable answer such as a quota used up. The first is recorded as `replaced`, or `invalid` when its token is gone, so the counts show the phone as delivered, not failed.
+  - A phone handed on to an identity that is no longer usable, with none left, counts as `failed` (`no_identity`).
+  - A phone that changed hands (its first identity now belongs to another user) is not handed on to its other identities.
   - A vendor token can be registered today. Until that vendor's provider worker exists, the phone is reached through FCM.
 - **Without an installation id,** each device is treated as a phone of its own, and a phone with two identities gets the notification twice.
+- **Development environments with relaxed verification:** anyone can act as any subscriber there. That includes registering a token under someone else's installation id, so their phone's own identity becomes fallback only. Production always verifies.
 
 ## FCM (Android, and iOS or web through Firebase)
 
