@@ -62,7 +62,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		defer st.Close()
 		opts.Checks = append(opts.Checks, health.Check{Name: "database", Run: st.Ping})
-		h, err := api.New(st, auth.New(st), log)
+		h, err := api.New(st, auth.New(st), log, api.Options{})
 		if err != nil {
 			return err
 		}

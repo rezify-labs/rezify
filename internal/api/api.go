@@ -1,16 +1,19 @@
 // Package api serves Rezify's public API from the protobuf contract in proto/rezify/v1.
 // One set of handlers answers gRPC, gRPC-Web and Connect (connect-go) and REST
-// (Vanguard, from the google.api.http annotations). One interceptor authenticates every
-// call and checks the procedure's scope, whatever the protocol.
+// (Vanguard, from the google.api.http annotations). One interceptor rate-limits and
+// authenticates every call and checks the procedure's scope, whatever the protocol.
 package api
 
 import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -19,7 +22,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rezify-labs/rezify/internal/auth"
+	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
+	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/store"
 )
 
@@ -48,9 +53,21 @@ func ScopeFor(procedure string) (string, bool) {
 	return s, ok
 }
 
+// Options configures the API's protections.
+type Options struct {
+	Limiter      ratelimit.Limiter  // nil switches every limit off
+	PerIP        ratelimit.Limit    // every request, before authentication
+	AuthFailures ratelimit.Limit    // failed authentications per client address
+	PerKey       ratelimit.Limit    // every request, per API key
+	Proxies      *clientip.Resolver // nil: the connection's address is the client's
+}
+
 // New builds the API handler.
-func New(st *store.Store, a *auth.Authenticator, log *slog.Logger) (http.Handler, error) {
-	server := connect.NewServer(authenticate(a, log))
+func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (http.Handler, error) {
+	if o.Proxies == nil {
+		o.Proxies = clientip.New(nil)
+	}
+	server := connect.NewServer(authenticate(a, log, newLimits(o, log)))
 	rezifyv1connect.RegisterSubscriberServiceHandler(server, &subscribers{st: st, log: log})
 
 	rpc := http.NewServeMux()
@@ -59,13 +76,13 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger) (http.Handler
 	if err := vanguard.Mount(rest, server, vanguard.WithMaxReadBytes(maxBody)); err != nil {
 		return nil, err
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return o.Proxies.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			rest.ServeHTTP(w, r)
 			return
 		}
 		rpc.ServeHTTP(w, r)
-	}), nil
+	})), nil
 }
 
 type ctxKey struct{}
@@ -75,7 +92,55 @@ type caller struct {
 	scope     string
 }
 
-func authenticate(a *auth.Authenticator, log *slog.Logger) connect.ServerInterceptor {
+// limits applies Options' rate limits. Every check fails open on a limiter error (only an
+// invalid limit, since the Fallback limiter absorbs Redis failures), logged at most every
+// 10 seconds so a broken limiter cannot flood the logs.
+type limits struct {
+	o       Options
+	log     *slog.Logger
+	lastLog atomic.Int64
+}
+
+func newLimits(o Options, log *slog.Logger) *limits { return &limits{o: o, log: log} }
+
+func (l *limits) check(ctx context.Context, peek bool, key string, lim ratelimit.Limit) ratelimit.Decision {
+	if l.o.Limiter == nil || !lim.Valid() {
+		return ratelimit.Decision{Allowed: true}
+	}
+	op := l.o.Limiter.Allow
+	if peek {
+		op = l.o.Limiter.Peek
+	}
+	d, err := op(ctx, key, lim)
+	if err != nil {
+		if now := time.Now().Unix(); l.lastLog.Load()+10 <= now && l.lastLog.Swap(now)+10 <= now {
+			l.log.Error("api: rate limiter failed; allowing the request", "err", err)
+		}
+		return ratelimit.Decision{Allowed: true}
+	}
+	return d
+}
+
+// tooMany refuses a call with ResourceExhausted (HTTP 429) and a Retry-After header in
+// whole seconds, rounded up so a client that waits that long is let in.
+func tooMany(info *connect.CallInfo, d ratelimit.Decision, msg string) error {
+	secs := int64(math.Ceil(d.RetryAfter.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	info.ResponseHeader().Set("Retry-After", strconv.FormatInt(secs, 10))
+	return connect.NewError(connect.CodeResourceExhausted, msg)
+}
+
+// Rate-limit bucket names. Client addresses and key ids never collide: they are
+// prefixed, and key ids are UUIDs.
+const (
+	bucketIP       = "ip:"
+	bucketAuthFail = "authfail:"
+	bucketKey      = "key:"
+)
+
+func authenticate(a *auth.Authenticator, log *slog.Logger, lim *limits) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -88,13 +153,27 @@ func authenticate(a *auth.Authenticator, log *slog.Logger) connect.ServerInterce
 			if !ok {
 				return connect.NewError(connect.CodeInternal, "internal error")
 			}
+			client := clientip.Key(clientip.From(ctx))
+			if d := lim.check(ctx, false, bucketIP+client, lim.o.PerIP); !d.Allowed {
+				return tooMany(info, d, "too many requests from this address")
+			}
+			// Failed logins are charged after the fact, so a busy, correctly configured
+			// service is never slowed by this limit; an address guessing keys is
+			// refused before it costs a database lookup.
+			if d := lim.check(ctx, true, bucketAuthFail+client, lim.o.AuthFailures); !d.Allowed {
+				return tooMany(info, d, "too many failed authentications from this address")
+			}
 			p, err := a.Authenticate(ctx, bearerToken(info.RequestHeader().Get("Authorization")))
 			if errors.Is(err, auth.ErrUnauthenticated) {
+				lim.check(ctx, false, bucketAuthFail+client, lim.o.AuthFailures)
 				return connect.NewError(connect.CodeUnauthenticated, "invalid or expired API key")
 			}
 			if err != nil {
 				log.Error("api: key verification failed", "procedure", spec.Procedure, "err", err)
 				return connect.NewError(connect.CodeUnavailable, "authentication is temporarily unavailable")
+			}
+			if d := lim.check(ctx, false, bucketKey+p.KeyID.String(), lim.o.PerKey); !d.Allowed {
+				return tooMany(info, d, "this key has exceeded its request rate")
 			}
 			if !slices.Contains(p.Scopes, scope) {
 				return connect.NewError(connect.CodePermissionDenied, "this key lacks the "+scope+" scope")
