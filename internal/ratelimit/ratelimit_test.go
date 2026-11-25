@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -70,6 +72,49 @@ func TestRedisKeysExpire(t *testing.T) {
 	}
 }
 
+func TestRedisStoresExactTimes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Docker")
+	}
+	l := ratelimit.NewRedis(client, "rl-exact:")
+	if _, err := l.Allow(context.Background(), "k", ratelimit.Limit{Rate: 1, Burst: 1}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := client.Get(context.Background(), "rl-exact:k").Result()
+	if err != nil || strings.ContainsAny(v, "e.") || len(v) < 16 {
+		t.Fatalf("stored %q, %v; want whole microseconds written out in full", v, err)
+	}
+}
+
+func TestMemoryEvictsATenth(t *testing.T) {
+	m := ratelimit.NewMemory(100)
+	long := ratelimit.Limit{Rate: 0.001, Burst: 1} // entries live 1000s
+	for i := range 101 {
+		if _, err := m.Allow(context.Background(), fmt.Sprint(i), long); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := m.Len(); n < 85 || n > 100 {
+		t.Fatalf("after overflowing 100 live keys: %d kept, want about 91 (a tenth evicted, not all)", n)
+	}
+}
+
+func TestFallbackDoesNotFallBackWhenTheCallerGivesUp(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Docker")
+	}
+	sec := ratelimit.NewMemory(100)
+	f := &ratelimit.Fallback{Primary: ratelimit.NewRedis(client, "rl-cancel:"), Secondary: sec, Timeout: time.Second}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.Allow(ctx, "k", ratelimit.Limit{Rate: 1, Burst: 1}); err == nil {
+		t.Fatal("cancelled call answered; want the context error, not the memory limiter's decision")
+	}
+	if sec.Len() != 0 {
+		t.Fatal("cancelled call reached the secondary")
+	}
+}
+
 func TestMemoryStaysBounded(t *testing.T) {
 	m := ratelimit.NewMemory(100)
 	for i := range 10_000 {
@@ -91,6 +136,11 @@ func (f *failing) Allow(context.Context, string, ratelimit.Limit) (ratelimit.Dec
 
 func (f *failing) Peek(ctx context.Context, k string, l ratelimit.Limit) (ratelimit.Decision, error) {
 	return f.Allow(ctx, k, l)
+}
+
+func (f *failing) Charge(ctx context.Context, k string, l ratelimit.Limit) error {
+	_, err := f.Allow(ctx, k, l)
+	return err
 }
 
 func TestFallbackContract(t *testing.T) {
