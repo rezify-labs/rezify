@@ -367,11 +367,13 @@ func TestEveryEnvScopedTableHasForcedRLS(t *testing.T) {
 	needDB(t)
 	rows, err := st.pool.Query(context.Background(), `
 		SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
-		       EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)
+		       EXISTS (SELECT 1 FROM pg_policies p
+		               WHERE p.schemaname = 'public' AND p.tablename = c.relname
+		                 AND p.qual LIKE '%rezify.env_id%' AND p.with_check LIKE '%rezify.env_id%')
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'env_id' AND NOT a.attisdropped
-		WHERE n.nspname = 'public' AND c.relkind = 'r'`)
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +390,7 @@ func TestEveryEnvScopedTableHasForcedRLS(t *testing.T) {
 		}
 		checked++
 		if !enabled || !forced || !hasPolicy {
-			t.Errorf("table %s has env_id but RLS enabled=%v forced=%v policy=%v", name, enabled, forced, hasPolicy)
+			t.Errorf("table %s has env_id but RLS enabled=%v forced=%v env policy=%v", name, enabled, forced, hasPolicy)
 		}
 	}
 	if checked < 3 {
