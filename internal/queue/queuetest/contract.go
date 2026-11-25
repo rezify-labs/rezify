@@ -459,14 +459,14 @@ func testStaleFailureIgnored(t *testing.T, d queue.Driver) {
 	oA := fastOpts(q)
 	oA.MaxAttempts = 5
 	oA.VisibilityTimeout = 200 * time.Millisecond
-	a := consume(t, d, oA, func(context.Context, queue.Job) error {
+	// A stays running (slow, not crashed), so its late failure really reaches the driver.
+	consume(t, d, oA, func(context.Context, queue.Job) error {
 		aGot.Store(true)
 		holdA.wait()
 		return errors.New("consumer A failed late") // must not requeue a job B is still running
 	})
 	t.Cleanup(holdA.open)
 	eventually(t, 2*time.Second, aGot.Load, "A received the job")
-	a.cancel()
 
 	holdB := newGate()
 	var log attemptLog

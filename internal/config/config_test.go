@@ -68,3 +68,14 @@ func TestErrorsNeverEchoSecrets(t *testing.T) {
 		t.Fatalf("error leaks the secret: %v", err)
 	}
 }
+
+func TestDatabaseURLValidation(t *testing.T) {
+	c, err := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_DATABASE_URL": "postgres://rezify:pw@db:5432/rezify"}))
+	if err != nil || c.DatabaseURL == "" {
+		t.Fatalf("valid URL rejected: %v", err)
+	}
+	_, err = Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_DATABASE_URL": "mysql://u:hunter2@db/x"}))
+	if err == nil || !strings.Contains(err.Error(), "REZIFY_DATABASE_URL") || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("err = %v", err)
+	}
+}

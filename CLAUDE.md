@@ -20,6 +20,8 @@ Open source, self-hosted notification platform: push, in-app, email, SMS and cha
 | `cmd/rezify`, `cmd/rezify-fakes` | The binary, and the fake-provider runner for load tests |
 | `internal/` | One package per concern: `cli`, `config`, `health`, `httpserver`, `queue`... |
 | `internal/queue/queuetest` | Contract suite every queue driver must pass |
+| `internal/store` | PostgreSQL: goose migrations (`migrations/`), sqlc queries (`queries.sql` → `db/`, regenerate with `make sqlc-generate`), `InEnv` scoping + row-level security |
+| `internal/queue/redisqueue` | Production queue driver (Redis Streams + Lua); its tests start Redis with testcontainers (`go test -short` skips them) |
 | `openapi/rezify.yaml` | API contract (OpenAPI 3.0.3); a test fails if the router differs |
 | `test/fakeproviders` | Fake FCM, APNs and Web Push used by all tests |
 | `Makefile` | `make check` runs every CI gate locally |
@@ -32,7 +34,7 @@ Everything for this project lives inside this folder. There is no need to search
 - Omnichannel core (subscriber, preference, workflow, template, provider plugin). Channels ship in tiers: v1 push (FCM, APNs, Web Push) and the in-app inbox.
 - Go, PostgreSQL and Redis. Queue is a pluggable `queue.Driver`: own Redis Streams driver first, NATS JetStream later. No asynq.
 - pgx + sqlc (no ORM), chi, goose migrations, React + Vite dashboard embedded with `go:embed`.
-- API: one protobuf contract served as REST, gRPC, gRPC-Web and Connect (ConnectRPC + Vanguard), confirmed by a Phase 1 spike. One interceptor applies auth, scopes and rate limits to every protocol. Event webhooks are HMAC-signed; the realtime inbox uses SSE and WebSocket (spec 4.1).
+- API: one protobuf contract served as REST, gRPC, gRPC-Web and Connect (connect-go v2 + Vanguard), confirmed by spike 1.1 (`docs/spikes/`). One interceptor applies auth, scopes and rate limits to every protocol. Event webhooks are HMAC-signed; the realtime inbox uses SSE and WebSocket (spec 4.1).
 - Every provider implements the same `Provider` interface and passes one shared contract test suite against an in-repo fake server.
 
 ## Rules for working here

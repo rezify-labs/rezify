@@ -14,6 +14,7 @@ const usage = `Usage: rezify <command> [flags]
 
 Commands:
   serve     Run Rezify roles (flag: --roles, default all)
+  migrate   Apply database migrations (needs REZIFY_DATABASE_URL)
   version   Print the build version
   help      Show this help
 `
@@ -30,6 +31,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	case "serve":
 		return serve(ctx, args[1:], stderr)
+	case "migrate":
+		return migrate(ctx, stdout)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(stdout, usage)
 		return err
