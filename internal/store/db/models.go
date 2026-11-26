@@ -175,6 +175,15 @@ type Outbox struct {
 	Kind                  string
 }
 
+type Preference struct {
+	EnvID        uuid.UUID
+	SubscriberID uuid.UUID
+	Category     string
+	Channel      string
+	Enabled      bool
+	UpdatedAt    time.Time
+}
+
 type ProviderCredential struct {
 	ID          uuid.UUID
 	EnvID       uuid.UUID

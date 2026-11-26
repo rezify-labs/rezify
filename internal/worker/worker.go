@@ -123,11 +123,27 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 		ids[i] = s.id
 		keys[s.id] = content.MessageKey(s.locale)
 	}
+	// Preferences (spec 5.4 step 1): one query for the batch. Their devices are still
+	// read, so each phone is recorded as skipped and the counts add up.
+	optedOut := map[uuid.UUID]bool{}
+	if content.Category != "" && !content.Critical {
+		var out []uuid.UUID
+		if err := o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
+			var err error
+			out, err = q.ListOptedOut(ctx, db.ListOptedOutParams{EnvID: b.EnvID, Category: content.Category, SubscriberIds: ids})
+			return err
+		}); err != nil {
+			return err
+		}
+		for _, id := range out {
+			optedOut[id] = true
+		}
+	}
 	// Devices are read a page at a time without their tokens, and each provider's chunk
 	// is queued as soon as it is full, so memory stays bounded however many devices a
 	// subscriber has. A retry after a failure may find the devices changed and cut
 	// different chunks; their keys follow their contents, so nothing is dropped.
-	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}, unsent: map[string][]pipeline.DeliveryDevice{}}
+	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}, unsent: map[string][]unsent{}, optedOut: optedOut}
 	afterSub, afterID := uuid.Nil, uuid.Nil
 	devices := 0
 	var current []db.ListActiveDeviceRefsPageRow // the subscriber being read
@@ -184,17 +200,29 @@ type chunker struct {
 	lane   queue.Lane
 	buf    map[string][]pipeline.DeliveryDevice
 	next   map[string]int
-	unsent map[string][]pipeline.DeliveryDevice // devices of providers nobody sends for
+	unsent map[string][]unsent // phones recorded rather than sent: no worker, or opted out
 	jobs   int
+	// optedOut are subscribers who opted out of the notification's category.
+	optedOut map[uuid.UUID]bool
+}
+
+// unsent is a phone recorded without a send, and why.
+type unsent struct {
+	d             pipeline.DeliveryDevice
+	status, class string
+}
+
+func (c *chunker) record(ctx context.Context, provider string, u unsent) error {
+	c.unsent[provider] = append(c.unsent[provider], u)
+	if len(c.unsent[provider]) >= c.o.ChunkSize {
+		return c.recordUnsent(ctx)
+	}
+	return nil
 }
 
 func (c *chunker) add(ctx context.Context, provider string, d pipeline.DeliveryDevice) error {
 	if !slices.Contains(c.o.Providers, provider) {
-		c.unsent[provider] = append(c.unsent[provider], d)
-		if len(c.unsent[provider]) >= c.o.ChunkSize {
-			return c.recordUnsent(ctx)
-		}
-		return nil
+		return c.record(ctx, provider, unsent{d: d, status: "failed", class: "no_provider"})
 	}
 	c.buf[provider] = append(c.buf[provider], d)
 	if len(c.buf[provider]) < c.o.ChunkSize {
@@ -265,6 +293,16 @@ func (c *chunker) route(ctx context.Context, devs []db.ListActiveDeviceRefsPageR
 			}
 		}
 		sub := *ids[0].SubscriberID
+		if c.optedOut[sub] {
+			best := ids[0]
+			if len(usable) > 0 {
+				best = usable[0]
+			}
+			if err := c.record(ctx, best.Provider, unsent{d: pipeline.DeliveryDevice{ID: best.ID, SubscriberID: sub}, status: "skipped", class: "preference"}); err != nil {
+				return err
+			}
+			continue
+		}
 		if len(usable) == 0 {
 			if err := c.add(ctx, ids[0].Provider, pipeline.DeliveryDevice{ID: ids[0].ID, SubscriberID: sub, Message: keys[sub]}); err != nil {
 				return err
@@ -282,20 +320,21 @@ func (c *chunker) route(ctx context.Context, devs []db.ListActiveDeviceRefsPageR
 	return nil
 }
 
-// recordUnsent records devices of providers without workers as failed (no_provider). A
-// batch delivered twice records them twice; that is a count, not a send.
+// recordUnsent records phones nobody sends to: failed (no_provider) when no worker
+// sends for their providers, skipped (preference) when the subscriber opted out. A batch
+// delivered twice records them twice; that is a count, not a send.
 func (c *chunker) recordUnsent(ctx context.Context) error {
 	for provider, devs := range c.unsent {
 		if len(devs) == 0 {
 			continue
 		}
 		p := db.InsertDeliveriesParams{EnvID: c.b.EnvID, NotificationID: c.b.NotificationID, Batch: int32(c.b.Seq), Provider: provider} //nolint:gosec // small
-		for _, d := range devs {
+		for _, u := range devs {
 			p.Ids = append(p.Ids, uuid.Must(uuid.NewV7()))
-			p.SubscriberIds = append(p.SubscriberIds, d.SubscriberID)
-			p.DeviceIds = append(p.DeviceIds, d.ID)
-			p.Statuses = append(p.Statuses, "failed")
-			p.ErrorClasses = append(p.ErrorClasses, "no_provider")
+			p.SubscriberIds = append(p.SubscriberIds, u.d.SubscriberID)
+			p.DeviceIds = append(p.DeviceIds, u.d.ID)
+			p.Statuses = append(p.Statuses, u.status)
+			p.ErrorClasses = append(p.ErrorClasses, u.class)
 			p.ProviderMessageIds = append(p.ProviderMessageIds, "")
 			p.Attempts = append(p.Attempts, 0)
 		}

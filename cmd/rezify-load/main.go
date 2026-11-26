@@ -57,6 +57,7 @@ type options struct {
 	out      string
 	sample   float64
 	template string
+	optedOut float64
 }
 
 func main() {
@@ -72,6 +73,7 @@ func main() {
 	flag.DurationVar(&o.latency, "latency", 0, "latency the fake providers add to every send")
 	flag.StringVar(&o.out, "out", "", "directory for logs and the report (default bin/load-SCENARIO-TIME)")
 	flag.Float64Var(&o.sample, "explain-sample", 0.02, "share of Rezify's queries whose plans are logged (explain)")
+	flag.Float64Var(&o.optedOut, "opted-out", 0, "with -template: share of subscribers (0..1) who opted out of the workflow's category; they must be recorded as skipped")
 	flag.StringVar(&o.template, "template", "", "broadcast through a workflow: payload (rendered once per locale) or subscriber (per subscriber); empty sends inline content")
 	flag.Parse()
 	if o.out == "" {
@@ -306,7 +308,15 @@ func (e *env) seed(ctx context.Context, phones int) error {
 			return fmt.Errorf("seed fallback identities: %w", err)
 		}
 	}
-	for _, t := range []string{"subscribers", "devices"} {
+	if e.o.optedOut > 0 {
+		if _, err := e.super.Exec(ctx, `
+			INSERT INTO preferences (env_id, subscriber_id, category, channel, enabled)
+			SELECT env_id, id, 'load', 'push', false FROM subscribers
+			WHERE env_id = $1 AND substr(external_id, 6)::bigint % 1000 < $2`, e.envID, int(e.o.optedOut*1000)); err != nil {
+			return fmt.Errorf("seed preferences: %w", err)
+		}
+	}
+	for _, t := range []string{"subscribers", "devices", "preferences"} {
 		if _, err := e.super.Exec(ctx, "VACUUM ANALYZE "+t); err != nil {
 			return err
 		}

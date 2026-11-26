@@ -233,6 +233,166 @@ func (*ClientServiceDeactivateDeviceResponse) Descriptor() ([]byte, []int) {
 	return file_rezify_v1_client_proto_rawDescGZIP(), []int{3}
 }
 
+type ClientServiceSetPreferencesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Preferences   []*Preference          `protobuf:"bytes,1,rep,name=preferences,proto3" json:"preferences,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceSetPreferencesRequest) Reset() {
+	*x = ClientServiceSetPreferencesRequest{}
+	mi := &file_rezify_v1_client_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceSetPreferencesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceSetPreferencesRequest) ProtoMessage() {}
+
+func (x *ClientServiceSetPreferencesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceSetPreferencesRequest.ProtoReflect.Descriptor instead.
+func (*ClientServiceSetPreferencesRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ClientServiceSetPreferencesRequest) GetPreferences() []*Preference {
+	if x != nil {
+		return x.Preferences
+	}
+	return nil
+}
+
+type ClientServiceSetPreferencesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceSetPreferencesResponse) Reset() {
+	*x = ClientServiceSetPreferencesResponse{}
+	mi := &file_rezify_v1_client_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceSetPreferencesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceSetPreferencesResponse) ProtoMessage() {}
+
+func (x *ClientServiceSetPreferencesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceSetPreferencesResponse.ProtoReflect.Descriptor instead.
+func (*ClientServiceSetPreferencesResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{5}
+}
+
+type ClientServiceGetPreferencesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceGetPreferencesRequest) Reset() {
+	*x = ClientServiceGetPreferencesRequest{}
+	mi := &file_rezify_v1_client_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceGetPreferencesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceGetPreferencesRequest) ProtoMessage() {}
+
+func (x *ClientServiceGetPreferencesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceGetPreferencesRequest.ProtoReflect.Descriptor instead.
+func (*ClientServiceGetPreferencesRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{6}
+}
+
+type ClientServiceGetPreferencesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Preferences   []*Preference          `protobuf:"bytes,1,rep,name=preferences,proto3" json:"preferences,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceGetPreferencesResponse) Reset() {
+	*x = ClientServiceGetPreferencesResponse{}
+	mi := &file_rezify_v1_client_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceGetPreferencesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceGetPreferencesResponse) ProtoMessage() {}
+
+func (x *ClientServiceGetPreferencesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceGetPreferencesResponse.ProtoReflect.Descriptor instead.
+func (*ClientServiceGetPreferencesResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ClientServiceGetPreferencesResponse) GetPreferences() []*Preference {
+	if x != nil {
+		return x.Preferences
+	}
+	return nil
+}
+
 var File_rezify_v1_client_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_client_proto_rawDesc = "" +
@@ -250,10 +410,18 @@ const file_rezify_v1_client_proto_rawDesc = "" +
 	"$ClientServiceDeactivateDeviceRequest\x12/\n" +
 	"\bprovider\x18\x01 \x01(\x0e2\x13.rezify.v1.ProviderR\bprovider\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\"'\n" +
-	"%ClientServiceDeactivateDeviceResponse2\xc2\x02\n" +
+	"%ClientServiceDeactivateDeviceResponse\"]\n" +
+	"\"ClientServiceSetPreferencesRequest\x127\n" +
+	"\vpreferences\x18\x01 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences\"%\n" +
+	"#ClientServiceSetPreferencesResponse\"$\n" +
+	"\"ClientServiceGetPreferencesRequest\"^\n" +
+	"#ClientServiceGetPreferencesResponse\x127\n" +
+	"\vpreferences\x18\x01 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences2\xe9\x04\n" +
 	"\rClientService\x12\x8e\x01\n" +
 	"\x0eRegisterDevice\x12-.rezify.v1.ClientServiceRegisterDeviceRequest\x1a..rezify.v1.ClientServiceRegisterDeviceResponse\"\x1d\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/client/devices\x12\x9f\x01\n" +
-	"\x10DeactivateDevice\x12/.rezify.v1.ClientServiceDeactivateDeviceRequest\x1a0.rezify.v1.ClientServiceDeactivateDeviceResponse\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/client/devices:deactivateB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
+	"\x10DeactivateDevice\x12/.rezify.v1.ClientServiceDeactivateDeviceRequest\x1a0.rezify.v1.ClientServiceDeactivateDeviceResponse\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/client/devices:deactivate\x12\x92\x01\n" +
+	"\x0eSetPreferences\x12-.rezify.v1.ClientServiceSetPreferencesRequest\x1a..rezify.v1.ClientServiceSetPreferencesResponse\"!\x82\xd3\xe4\x93\x02\x1b:\x01*\x1a\x16/v1/client/preferences\x12\x8f\x01\n" +
+	"\x0eGetPreferences\x12-.rezify.v1.ClientServiceGetPreferencesRequest\x1a..rezify.v1.ClientServiceGetPreferencesResponse\"\x1e\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/client/preferencesB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
 
 var (
 	file_rezify_v1_client_proto_rawDescOnce sync.Once
@@ -267,28 +435,39 @@ func file_rezify_v1_client_proto_rawDescGZIP() []byte {
 	return file_rezify_v1_client_proto_rawDescData
 }
 
-var file_rezify_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_rezify_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_rezify_v1_client_proto_goTypes = []any{
 	(*ClientServiceRegisterDeviceRequest)(nil),    // 0: rezify.v1.ClientServiceRegisterDeviceRequest
 	(*ClientServiceRegisterDeviceResponse)(nil),   // 1: rezify.v1.ClientServiceRegisterDeviceResponse
 	(*ClientServiceDeactivateDeviceRequest)(nil),  // 2: rezify.v1.ClientServiceDeactivateDeviceRequest
 	(*ClientServiceDeactivateDeviceResponse)(nil), // 3: rezify.v1.ClientServiceDeactivateDeviceResponse
-	(Platform)(0), // 4: rezify.v1.Platform
-	(Provider)(0), // 5: rezify.v1.Provider
+	(*ClientServiceSetPreferencesRequest)(nil),    // 4: rezify.v1.ClientServiceSetPreferencesRequest
+	(*ClientServiceSetPreferencesResponse)(nil),   // 5: rezify.v1.ClientServiceSetPreferencesResponse
+	(*ClientServiceGetPreferencesRequest)(nil),    // 6: rezify.v1.ClientServiceGetPreferencesRequest
+	(*ClientServiceGetPreferencesResponse)(nil),   // 7: rezify.v1.ClientServiceGetPreferencesResponse
+	(Platform)(0),      // 8: rezify.v1.Platform
+	(Provider)(0),      // 9: rezify.v1.Provider
+	(*Preference)(nil), // 10: rezify.v1.Preference
 }
 var file_rezify_v1_client_proto_depIdxs = []int32{
-	4, // 0: rezify.v1.ClientServiceRegisterDeviceRequest.platform:type_name -> rezify.v1.Platform
-	5, // 1: rezify.v1.ClientServiceRegisterDeviceRequest.provider:type_name -> rezify.v1.Provider
-	5, // 2: rezify.v1.ClientServiceDeactivateDeviceRequest.provider:type_name -> rezify.v1.Provider
-	0, // 3: rezify.v1.ClientService.RegisterDevice:input_type -> rezify.v1.ClientServiceRegisterDeviceRequest
-	2, // 4: rezify.v1.ClientService.DeactivateDevice:input_type -> rezify.v1.ClientServiceDeactivateDeviceRequest
-	1, // 5: rezify.v1.ClientService.RegisterDevice:output_type -> rezify.v1.ClientServiceRegisterDeviceResponse
-	3, // 6: rezify.v1.ClientService.DeactivateDevice:output_type -> rezify.v1.ClientServiceDeactivateDeviceResponse
-	5, // [5:7] is the sub-list for method output_type
-	3, // [3:5] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	8,  // 0: rezify.v1.ClientServiceRegisterDeviceRequest.platform:type_name -> rezify.v1.Platform
+	9,  // 1: rezify.v1.ClientServiceRegisterDeviceRequest.provider:type_name -> rezify.v1.Provider
+	9,  // 2: rezify.v1.ClientServiceDeactivateDeviceRequest.provider:type_name -> rezify.v1.Provider
+	10, // 3: rezify.v1.ClientServiceSetPreferencesRequest.preferences:type_name -> rezify.v1.Preference
+	10, // 4: rezify.v1.ClientServiceGetPreferencesResponse.preferences:type_name -> rezify.v1.Preference
+	0,  // 5: rezify.v1.ClientService.RegisterDevice:input_type -> rezify.v1.ClientServiceRegisterDeviceRequest
+	2,  // 6: rezify.v1.ClientService.DeactivateDevice:input_type -> rezify.v1.ClientServiceDeactivateDeviceRequest
+	4,  // 7: rezify.v1.ClientService.SetPreferences:input_type -> rezify.v1.ClientServiceSetPreferencesRequest
+	6,  // 8: rezify.v1.ClientService.GetPreferences:input_type -> rezify.v1.ClientServiceGetPreferencesRequest
+	1,  // 9: rezify.v1.ClientService.RegisterDevice:output_type -> rezify.v1.ClientServiceRegisterDeviceResponse
+	3,  // 10: rezify.v1.ClientService.DeactivateDevice:output_type -> rezify.v1.ClientServiceDeactivateDeviceResponse
+	5,  // 11: rezify.v1.ClientService.SetPreferences:output_type -> rezify.v1.ClientServiceSetPreferencesResponse
+	7,  // 12: rezify.v1.ClientService.GetPreferences:output_type -> rezify.v1.ClientServiceGetPreferencesResponse
+	9,  // [9:13] is the sub-list for method output_type
+	5,  // [5:9] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_client_proto_init() }
@@ -303,7 +482,7 @@ func file_rezify_v1_client_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_client_proto_rawDesc), len(file_rezify_v1_client_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

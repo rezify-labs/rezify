@@ -52,6 +52,8 @@ var procedureScopes = map[string]string{
 	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:      auth.ScopeSubscribersRead,
 	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:     auth.ScopeSubscribersWrite,
 	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:   auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceSetPreferencesProcedure:     auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceGetPreferencesProcedure:     auth.ScopeSubscribersRead,
 	rezifyv1connect.NotificationServiceSendNotificationProcedure: auth.ScopeSend,
 	rezifyv1connect.NotificationServiceGetNotificationProcedure:  auth.ScopeSend,
 	rezifyv1connect.TemplateServiceSaveTemplateProcedure:         auth.ScopeTemplatesWrite,

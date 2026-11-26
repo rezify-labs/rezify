@@ -36,6 +36,12 @@ const (
 	// SubscriberServiceDeactivateDeviceProcedure is the procedure name of the SubscriberService's
 	// DeactivateDevice RPC.
 	SubscriberServiceDeactivateDeviceProcedure = "/rezify.v1.SubscriberService/DeactivateDevice"
+	// SubscriberServiceSetPreferencesProcedure is the procedure name of the SubscriberService's
+	// SetPreferences RPC.
+	SubscriberServiceSetPreferencesProcedure = "/rezify.v1.SubscriberService/SetPreferences"
+	// SubscriberServiceGetPreferencesProcedure is the procedure name of the SubscriberService's
+	// GetPreferences RPC.
+	SubscriberServiceGetPreferencesProcedure = "/rezify.v1.SubscriberService/GetPreferences"
 )
 
 var (
@@ -67,6 +73,20 @@ var (
 			Procedure:  SubscriberServiceDeactivateDeviceProcedure,
 		}
 	})
+	subscriberServiceSetPreferencesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_subscribers_proto.Services().ByName("SubscriberService").Methods().ByName("SetPreferences"),
+			Procedure:  SubscriberServiceSetPreferencesProcedure,
+		}
+	})
+	subscriberServiceGetPreferencesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_subscribers_proto.Services().ByName("SubscriberService").Methods().ByName("GetPreferences"),
+			Procedure:  SubscriberServiceGetPreferencesProcedure,
+		}
+	})
 )
 
 // SubscriberServiceClient is a client for the rezify.v1.SubscriberService service.
@@ -78,6 +98,10 @@ type SubscriberServiceClient interface {
 	RegisterDevice(context.Context, *v1.RegisterDeviceRequest) (*v1.RegisterDeviceResponse, error)
 	// Stops sending to a token, for example after logout or uninstall.
 	DeactivateDevice(context.Context, *v1.DeactivateDeviceRequest) (*v1.DeactivateDeviceResponse, error)
+	// SetPreferences changes a subscriber's opt-outs: up to 50 categories per call, at
+	// most 500 stored. A category not set is enabled. Critical workflows ignore them.
+	SetPreferences(context.Context, *v1.SetPreferencesRequest) (*v1.SetPreferencesResponse, error)
+	GetPreferences(context.Context, *v1.GetPreferencesRequest) (*v1.GetPreferencesResponse, error)
 }
 
 // NewSubscriberServiceClient constructs a client for the rezify.v1.SubscriberService service.
@@ -95,6 +119,10 @@ type SubscriberServiceHandler interface {
 	RegisterDevice(context.Context, *v1.RegisterDeviceRequest) (*v1.RegisterDeviceResponse, error)
 	// Stops sending to a token, for example after logout or uninstall.
 	DeactivateDevice(context.Context, *v1.DeactivateDeviceRequest) (*v1.DeactivateDeviceResponse, error)
+	// SetPreferences changes a subscriber's opt-outs: up to 50 categories per call, at
+	// most 500 stored. A category not set is enabled. Critical workflows ignore them.
+	SetPreferences(context.Context, *v1.SetPreferencesRequest) (*v1.SetPreferencesResponse, error)
+	GetPreferences(context.Context, *v1.GetPreferencesRequest) (*v1.GetPreferencesResponse, error)
 }
 
 // RegisterSubscriberServiceHandler registers svc as the rezify.v1.SubscriberService implementation
@@ -106,6 +134,8 @@ func RegisterSubscriberServiceHandler(server *connect.Server, svc SubscriberServ
 		connect.Method{Spec: subscriberServiceGetSubscriberSpec(), Handler: adapter.getSubscriber},
 		connect.Method{Spec: subscriberServiceRegisterDeviceSpec(), Handler: adapter.registerDevice},
 		connect.Method{Spec: subscriberServiceDeactivateDeviceSpec(), Handler: adapter.deactivateDevice},
+		connect.Method{Spec: subscriberServiceSetPreferencesSpec(), Handler: adapter.setPreferences},
+		connect.Method{Spec: subscriberServiceGetPreferencesSpec(), Handler: adapter.getPreferences},
 	)
 }
 
@@ -126,6 +156,14 @@ func (UnimplementedSubscriberServiceHandler) RegisterDevice(context.Context, *v1
 
 func (UnimplementedSubscriberServiceHandler) DeactivateDevice(context.Context, *v1.DeactivateDeviceRequest) (*v1.DeactivateDeviceResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.SubscriberService.DeactivateDevice is not implemented")
+}
+
+func (UnimplementedSubscriberServiceHandler) SetPreferences(context.Context, *v1.SetPreferencesRequest) (*v1.SetPreferencesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.SubscriberService.SetPreferences is not implemented")
+}
+
+func (UnimplementedSubscriberServiceHandler) GetPreferences(context.Context, *v1.GetPreferencesRequest) (*v1.GetPreferencesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.SubscriberService.GetPreferences is not implemented")
 }
 
 type subscriberServiceClient struct {
@@ -159,6 +197,22 @@ func (c *subscriberServiceClient) RegisterDevice(ctx context.Context, req *v1.Re
 func (c *subscriberServiceClient) DeactivateDevice(ctx context.Context, req *v1.DeactivateDeviceRequest) (*v1.DeactivateDeviceResponse, error) {
 	var res v1.DeactivateDeviceResponse
 	if err := c.client.CallUnary(ctx, subscriberServiceDeactivateDeviceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *subscriberServiceClient) SetPreferences(ctx context.Context, req *v1.SetPreferencesRequest) (*v1.SetPreferencesResponse, error) {
+	var res v1.SetPreferencesResponse
+	if err := c.client.CallUnary(ctx, subscriberServiceSetPreferencesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *subscriberServiceClient) GetPreferences(ctx context.Context, req *v1.GetPreferencesRequest) (*v1.GetPreferencesResponse, error) {
+	var res v1.GetPreferencesResponse
+	if err := c.client.CallUnary(ctx, subscriberServiceGetPreferencesSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -208,6 +262,30 @@ func (h subscriberServiceHandler) deactivateDevice(ctx context.Context, _ connec
 		return err
 	}
 	res, err := h.svc.DeactivateDevice(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h subscriberServiceHandler) setPreferences(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetPreferencesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetPreferences(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h subscriberServiceHandler) getPreferences(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPreferencesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPreferences(ctx, &req)
 	if err != nil {
 		return err
 	}
