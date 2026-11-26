@@ -21,7 +21,7 @@ import (
 // maxSecret bounds an uploaded credential; real ones are a few kilobytes.
 const maxSecret = 64 << 10
 
-var providers = []string{"fcm", "apns", "webpush", "hms", "xiaomi", "oppo", "vivo", "honor"}
+var providers = []string{"fcm", "apns", "webpush", "hms", "xiaomi", "oppo", "vivo", "honor", "unifiedpush"}
 
 // ErrNotFound means the environment has no credential for the provider.
 var ErrNotFound = errors.New("credentials: no credential for this provider")

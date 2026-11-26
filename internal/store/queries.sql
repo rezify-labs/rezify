@@ -370,3 +370,20 @@ UPDATE devices SET active = false WHERE env_id = @env_id::uuid AND id = @id::uui
 SELECT status, count(*)::bigint AS n FROM deliveries
 WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid AND ts >= @since::timestamptz
 GROUP BY status;
+
+-- name: AllowPushServer :exec
+INSERT INTO push_servers (host, note, added_by) VALUES ($1, $2, $3)
+ON CONFLICT (host) DO UPDATE SET note = EXCLUDED.note, added_by = EXCLUDED.added_by, added_at = now();
+
+-- name: RevokePushServer :execrows
+DELETE FROM push_servers WHERE host = $1;
+
+-- name: ListPushServers :many
+-- Bounded: the CLI refuses to allow more than a few hundred push servers.
+SELECT host, note, added_by, added_at FROM push_servers ORDER BY host LIMIT 1000;
+
+-- name: CountPushServers :one
+SELECT count(*) FROM push_servers;
+
+-- name: PushServerListed :one
+SELECT EXISTS (SELECT 1 FROM push_servers WHERE host = $1);

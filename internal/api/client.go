@@ -317,7 +317,7 @@ func (c *clientDevices) RegisterDevice(ctx context.Context, req *rezifyv1.Client
 	if !providerPlatforms[provider][platform] {
 		return nil, invalid("provider cannot deliver to this platform")
 	}
-	token, err := deviceToken(provider, req.GetToken())
+	token, err := c.subs.deviceToken(provider, req.GetToken())
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +375,7 @@ func (c *clientDevices) DeactivateDevice(ctx context.Context, req *rezifyv1.Clie
 	if !ok {
 		return nil, invalid("provider is required")
 	}
-	token, err := storedToken(req.GetProvider(), req.GetToken())
+	token, err := c.subs.storedToken(req.GetProvider(), req.GetToken())
 	if err != nil {
 		return nil, err
 	}

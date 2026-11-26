@@ -86,6 +86,9 @@ type Options struct {
 	// scheduler's outbox sweeper, which queues them within seconds.
 	Queue          queue.Driver
 	ClientCacheTTL time.Duration // how long environments are cached for client calls; 0 means 30s
+	// PushServers lists the UnifiedPush push servers an admin has allowed, and false
+	// while the list is not known yet. nil allows none: UnifiedPush devices are refused.
+	PushServers func() ([]string, bool)
 }
 
 // New builds the API handler.
@@ -100,7 +103,7 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 		o.ClientCacheTTL = defaultClientCacheTTL
 	}
 	lim := newLimits(o, log)
-	subs := &subscribers{st: st, log: log}
+	subs := &subscribers{st: st, log: log, pushServers: o.PushServers}
 
 	// Backends and apps get separate servers, each with its own interceptor: a service key
 	// can never reach a client method, and a public app key never a server method.

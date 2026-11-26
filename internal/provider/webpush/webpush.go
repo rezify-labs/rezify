@@ -163,10 +163,17 @@ func Parse(token string, hosts []string) (Subscription, *ecdh.PublicKey, []byte,
 
 // Normalize checks a subscription token and returns it in one canonical form, so the
 // same subscription sent twice is one device, not two.
-func Normalize(token string) (string, error) {
-	s, ua, auth, err := Parse(token, nil)
+func Normalize(token string) (string, error) { return NormalizeFor(token, nil, 2048) }
+
+// NormalizeFor is Normalize against hosts (AllowedHosts when nil), with endpoints of at
+// most maxEndpoint bytes.
+func NormalizeFor(token string, hosts []string, maxEndpoint int) (string, error) {
+	s, ua, auth, err := Parse(token, hosts)
 	if err != nil {
 		return "", err
+	}
+	if len(s.Endpoint) > maxEndpoint {
+		return "", errors.New("webpush: the subscription's endpoint is too long")
 	}
 	s.Keys.P256DH, s.Keys.Auth = b64.EncodeToString(ua.Bytes()), b64.EncodeToString(auth)
 	var b strings.Builder
@@ -279,8 +286,14 @@ func Fingerprint(c Credential) string { return "VAPID key " + c.PublicKey + ", "
 // Options configures the sender; tests point it at the fake push service.
 type Options struct {
 	AllowedHosts []string // nil: AllowedHosts
-	Client       *http.Client
-	Now          func() time.Time
+	// Hosts, if set, is read at each send instead of AllowedHosts (an admin's list);
+	// false means the list is not known yet, and the send is retried.
+	Hosts func() ([]string, bool)
+	// MaxRetryAfter caps a push service's Retry-After (0: an hour). A job can mix push
+	// services, and its retry waits for the longest one.
+	MaxRetryAfter time.Duration
+	Client        *http.Client
+	Now           func() time.Time
 }
 
 // New returns a factory for Web Push senders.
@@ -366,7 +379,17 @@ func payload(m pipeline.Message, notification string) []byte {
 
 // Send implements provider.Sender.
 func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message) provider.Result {
-	sub, ua, auth, err := Parse(t.Token, s.o.AllowedHosts)
+	hosts := s.o.AllowedHosts
+	if s.o.Hosts != nil {
+		var known bool
+		if hosts, known = s.o.Hosts(); !known {
+			return provider.Result{Class: provider.Retryable, Detail: "the push server list is not loaded yet"}
+		}
+		if hosts == nil {
+			hosts = []string{} // none allowed, not the browsers' defaults
+		}
+	}
+	sub, ua, auth, err := Parse(t.Token, hosts)
 	switch {
 	case errors.Is(err, errHost):
 		// Checked again here, not only at registration. Not invalid: a host missing from
@@ -407,6 +430,9 @@ func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message
 		req.Header.Set("Topic", topic) // a copy sent twice replaces the first while queued
 	}
 	resp, err := s.o.Client.Do(req)
+	if errors.Is(err, provider.ErrRefusedAddress) {
+		return provider.Result{Class: provider.BadRequest, Detail: "the push server's address is not public"}
+	}
 	if err != nil {
 		return provider.Result{Class: provider.Retryable, Detail: "request failed"}
 	}
@@ -419,7 +445,11 @@ func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
 		return provider.Result{Class: provider.Invalid, Detail: detail}
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		return provider.Result{Class: provider.Retryable, RetryAfter: retryAfter(resp.Header.Get("Retry-After")), Detail: detail}
+		wait := retryAfter(resp.Header.Get("Retry-After"))
+		if s.o.MaxRetryAfter > 0 {
+			wait = min(wait, s.o.MaxRetryAfter)
+		}
+		return provider.Result{Class: provider.Retryable, RetryAfter: wait, Detail: detail}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		// Not remembered for other sends, unlike APNs and FCM: a subscription made with
 		// another VAPID key is refused alone, and anyone can register one.

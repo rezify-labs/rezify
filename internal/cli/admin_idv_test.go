@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/idv"
 	"github.com/rezify-labs/rezify/internal/secrets"
@@ -208,6 +210,37 @@ func TestAdminSetOEMCredentials(t *testing.T) {
 			t.Fatalf("%s: an empty credential was accepted", name)
 		}
 	}
+}
+
+func TestAdminPushServers(t *testing.T) {
+	st := storetest.Get(t)
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", storetest.URL(t))
+	host := "ntfy-" + strings.ReplaceAll(uuid.NewString()[:8], "-", "") + ".example.org"
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		err := Run(context.Background(), append([]string{"admin"}, args...), &out, &out)
+		return out.String(), err
+	}
+	if out, err := run("allow-push-server", strings.ToUpper(host), "reviewed", "by", "ops"); err != nil || !strings.Contains(out, host) {
+		t.Fatalf("allow: %q %v", out, err)
+	}
+	if out, err := run("list-push-servers"); err != nil || !strings.Contains(out, host) || !strings.Contains(out, "reviewed by ops") {
+		t.Fatalf("list: %q %v", out, err)
+	}
+	if _, err := run("allow-push-server", "localhost"); err == nil {
+		t.Fatal("a bad host was allowed")
+	}
+	if _, err := run("revoke-push-server", host); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := run("list-push-servers"); strings.Contains(out, host) {
+		t.Fatalf("revoked server still listed: %q", out)
+	}
+	if _, err := run("revoke-push-server", host); err == nil {
+		t.Fatal("revoking twice succeeded")
+	}
+	_ = st
 }
 
 func TestAdminGenerateAndSetVAPID(t *testing.T) {

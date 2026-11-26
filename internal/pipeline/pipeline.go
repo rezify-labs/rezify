@@ -120,7 +120,9 @@ const (
 // identities (one installation), the first of these that can be sent to is used and the
 // rest are fallback. A vendor's own service comes before FCM, because on its phones it
 // is the one the system keeps alive; on a phone without it, FCM is the only identity.
-var Providers = []string{"apns", "hms", "xiaomi", "oppo", "vivo", "honor", "fcm", "webpush"}
+// UnifiedPush also comes before FCM: a phone has it only because its user chose a push
+// server over Google's.
+var Providers = []string{"apns", "hms", "xiaomi", "oppo", "vivo", "honor", "unifiedpush", "fcm", "webpush"}
 
 // DeliveryQueue names a provider's queue.
 func DeliveryQueue(provider string) string { return "deliver." + provider }

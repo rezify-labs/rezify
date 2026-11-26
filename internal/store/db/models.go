@@ -148,6 +148,13 @@ type ProviderCredential struct {
 	UpdatedAt   time.Time
 }
 
+type PushServer struct {
+	Host    string
+	Note    string
+	AddedBy string
+	AddedAt time.Time
+}
+
 type Service struct {
 	ID        uuid.UUID
 	Name      string

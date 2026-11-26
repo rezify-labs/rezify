@@ -26,6 +26,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/provider/vivo"
 	"github.com/rezify-labs/rezify/internal/provider/webpush"
 	"github.com/rezify-labs/rezify/internal/provider/xiaomi"
+	"github.com/rezify-labs/rezify/internal/pushservers"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 )
@@ -46,6 +47,10 @@ const adminUsage = `usage:
   rezify admin set-credential ENVIRONMENT_ID oppo FILE     ({"app_key","master_secret","region","channel_id"})
   rezify admin set-credential ENVIRONMENT_ID vivo FILE     ({"app_id","app_key","app_secret","system_category"})
   rezify admin set-credential ENVIRONMENT_ID honor FILE    ({"app_id","client_id","client_secret"})
+  rezify admin set-credential ENVIRONMENT_ID unifiedpush VAPID_JSON_FILE   (from generate-vapid)
+  rezify admin allow-push-server HOST[:PORT] [NOTE...]   (a UnifiedPush server you have reviewed; none allowed by default)
+  rezify admin revoke-push-server HOST[:PORT]
+  rezify admin list-push-servers
 
 Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.ScopeSubscribersRead + ", " +
 	auth.ScopeTemplatesWrite + ", " + auth.ScopeAnalyticsRead
@@ -53,7 +58,7 @@ Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.Sco
 // admin bootstraps apps, services and keys before the dashboard exists. Every action is
 // audited with the actor "cli".
 func admin(ctx context.Context, args []string, stdout io.Writer) error {
-	if len(args) < 2 {
+	if len(args) < 2 && (len(args) == 0 || args[0] != "list-push-servers") {
 		return errors.New(adminUsage)
 	}
 	if args[0] == "generate-vapid" {
@@ -76,6 +81,37 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 	defer st.Close()
 
 	switch {
+	case args[0] == "allow-push-server" && len(args) >= 2:
+		host, err := pushservers.CanonicalHost(args[1])
+		if err != nil {
+			return err
+		}
+		if err := pushservers.Allow(ctx, st, host, strings.Join(args[2:], " "), "cli"); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "push server %s allowed; registrations and workers use it within 30 seconds\n", host)
+		return err
+	case args[0] == "revoke-push-server" && len(args) == 2:
+		if err := pushservers.Revoke(ctx, st, args[1], "cli"); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(stdout, "push server revoked; within 30 seconds its devices stay registered but are no longer sent to")
+		return err
+	case args[0] == "list-push-servers" && len(args) == 1:
+		servers, err := pushservers.List(ctx, st)
+		if err != nil {
+			return err
+		}
+		if len(servers) == 0 {
+			_, err = fmt.Fprintln(stdout, "no push servers allowed: UnifiedPush is off")
+			return err
+		}
+		for _, s := range servers {
+			if _, err := fmt.Fprintf(stdout, "%s\t%s\t%s\t%s\n", s.Host, s.AddedAt.UTC().Format(time.RFC3339), s.AddedBy, s.Note); err != nil {
+				return err
+			}
+		}
+		return nil
 	case args[0] == "create-app" && len(args) == 2:
 		return createApp(ctx, st, args[1], stdout)
 	case args[0] == "create-service" && len(args) == 2:
@@ -187,7 +223,7 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		parse, ok := credentialParsers[args[2]]
 		if !ok {
-			return errors.New("only fcm, apns, webpush, hms, xiaomi, oppo, vivo and honor credentials can be set")
+			return errors.New("only fcm, apns, webpush, hms, xiaomi, oppo, vivo, honor and unifiedpush credentials can be set")
 		}
 		if cfg.MasterKeys == nil {
 			return errors.New("set-credential seals the credential: it needs REZIFY_MASTER_KEYS (or REZIFY_MASTER_KEYS_FILE)")
@@ -254,6 +290,10 @@ var credentialParsers = map[string]func([]byte) (string, error){
 	"honor": func(b []byte) (string, error) {
 		c, err := honor.Parse(b)
 		return honor.Fingerprint(c), err
+	},
+	"unifiedpush": func(b []byte) (string, error) { // a VAPID key, as for Web Push
+		c, _, err := webpush.ParseCredential(b)
+		return webpush.Fingerprint(c), err
 	},
 }
 

@@ -113,6 +113,7 @@ components:
         - PROVIDER_OPPO
         - PROVIDER_VIVO
         - PROVIDER_HONOR
+        - PROVIDER_UNIFIEDPUSH
 paths:
   /v1/client/devices:
     post:

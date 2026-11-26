@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"hash/fnv"
 	"net/http"
 	"strconv"
@@ -37,6 +38,10 @@ func (t *Trust) Gone(detail string) Result {
 	}
 	return Result{Class: Invalid, Detail: detail}
 }
+
+// ErrRefusedAddress is how a client that dials only public addresses refuses another:
+// the request was never sent, and retrying cannot help.
+var ErrRefusedAddress = errors.New("the push server's address is not public")
 
 // Client is an HTTP client for a provider's fixed hosts: a 10 s timeout, and redirects
 // never followed, since a 307 would re-send a request (and the secret it may carry) to

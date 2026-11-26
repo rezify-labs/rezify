@@ -1,8 +1,7 @@
 # Push providers
 
 The worker role sends notifications through push providers.
-- **Built:** FCM, APNs, Web Push, HMS (Huawei), and the Chinese OEM services: Xiaomi MiPush, OPPO Push (OPPO, OnePlus, realme), vivo Push and Honor Push.
-- **Planned:** UnifiedPush (de-Googled phones).
+- **Built:** FCM, APNs, Web Push, HMS (Huawei), the Chinese OEM services (Xiaomi MiPush, OPPO Push for OPPO, OnePlus and realme, vivo Push, Honor Push), and UnifiedPush for de-Googled phones (off until an admin allows a push server).
 
 ## Phones with several identities
 
@@ -208,6 +207,34 @@ These phones often stop FCM in the background, and in China they have no Google 
 - **Gone tokens:** a token listed in `expireTokens`. A token in `failTokens` is a bad request.
 - **403** fails only that send: Honor's service grew out of Huawei's, where 403 also answers a token the app may not send to.
 
+## UnifiedPush (de-Googled phones)
+
+Phones without Google services (GrapheneOS, CalyxOS, /e/OS, LineageOS without GApps) get push through UnifiedPush: the user installs a distributor app (ntfy, NextPush, Sunup and others) that keeps one connection to a push server, and your app receives an endpoint on that server. UnifiedPush servers speak Web Push, so Rezify sends to them as it does to browsers.
+
+**It is off by default.** The app, not you, chooses the push server, and the endpoint is a URL Rezify's servers will send to. So Rezify sends only to push servers an admin has reviewed and allowed.
+
+1. **Review the push server** your users' distributor uses (for example `ntfy.sh`, or your own ntfy). You are trusting it with notification metadata (payloads are end-to-end encrypted) and with its users' availability.
+2. **Allow it** (install-wide, audited):
+
+   ```sh
+   rezify admin allow-push-server ntfy.sh reviewed by ops, public ntfy
+   rezify admin list-push-servers
+   rezify admin revoke-push-server ntfy.sh
+   ```
+
+   A host name of up to 188 characters, optionally with a port (`up.example.org:8443`); no IP addresses, no wildcards, no all-digit top label (resolvers read `127.1` as an address). At most 500. Registrations and workers notice a change within 30 seconds.
+3. **Give each environment a VAPID key:** `rezify admin generate-vapid mailto:ops@example.com up-vapid.json`, then `rezify admin set-credential ENVIRONMENT_ID unifiedpush up-vapid.json`. Your app passes the public key to the UnifiedPush connector library when it registers (some push servers require it). The same file as the environment's Web Push key works too.
+4. **Register each phone** with provider `PROVIDER_UNIFIEDPUSH`, platform `PLATFORM_ANDROID`, and the token set to the endpoint and keys as JSON: `{"endpoint": "...", "keys": {"p256dh": "...", "auth": "..."}}`, as the connector library gives them.
+
+- **Which endpoints are accepted:** https on an allowed host and port exactly (no subdomains), at most 1,000 bytes (the UnifiedPush limit), URI characters only, no credentials. Both APIs refuse anything else with 400, without echoing the endpoint.
+- **Public addresses only.** The sender connects only to public addresses: loopback, private, link-local, carrier-grade NAT, cloud metadata (`169.254.169.254`), documentation, NAT64 and 6to4 ranges are refused. The check runs on the address actually dialled, after DNS, so a name that later resolves elsewhere (DNS rebinding) is caught too. A refused address is a bad request for that device, not a retry. A push server on a private network cannot be used.
+- **No proxy, no redirects.** The sender ignores `HTTPS_PROXY` (a proxy would connect in its place, unchecked) and never follows a redirect.
+- **A revoked push server** is not sent to: its devices are recorded as bad requests, not deactivated, so allowing it again restores them.
+- **Before the list is first read** (a worker starting, or the database briefly unreachable at start), it is unknown, not empty: sends are retried and registrations get 503 (try again), rather than refused. Callers wait up to 3 seconds for the first read; a failed one is tried again after 2 seconds.
+- **`Retry-After` is capped at a minute** for UnifiedPush: one job can hold devices on several push servers, and its retry waits for the longest answer, so one server must not hold back the others for an hour.
+- **Answers** are Web Push's: 404 and 410 deactivate the device; 401 and 403 are credential errors for that device; 429 and 5xx are retried; a message must fit in 4 KB encrypted.
+- **Routing:** a phone with both a UnifiedPush and an FCM identity goes through UnifiedPush first, since its user chose it.
+
 ## What happens to each device
 
 | Provider answer | Rezify |
@@ -244,7 +271,7 @@ These phones often stop FCM in the background, and in China they have no Google 
 
 ## Not yet
 
-- UnifiedPush.
+- UnifiedPush push servers on private networks.
 - Xiaomi apps whose users span MiPush regions (one environment per region for now).
 - Images on the OEM services, which need images uploaded to them first.
 - A circuit breaker that pauses an environment's provider after a credential failure, instead of failing its deliveries (spec 5.5).
