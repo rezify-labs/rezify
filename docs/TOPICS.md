@@ -11,7 +11,7 @@ When the docs site is written, start here instead of auditing the codebase.
 
 **Rule:** every change that adds or alters behaviour updates this file in the same PR (see `CLAUDE.md`).
 
-Status: ✅ built · 🚧 in an open PR · 📋 planned
+Status: ✅ built and merged · 🚧 in an open PR · 📋 planned
 
 ---
 
@@ -39,12 +39,12 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_TEST_PROVIDER_URL` | unset | Load tests only: points FCM, HMS, Xiaomi, OPPO, vivo and Honor at fake providers. Loopback addresses only; `serve` warns while it is set |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 
-### 1.2 Roles and process layout 🚧 (api, scheduler and planner ✅; worker 🚧; realtime 📋)
+### 1.2 Roles and process layout ✅ (api, planner, worker and scheduler ✅; realtime 📋)
 - **Command:** `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`).
-- **What runs today:** `api`, `planner`, `worker` (its batch step) and `scheduler`. `realtime` logs "not built yet".
+- **What runs today:** `api`, `planner`, `worker` (batch and provider steps) and `scheduler`. `realtime` logs "not built yet".
 - **Worker (batch step, spec 5.4):**
   - Each batch loads its subscribers and their active devices with one query each, and picks each subscriber's message by locale.
-  - It reads devices 2,000 at a time, without tokens, and queues delivery jobs of up to 500 devices on each provider's own queue (`deliver.fcm`, `deliver.apns`, `deliver.webpush`, `deliver.hms`), in the notification's lane.
+  - It reads devices 2,000 at a time, without tokens, and queues delivery jobs of up to 500 devices on each provider's own queue (`deliver.<provider>`, e.g. `deliver.fcm`, `deliver.apns`, `deliver.webpush`, `deliver.hms`), in the notification's lane.
   - **Job contents:** device ids and message keys only. No tokens, and no message text (the provider worker reads that from the notification).
   - **Unique keys** hash a job's device ids, so a retried batch never drops a device. A duplicate is possible, and the 1.7 per-device dedupe absorbs it.
   - **Mismatch:** a batch whose kind does not match the stored audience is refused.
@@ -53,7 +53,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - Invalid tokens are deactivated; retryable devices are sent again as new jobs, up to 5 sends.
   - Outcomes go to `deliveries` in one statement per job.
   - Guide: `docs/operations/providers.md`.
-  - **Not yet (📋):** preferences, quiet hours and frequency caps.
+  - **Not yet (📋):** preferences, quiet hours and frequency caps. They key on a notification's category, which arrives with workflows (Phase 2), so they are built with workflows.
 - **Database pool:** up to 32 connections per process (pgx's default was 8 here and starved the load tests), unless `REZIFY_DATABASE_URL` sets `pool_max_conns`. Keep processes × 32 under PostgreSQL's `max_connections` (100 by default), or put PgBouncer in transaction mode in front. Guide: `docs/operations/database-roles.md`.
 - **Provider jobs:** 64 at once per provider per process, a transactional job being one device; sends are bounded per provider across jobs (256). Devices a job could not start before its deadline keep their attempt (up to 10 deferrals).
 - **Planner backpressure** also pauses while the provider queues together hold 20,000 jobs.
@@ -68,7 +68,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Scheduler:**
   - It needs the database.
   - Any number of instances can run it. One leads, through a lease row (`leader_leases`, 15 s, renewed before every task), which works through any pooler including PgBouncer in transaction mode. Another instance takes over within about 20 s if the leader dies.
-  - While leading, it sweeps the outbox every 2 s, and every hour it keeps notification partitions 3 months ahead and prunes idempotency keys older than 24 h.
+  - While leading, it sweeps the outbox every 2 s. Every hour it keeps notification partitions 3 months ahead and delivery partitions 7 days ahead, drops notification months older than 13 and delivery days older than 30, and prunes idempotency keys older than 24 h.
   - **Stalled-plan backstop:** every 30 s it re-queues notifications nobody is planning: accepted or paused, past their lease, older than 1 minute. Notifications still unplanned after 7 days are marked `FAILED`. This recovers planners that died, paused plans, and plan jobs that were lost or dead-lettered.
 - **Queue:** `REZIFY_QUEUE_DRIVER=memory` keeps jobs inside one process. With a database configured, Rezify refuses to start unless that process runs every role (`--roles all`).
 - **Code:** `internal/cli/roles.go`, `serve.go`, `internal/scheduler`. Spec section 4.
@@ -90,7 +90,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   3. Run `rezify keys rotate`.
   4. Run it again and confirm it reports 0.
   5. Remove the old key.
-- **What `keys rotate` re-wraps:** provider credentials, the TLS cache and identity verification secrets.
+- **What `keys rotate` re-wraps:** provider credentials, the TLS cache, and identity verification secrets.
 - **Code:** `internal/secrets`, `internal/credentials` (`Rotate`), `internal/tlsserve/acme.go` (`DBCache.Rotate`), `internal/idv` (`Rewrap`), `internal/cli/keys.go`.
 - **Docs:** `docs/operations/database-roles.md#master-key-rotation`.
 
@@ -101,7 +101,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - `revoke-key ID` revokes a key.
 - `idv-secret ENV [GRACE]` issues an identity verification secret, shown once. The previous secret keeps working for the grace period. ✅
 - `idv-required ENV true|false` relaxes verification, for development environments only. ✅
-- `set-credential ENV fcm FILE` stores an FCM service account, sealed, and prints only its project and account. 🚧
+- `set-credential ENV fcm FILE` stores an FCM service account, sealed, and prints only its project and account. The other providers take the same command (2.5). ✅
 - All of these are audited. Code: `internal/cli/admin.go`.
 
 ### 1.6 TLS ✅
@@ -182,7 +182,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Limits:** 1 MiB body, 15 s per call. NUL bytes are rejected.
 - Code: `internal/api/subscribers.go`.
 
-### 2.4 Client SDK access 🚧 (branch `feat/phase-1.5b-client-api`)
+### 2.4 Client SDK access ✅
 - **API:** `ClientService` (`POST /v1/client/devices`, `…/devices:deactivate`, or gRPC/Connect `rezify.v1.ClientService`).
 - **Headers:** `X-Rezify-App-Key` (public `pk_live_`/`pk_test_`), plus `X-Rezify-Subscriber-Id` and `X-Rezify-Subscriber-Hash` = hex HMAC-SHA256(secret, id). The hash is required in production.
 - **Device rules:**
@@ -196,11 +196,11 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - the logout flow (deactivate as the user, then register anonymously);
   - examples in each language;
   - the generated OpenAPI is `openapi/gen/rezify/v1/client.openapi.yaml`, with its own base (`openapi/base-client.yaml`, `buf.gen.client.yaml`).
-- **Not yet:** JWT/JWKS verification and per-environment CORS origins.
+- **Not yet (📋):** JWT/JWKS verification and per-environment CORS origins.
 - **Guide:** `docs/operations/identity-verification.md`.
 - **Code:** `internal/api/client.go`, `internal/idv`, `proto/rezify/v1/client.proto`, migration 00006.
 
-### 2.5 Sending notifications 🚧 (trigger, planning and batch worker ✅; FCM, APNs, Web Push, HMS, the Chinese OEMs and UnifiedPush 🚧)
+### 2.5 Sending notifications ✅ (trigger, planning, batch worker and every v1 provider)
 - **Endpoint:** `POST /v1/environments/{env}/notifications` (`NotificationService.SendNotification`, scope `notifications:send`).
   - **Audience:** `{"subscribers":{"externalIds":[…]}}` (1–1,000, duplicates dropped, unknown ids skipped later), or `{"all":true}`.
 - **Content:** inline, until workflows and templates arrive with the dashboard.
@@ -222,23 +222,24 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - A batch queued twice (the API's outbox delete failed) never sends twice, but its unsendable devices (`no_provider`, `no_credential`, `no_identity`) can be recorded twice.
 - **Storage:** `notifications` is partitioned by month. The id is a UUIDv7 and `created_at` is the time inside it.
   - Partitions are created by a `SECURITY DEFINER` function owned by the migrating role, called by `migrate`, by the scheduler, and by the API as a fallback.
-  - Dropping old partitions (13-month retention) is 📋.
+  - **Retention** ✅: the scheduler drops whole months older than 13 (besides the current one) every hour, through `rezify_drop_old_notification_partitions` (migration 00015, owner-run, callable by the runtime role, never fewer than 2 months). Deliveries are kept 30 days the same way. Neither is an environment variable yet.
 - **Code:** `internal/api/notifications.go`, `internal/pipeline`, `internal/scheduler`, migration 00007, `proto/rezify/v1/notifications.proto`.
 - **Statuses:** broadcasts `ACCEPTED` → `PLANNING` → `PLANNED`, or `FAILED` (an unreadable audience, or unplanned for 7 days); lists are `PLANNED` from the start.
 - **Delivery outcomes:** `GetNotification` returns `deliveries {sent, invalid, failed}`, counted from the `deliveries` rows (1.7a).
 - **Providers:**
   - FCM ✅;
-  - APNs 🚧 (1.7c, `set-credential ENV apns FILE`);
-  - Web Push 🚧 (1.7c, `generate-vapid SUBJECT FILE`, then `set-credential ENV webpush FILE`). Subscriptions must be https on an exact known push host, are checked again at send time, and are stored in one canonical form;
-  - HMS 🚧 (1.7d, `set-credential ENV hms FILE` with the app's OAuth client). `80300007` deactivates a device only after the credential has delivered once, since Huawei answers it for every device of a wrong-app credential. High priority falls back to normal when Huawei has not approved it (`80300011`);
-  - Xiaomi, OPPO, vivo and Honor 🚧 (1.7e, `set-credential ENV xiaomi|oppo|vivo|honor FILE`). Xiaomi takes a region; OPPO and vivo send notifications only (data-only messages go to the phone's FCM identity); gone tokens are trusted only after the credential has delivered; an auth error stops sends only before then; tokens holding a separator are deactivated unsent;
-  - UnifiedPush 🚧 (1.7f). Off until an admin allows a push server (`allow-push-server HOST`, `revoke-push-server`, `list-push-servers`; table `push_servers`, migration 00012, install-wide, audited). Tokens are endpoint and keys JSON on an allowed host, at most 1,000 bytes; the sender dials public addresses only (checked on the dialled address), uses no proxy and follows no redirects; credential `set-credential ENV unifiedpush VAPID_FILE`;
+  - APNs ✅ (1.7c, `set-credential ENV apns FILE`);
+  - Web Push ✅ (1.7c, `generate-vapid SUBJECT FILE`, then `set-credential ENV webpush FILE`). Subscriptions must be https on an exact known push host, are checked again at send time, and are stored in one canonical form;
+  - HMS ✅ (1.7d, `set-credential ENV hms FILE` with the app's OAuth client). `80300007` deactivates a device only after the credential has delivered once, since Huawei answers it for every device of a wrong-app credential. High priority falls back to normal when Huawei has not approved it (`80300011`);
+  - Xiaomi, OPPO, vivo and Honor ✅ (1.7e, `set-credential ENV xiaomi|oppo|vivo|honor FILE`). Xiaomi takes a region; OPPO and vivo send notifications only (data-only messages go to the phone's FCM identity); gone tokens are trusted only after the credential has delivered; an auth error stops sends only before then; tokens holding a separator are deactivated unsent;
+  - UnifiedPush ✅ (1.7f). Off until an admin allows a push server (`allow-push-server HOST`, `revoke-push-server`, `list-push-servers`; table `push_servers`, migration 00012, install-wide, audited). Tokens are endpoint and keys JSON on an allowed host, at most 1,000 bytes; the sender dials public addresses only (checked on the dialled address), uses no proxy and follows no redirects; credential `set-credential ENV unifiedpush VAPID_FILE`;
 - **One identity per phone** ✅ (1.7b):
   - devices sharing an `installation_id` are one phone, sent once through its best identity with a provider worker;
   - the others are fallback;
   - an identity that cannot deliver is recorded as `replaced`.
   - Guide: `docs/operations/providers.md`.
-- **Upgrade note:** migration 00009 builds `subscribers_by_env_id` `CONCURRENTLY`, outside a transaction. If it is interrupted, drop the invalid index and run `rezify migrate` again.
+- **Upgrade note:** migrations 00009 (`subscribers_by_env_id`) and 00014 (`devices_page`, replacing `devices_by_subscriber`) build their indexes `CONCURRENTLY`, outside a transaction. If one is interrupted, drop the invalid index and run `rezify migrate` again.
+- **Device page index** (00014): `devices_page (env_id, subscriber_id, id) INCLUDE (provider, installation_id, last_seen_at) WHERE active` makes the batch worker's device page an index-only scan without a sort. Trade-off: `last_seen_at` is in the index, so re-registering a device is no longer a HOT update.
 
 ### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋
 Design: spec section 4.1.
@@ -254,7 +255,7 @@ Design: spec section 4.1.
 | Input limits and error hygiene: no ids or input echoed; NUL bytes, body sizes, attribute limits | ✅ | `internal/api` |
 | TLS policy, HSTS, refusal of plain HTTP on public addresses | ✅ | `internal/tlsserve` |
 | Rate limits (address, failed logins, key); spoof-resistant client addresses behind trusted proxies | ✅ | `internal/ratelimit`, `internal/clientip`, `docs/operations/rate-limits.md` |
-| Client SDK identity verification: sealed HMAC secrets with graceful rotation; separate servers for service and app keys; anonymous callers cannot take over devices | 🚧 | `internal/idv`, `internal/api/client.go` |
+| Client SDK identity verification: sealed HMAC secrets with graceful rotation; separate servers for service and app keys; anonymous callers cannot take over devices | ✅ | `internal/idv`, `internal/api/client.go` |
 | Supply chain: SHA-pinned actions, 14-day cooldown (security fixes excepted), signed releases, SBOM, govulncheck | ✅ | `.github/`, `CONTRIBUTING.md` |
 | Independent security reviews and their findings | ✅ | each phase plan in `docs/plans/` |
 
@@ -266,11 +267,11 @@ Design: spec section 4.1.
 | Rate limiter contract (memory, Redis Lua GCRA, Redis-with-fallback) | ✅ | `internal/ratelimit/ratelimittest` |
 | Queue contract (21 cases), memory driver, Redis Streams driver (Lua fetch, per-delivery deadlines) | ✅ | `internal/queue`, `docs/plans/2026-11-25-phase-1.2-redis-queue.md` |
 | Store: goose migrations, sqlc queries, `InEnv`/`Admin` | ✅ | `internal/store`, `make sqlc-generate` |
-| Partitioned tables: the partition function runs as owner (`SECURITY DEFINER`), partitions grant nothing, the catalog tests check them separately; `Store.TryLead` leader election | 🚧 | migration 00007, `internal/store` |
-| Pipeline jobs and queues (`plan`, `batch`), stored content and locale resolution | 🚧 | `internal/pipeline` |
+| Partitioned tables: the partition and retention functions run as owner (`SECURITY DEFINER`), partitions grant nothing, the catalog tests check them separately; `Store.TryLead` leader election | ✅ | migration 00007, `internal/store` |
+| Pipeline jobs and queues (`plan`, `batch`), stored content and locale resolution | ✅ | `internal/pipeline` |
 | Planner: lease claim, resumable keyset fan-out, backpressure through `queue.Driver.Depth` | ✅ | `internal/planner`, migrations 00008/00009 |
 | Batch worker: one query per table per batch, paged devices, delivery jobs per provider (bulkhead) keyed by their contents | ✅ | `internal/worker`, `internal/pipeline` |
-| Provider workers: sender interface and answer classes, FCM (JWT bearer grant on the standard library), dedupe, retries as new jobs, bulk outcome writes | 🚧 | `internal/provider`, `internal/deliver`, migration 00010 |
+| Provider workers: sender interface and answer classes, FCM (JWT bearer grant on the standard library), dedupe, retries as new jobs, bulk outcome writes | ✅ | `internal/provider`, `internal/deliver`, migration 00010 |
 | Access-token cache shared by providers with OAuth-style tokens (one mint for all callers, refusals remembered for a minute, the refusal policy before and after a delivery) | ✅ | `internal/provider/tokens` (HMS, OPPO, vivo, Honor) |
 | UnifiedPush allowlist cache (read every 30 s outside the lock, last list kept on failure, empty before any read) and the public-address dialer | ✅ | `internal/pushservers`, `internal/provider/unifiedpush` |
 | Provider contract suite: sends, gone tokens trusted after a delivery, per-device auth errors, multi-device tokens, retries, deadlines, concurrency, no secrets in results | ✅ | `internal/provider/providertest` (HMS, Xiaomi, OPPO, vivo, Honor) |

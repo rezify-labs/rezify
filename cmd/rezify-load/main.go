@@ -275,30 +275,32 @@ func (e *env) tenant(ctx context.Context) error {
 
 // seed adds phones subscribers with one phone each, in chunks of a million: 80% on FCM,
 // 10% on HMS and 10% on Xiaomi, and every HMS and Xiaomi phone also holds an FCM token
-// under the same installation id (its fallback).
+// under the same installation id (its fallback). Ids are UUIDv7 and rows go in id order,
+// as Rezify writes them, so a batch's id range sits on few pages (random ids spread it
+// over the whole table, Phase 1.8).
 func (e *env) seed(ctx context.Context, phones int) error {
 	for from := 1; from <= phones; from += 1_000_000 {
 		to := min(from+1_000_000-1, phones)
 		if _, err := e.super.Exec(ctx, `
 			INSERT INTO subscribers (id, env_id, external_id)
-			SELECT gen_random_uuid(), $1, 'load-' || i FROM generate_series($2::bigint, $3::bigint) i`, e.envID, from, to); err != nil {
+			SELECT `+uuidv7+`, $1, 'load-' || i FROM generate_series($2::bigint, $3::bigint) i ORDER BY i`, e.envID, from, to); err != nil {
 			return fmt.Errorf("seed subscribers: %w", err)
 		}
 		if _, err := e.super.Exec(ctx, `
 			INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, installation_id)
-			SELECT gen_random_uuid(), s.env_id, s.id, 'android',
+			SELECT `+uuidv7+`, s.env_id, s.id, 'android',
 			       CASE WHEN s.n % 10 = 0 THEN 'hms' WHEN s.n % 10 = 1 THEN 'xiaomi' ELSE 'fcm' END,
 			       'tok-' || s.n, 'inst-' || s.n
 			FROM (SELECT id, env_id, substr(external_id, 6)::bigint AS n FROM subscribers
 			      WHERE env_id = $1 AND external_id LIKE 'load-%') s
-			WHERE s.n BETWEEN $2 AND $3`, e.envID, from, to); err != nil {
+			WHERE s.n BETWEEN $2 AND $3 ORDER BY s.n`, e.envID, from, to); err != nil {
 			return fmt.Errorf("seed devices: %w", err)
 		}
 		if _, err := e.super.Exec(ctx, `
 			INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, installation_id)
-			SELECT gen_random_uuid(), d.env_id, d.subscriber_id, 'android', 'fcm', 'fcm-' || d.token, d.installation_id
+			SELECT `+uuidv7+`, d.env_id, d.subscriber_id, 'android', 'fcm', 'fcm-' || d.token, d.installation_id
 			FROM devices d WHERE d.env_id = $1 AND d.provider IN ('hms', 'xiaomi')
-			  AND substr(d.installation_id, 6)::bigint BETWEEN $2 AND $3`, e.envID, from, to); err != nil {
+			  AND substr(d.installation_id, 6)::bigint BETWEEN $2 AND $3 ORDER BY d.subscriber_id`, e.envID, from, to); err != nil {
 			return fmt.Errorf("seed fallback identities: %w", err)
 		}
 	}
@@ -309,6 +311,12 @@ func (e *env) seed(ctx context.Context, phones int) error {
 	}
 	return nil
 }
+
+// uuidv7 is a SQL expression for a UUIDv7 (PostgreSQL 17 has no uuidv7()): the current
+// Unix time in milliseconds over the first 48 bits of a random UUID, version set to 7.
+const uuidv7 = `encode(set_bit(set_bit(overlay(uuid_send(gen_random_uuid()) placing
+	substring(int8send(floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint) FROM 3)
+	FROM 1 FOR 6), 52, 1), 53, 1), 'hex')::uuid`
 
 func freeAddr(ctx context.Context) (string, error) {
 	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")

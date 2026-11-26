@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/queue"
@@ -262,6 +263,41 @@ func TestMaintainPrunesOldIdempotencyKeys(t *testing.T) {
 	}
 	if err := Maintain(ctx, Options{Store: st, Log: quiet, Now: func() time.Time { return time.Now().Add(25 * time.Hour) }}); err != nil || held() {
 		t.Fatalf("a key older than 24h was kept: %v", err)
+	}
+}
+
+// The hourly maintenance drops notification months past retention, and keeps the rest.
+func TestMaintainDropsOldNotificationMonths(t *testing.T) {
+	st := storetest.Get(t)
+	ctx := context.Background()
+	owner, err := pgx.Connect(ctx, storetest.OwnerURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close(ctx) }()
+	first := time.Date(time.Now().UTC().Year(), time.Now().UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	part := func(back int) string { return "notifications_" + first.AddDate(0, -back, 0).Format("2006_01") }
+	for _, back := range []int{14, 13} {
+		m := first.AddDate(0, -back, 0)
+		if _, err := owner.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+pgx.Identifier{part(back)}.Sanitize()+
+			` PARTITION OF notifications FOR VALUES FROM ('`+m.Format("2006-01-02")+` 00:00:00+00') TO ('`+
+			m.AddDate(0, 1, 0).Format("2006-01-02")+` 00:00:00+00')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Maintain(ctx, Options{Store: st, Log: quiet}); err != nil {
+		t.Fatal(err)
+	}
+	exists := func(name string) bool {
+		var ok bool
+		_ = owner.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, "public."+name).Scan(&ok)
+		return ok
+	}
+	if exists(part(14)) {
+		t.Errorf("%s survived 13-month retention", part(14))
+	}
+	if !exists(part(13)) || !exists(part(0)) {
+		t.Error("retention dropped a month it keeps")
 	}
 }
 

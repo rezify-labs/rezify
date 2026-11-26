@@ -355,6 +355,9 @@ SELECT rezify_ensure_delivery_partitions(@days_ahead::integer)::integer AS creat
 -- name: DropOldDeliveryPartitions :one
 SELECT rezify_drop_old_delivery_partitions(@keep_days::integer)::integer AS dropped;
 
+-- name: DropOldNotificationPartitions :one
+SELECT rezify_drop_old_notification_partitions(@keep_months::integer)::integer AS dropped;
+
 -- name: InsertDeliveries :exec
 -- One statement per delivery job (up to 500 rows): the provider worker's bulk write.
 INSERT INTO deliveries (id, env_id, notification_id, batch, subscriber_id, device_id, provider, status, error_class, provider_message_id, attempts)

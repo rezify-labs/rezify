@@ -31,17 +31,18 @@ type Options struct {
 	Queue queue.Driver
 	Log   *slog.Logger
 
-	SweepEvery        time.Duration // 2s: how often the outbox is swept
-	OutboxGrace       time.Duration // 10s: how long the API has to queue a plan job itself
-	MaintainEvery     time.Duration // 1h: partitions and idempotency keys
-	IdempotencyTTL    time.Duration // 24h: how long idempotency keys are honoured
-	RetryLeadEvery    time.Duration // 5s: how often a follower tries to become leader
-	LeaseTTL          time.Duration // 15s: how long leadership outlives a silent leader
-	StalledEvery      time.Duration // 30s: how often stalled plans are looked for
-	PlanGrace         time.Duration // 1m: how old an unplanned notification must be to count as stalled
-	GiveUpAfter       time.Duration // 7 days: an unplanned notification older than this is marked failed
-	DeliveryRetention time.Duration // 30 days of delivery rows are kept
-	Now               func() time.Time
+	SweepEvery         time.Duration // 2s: how often the outbox is swept
+	OutboxGrace        time.Duration // 10s: how long the API has to queue a plan job itself
+	MaintainEvery      time.Duration // 1h: partitions and idempotency keys
+	IdempotencyTTL     time.Duration // 24h: how long idempotency keys are honoured
+	RetryLeadEvery     time.Duration // 5s: how often a follower tries to become leader
+	LeaseTTL           time.Duration // 15s: how long leadership outlives a silent leader
+	StalledEvery       time.Duration // 30s: how often stalled plans are looked for
+	PlanGrace          time.Duration // 1m: how old an unplanned notification must be to count as stalled
+	GiveUpAfter        time.Duration // 7 days: an unplanned notification older than this is marked failed
+	DeliveryRetention  time.Duration // 30 days of delivery rows are kept
+	NotificationMonths int           // 13: months of notifications kept, besides the current one
+	Now                func() time.Time
 }
 
 func (o *Options) defaults() {
@@ -60,6 +61,9 @@ func (o *Options) defaults() {
 	set(&o.PlanGrace, time.Minute)
 	set(&o.GiveUpAfter, 7*24*time.Hour)
 	set(&o.DeliveryRetention, 30*24*time.Hour)
+	if o.NotificationMonths <= 0 {
+		o.NotificationMonths = 13
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -180,8 +184,8 @@ func sweepOnce(ctx context.Context, o Options) (int, bool, error) {
 	return n, len(rows) == sweepBatch, nil
 }
 
-// Maintain keeps notification partitions ahead of time and prunes idempotency keys
-// older than the TTL.
+// Maintain keeps notification and delivery partitions ahead of time, drops those past
+// retention, and prunes idempotency keys older than the TTL.
 func Maintain(ctx context.Context, o Options) error {
 	o.defaults()
 	// Each step in its own transaction: a step that times out on a lock (dropping a day
@@ -198,6 +202,10 @@ func Maintain(ctx context.Context, o Options) error {
 		}),
 		step(func(q *db.Queries) error {
 			_, err := q.DropOldDeliveryPartitions(ctx, int32(o.DeliveryRetention.Hours()/24)) //nolint:gosec // days
+			return err
+		}),
+		step(func(q *db.Queries) error {
+			_, err := q.DropOldNotificationPartitions(ctx, int32(o.NotificationMonths)) //nolint:gosec // months
 			return err
 		}),
 	}

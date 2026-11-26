@@ -734,3 +734,119 @@ func TestSetsPoolMax(t *testing.T) {
 		}
 	}
 }
+
+// The batch worker's device page is the hottest read of a broadcast (Phase 1.8 load
+// tests): it must be answered from the index alone, never by fetching heap pages.
+func TestDevicePageIsIndexOnly(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	dev, _ := newEnvs(t)
+	err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		for i := range 50 {
+			s, err := upsertSub(ctx, q, dev, fmt.Sprintf("page-%d", i), `{}`)
+			if err != nil {
+				return err
+			}
+			if _, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{
+				ID: uuid.Must(uuid.NewV7()), EnvID: dev, SubscriberID: &s.ID,
+				Platform: "android", Provider: "fcm", Token: fmt.Sprintf("page-tok-%d", i),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := ownerConn(t)
+	if _, err := c.Exec(ctx, `VACUUM ANALYZE devices`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := c.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, s := range []string{
+		`SELECT set_config('rezify.env_id', '` + dev.String() + `', true)`,
+		`SET LOCAL enable_seqscan = off`, // a 50-row table would otherwise be scanned
+		`SET LOCAL enable_bitmapscan = off`,
+	} {
+		if _, err := tx.Exec(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := tx.Query(ctx, `EXPLAIN (FORMAT TEXT)
+		SELECT id, subscriber_id, provider, installation_id, last_seen_at FROM devices
+		WHERE env_id = $1::uuid AND subscriber_id = ANY($2::uuid[]) AND active
+		  AND (subscriber_id, id) > ($3::uuid, $4::uuid)
+		ORDER BY subscriber_id, id LIMIT 2000`,
+		dev, []uuid.UUID{uuid.Must(uuid.NewV7())}, uuid.Nil, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Join(lines, "\n")
+	if !strings.Contains(plan, "Index Only Scan using devices_page") || strings.Contains(plan, "Sort") {
+		t.Errorf("device page plan is not an ordered index-only scan:\n%s", plan)
+	}
+}
+
+// Notifications are kept 13 months by default and dropped by whole month. The runtime
+// role may call the function, so it can never drop the last two months.
+func TestNotificationRetention(t *testing.T) {
+	needDB(t)
+	ctx := context.Background()
+	owner := ownerConn(t)
+	for _, keep := range []int{-1, 0, 1, 121} {
+		if _, err := st.pool.Exec(ctx, `SELECT rezify_drop_old_notification_partitions($1)`, keep); err == nil {
+			t.Errorf("keep_months %d accepted", keep)
+		}
+	}
+	month := func(back int) (name, from, to string) {
+		first := time.Date(time.Now().UTC().Year(), time.Now().UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+		m := first.AddDate(0, -back, 0)
+		return "notifications_" + m.Format("2006_01"), m.Format("2006-01-02"), m.AddDate(0, 1, 0).Format("2006-01-02")
+	}
+	for _, back := range []int{14, 13, 12} {
+		name, from, to := month(back)
+		if _, err := owner.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+pgx.Identifier{name}.Sanitize()+
+			` PARTITION OF notifications FOR VALUES FROM ('`+from+` 00:00:00+00') TO ('`+to+` 00:00:00+00')`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A table named like a partition but not one is never touched.
+	if _, err := owner.Exec(ctx, `CREATE TABLE IF NOT EXISTS notifications_1999_01 (x int)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = owner.Exec(context.Background(), `DROP TABLE IF EXISTS notifications_1999_01`) })
+	// A partition whose name is not a real month is skipped, not a reason to stop.
+	if _, err := owner.Exec(ctx, `CREATE TABLE IF NOT EXISTS notifications_1999_13 PARTITION OF notifications FOR VALUES FROM ('1999-01-01 00:00:00+00') TO ('1999-02-01 00:00:00+00')`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = owner.Exec(context.Background(), `DROP TABLE IF EXISTS notifications_1999_13`) })
+	var dropped int
+	if err := st.pool.QueryRow(ctx, `SELECT rezify_drop_old_notification_partitions(13)`).Scan(&dropped); err != nil || dropped != 1 {
+		t.Fatalf("retention dropped %d, %v; want the 14-month-old partition only", dropped, err)
+	}
+	exists := func(name string) bool {
+		var ok bool
+		_ = owner.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, "public."+name).Scan(&ok)
+		return ok
+	}
+	if n, _, _ := month(14); exists(n) {
+		t.Errorf("%s survived 13-month retention", n)
+	}
+	for _, back := range []int{13, 12, 0} {
+		if n, _, _ := month(back); !exists(n) {
+			t.Errorf("retention dropped %s", n)
+		}
+	}
+	if !exists("notifications_1999_01") {
+		t.Error("retention dropped a table that is not a partition")
+	}
+}
