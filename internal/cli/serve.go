@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -166,18 +167,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
 	if runWorker {
-		factories := map[string]provider.Factory{
-			"fcm":     fcm.New(fcm.Options{}),
-			"apns":    apns.New(apns.Options{}),
-			"webpush": webpush.New(webpush.Options{}),
-			"hms":     hms.New(hms.Options{}),
-			"xiaomi":  xiaomi.New(xiaomi.Options{}),
-			"oppo":    oppo.New(oppo.Options{}),
-			"vivo":    vivo.New(vivo.Options{}),
-			"honor":   honor.New(honor.Options{}),
-			// UnifiedPush sends only to push servers an admin allowed (none by default).
-			"unifiedpush": unifiedpush.New(unifiedpush.Options{Hosts: pushServers.Hosts}),
+		if cfg.TestProviderURL != "" {
+			log.Warn("REZIFY_TEST_PROVIDER_URL is set: FCM, HMS, Xiaomi, OPPO, vivo and Honor send to fake providers; never use it in production", "url", cfg.TestProviderURL)
 		}
+		factories := providerFactories(cfg, pushServers.Hosts)
 		dedupe, closeDedupe, err := newDeduper(cfg)
 		if err != nil {
 			return err
@@ -217,6 +210,32 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		})
 	}
 	return g.Wait()
+}
+
+// providerFactories builds a sender factory for every provider. With
+// cfg.TestProviderURL set (loopback only), the HTTP providers send to the fakes there.
+func providerFactories(cfg config.Config, pushServers func() ([]string, bool)) map[string]provider.Factory {
+	u := cfg.TestProviderURL
+	return map[string]provider.Factory{
+		"fcm":     fcm.New(fcm.Options{Endpoint: u, TokenURL: testURL(u, "/token")}),
+		"apns":    apns.New(apns.Options{}),
+		"webpush": webpush.New(webpush.Options{}),
+		"hms":     hms.New(hms.Options{Endpoint: u, TokenURL: testURL(u, "/oauth2/v3/token")}),
+		"xiaomi":  xiaomi.New(xiaomi.Options{Endpoint: u}),
+		"oppo":    oppo.New(oppo.Options{Endpoint: u}),
+		"vivo":    vivo.New(vivo.Options{Endpoint: u}),
+		"honor":   honor.New(honor.Options{Endpoint: u, TokenURL: testURL(u, "/auth/token")}),
+		// UnifiedPush sends only to push servers an admin allowed (none by default).
+		"unifiedpush": unifiedpush.New(unifiedpush.Options{Hosts: pushServers}),
+	}
+}
+
+// testURL is base+path, or "" (the provider's default) without a test provider URL.
+func testURL(base, path string) string {
+	if base == "" {
+		return ""
+	}
+	return strings.TrimSuffix(base, "/") + path
 }
 
 // providerNames lists the providers there are workers for: the batch worker queues only

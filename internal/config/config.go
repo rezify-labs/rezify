@@ -41,6 +41,9 @@ type Config struct {
 	TLS             TLS
 	TrustedProxies  []netip.Prefix // proxies whose X-Forwarded-For is believed
 	RateLimits      RateLimits
+	// TestProviderURL points every HTTP push provider at a fake (load tests). It is
+	// loopback-only, so device tokens can never be sent to another host.
+	TestProviderURL string
 }
 
 // RateLimits are the API's request limits. A zero Limit is switched off.
@@ -122,6 +125,13 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.QueueDriver == QueueRedis && c.RedisURL == "" {
 		errs = append(errs, errors.New("REZIFY_REDIS_URL is required when REZIFY_QUEUE_DRIVER is redis"))
+	}
+	if v := getenv("REZIFY_TEST_PROVIDER_URL"); v != "" {
+		if loopbackURL(v) {
+			c.TestProviderURL = strings.TrimSuffix(v, "/")
+		} else {
+			errs = append(errs, errors.New("REZIFY_TEST_PROVIDER_URL must be http://127.0.0.1:PORT, http://localhost:PORT or http://[::1]:PORT (fake providers only)"))
+		}
 	}
 	c.DatabaseURL = getenv("REZIFY_DATABASE_URL")
 	c.MigrationURL = getenv("REZIFY_MIGRATION_DATABASE_URL")
@@ -306,4 +316,17 @@ func loopbackOnly(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// loopbackURL reports whether v is a bare http URL on a loopback host.
+func loopbackURL(v string) bool {
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "http" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if u.Hostname() == "localhost" {
+		return true
+	}
+	a, err := netip.ParseAddr(u.Hostname())
+	return err == nil && a.IsLoopback()
 }
