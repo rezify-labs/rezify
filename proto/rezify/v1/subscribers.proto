@@ -92,12 +92,15 @@ enum Provider {
   PROVIDER_APNS = 2;
   PROVIDER_WEBPUSH = 3;
   PROVIDER_HMS = 4;
-  // Chinese OEM push services (Android). Until Rezify can send through them, a phone
-  // registered with one is reached through its other identities (see installation_id).
+  // Chinese OEM push services (Android). Register a phone's FCM token under the same
+  // installation_id too: it is the fallback.
   PROVIDER_XIAOMI = 5;
   PROVIDER_OPPO = 6; // HeyTap: OPPO, OnePlus, realme
   PROVIDER_VIVO = 7;
   PROVIDER_HONOR = 8;
+  // UnifiedPush (de-Googled Android). The token is the endpoint and keys as JSON, like a
+  // web push subscription; its push server must be one an admin has allowed.
+  PROVIDER_UNIFIEDPUSH = 9;
 }
 
 message Device {

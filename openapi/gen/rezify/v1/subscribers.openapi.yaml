@@ -161,6 +161,7 @@ components:
         - PROVIDER_OPPO
         - PROVIDER_VIVO
         - PROVIDER_HONOR
+        - PROVIDER_UNIFIEDPUSH
     rezify.v1.RegisterDeviceRequest:
       type: object
       properties:

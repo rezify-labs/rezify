@@ -84,12 +84,15 @@ const (
 	Provider_PROVIDER_APNS        Provider = 2
 	Provider_PROVIDER_WEBPUSH     Provider = 3
 	Provider_PROVIDER_HMS         Provider = 4
-	// Chinese OEM push services (Android). Until Rezify can send through them, a phone
-	// registered with one is reached through its other identities (see installation_id).
+	// Chinese OEM push services (Android). Register a phone's FCM token under the same
+	// installation_id too: it is the fallback.
 	Provider_PROVIDER_XIAOMI Provider = 5
 	Provider_PROVIDER_OPPO   Provider = 6 // HeyTap: OPPO, OnePlus, realme
 	Provider_PROVIDER_VIVO   Provider = 7
 	Provider_PROVIDER_HONOR  Provider = 8
+	// UnifiedPush (de-Googled Android). The token is the endpoint and keys as JSON, like a
+	// web push subscription; its push server must be one an admin has allowed.
+	Provider_PROVIDER_UNIFIEDPUSH Provider = 9
 )
 
 // Enum value maps for Provider.
@@ -104,6 +107,7 @@ var (
 		6: "PROVIDER_OPPO",
 		7: "PROVIDER_VIVO",
 		8: "PROVIDER_HONOR",
+		9: "PROVIDER_UNIFIEDPUSH",
 	}
 	Provider_value = map[string]int32{
 		"PROVIDER_UNSPECIFIED": 0,
@@ -115,6 +119,7 @@ var (
 		"PROVIDER_OPPO":        6,
 		"PROVIDER_VIVO":        7,
 		"PROVIDER_HONOR":       8,
+		"PROVIDER_UNIFIEDPUSH": 9,
 	}
 )
 
@@ -863,7 +868,7 @@ const file_rezify_v1_subscribers_proto_rawDesc = "" +
 	"\x14PLATFORM_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10PLATFORM_ANDROID\x10\x01\x12\x10\n" +
 	"\fPLATFORM_IOS\x10\x02\x12\x10\n" +
-	"\fPLATFORM_WEB\x10\x03*\xc0\x01\n" +
+	"\fPLATFORM_WEB\x10\x03*\xda\x01\n" +
 	"\bProvider\x12\x18\n" +
 	"\x14PROVIDER_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fPROVIDER_FCM\x10\x01\x12\x11\n" +
@@ -873,7 +878,8 @@ const file_rezify_v1_subscribers_proto_rawDesc = "" +
 	"\x0fPROVIDER_XIAOMI\x10\x05\x12\x11\n" +
 	"\rPROVIDER_OPPO\x10\x06\x12\x11\n" +
 	"\rPROVIDER_VIVO\x10\a\x12\x12\n" +
-	"\x0ePROVIDER_HONOR\x10\b2\xa0\x05\n" +
+	"\x0ePROVIDER_HONOR\x10\b\x12\x18\n" +
+	"\x14PROVIDER_UNIFIEDPUSH\x10\t2\xa0\x05\n" +
 	"\x11SubscriberService\x12\xaf\x01\n" +
 	"\x10UpsertSubscriber\x12\".rezify.v1.UpsertSubscriberRequest\x1a#.rezify.v1.UpsertSubscriberResponse\"R\x82\xd3\xe4\x93\x02L:\x01*b\n" +
 	"subscriber\x1a;/v1/environments/{environment_id}/subscribers/{external_id}\x12\xa3\x01\n" +
