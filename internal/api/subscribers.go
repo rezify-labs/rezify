@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
+	"github.com/rezify-labs/rezify/internal/provider/unifiedpush"
 	"github.com/rezify-labs/rezify/internal/provider/webpush"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -35,8 +36,18 @@ const (
 var localeRE = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
 
 type subscribers struct {
-	st  *store.Store
-	log *slog.Logger
+	st          *store.Store
+	log         *slog.Logger
+	pushServers func() ([]string, bool) // allowed UnifiedPush servers; nil allows none
+}
+
+// allowedPushServers lists the allowed UnifiedPush servers (nil: none configured, which
+// unifiedpush.Normalize reads as none allowed), and false while the list is not known.
+func (s *subscribers) allowedPushServers() ([]string, bool) {
+	if s.pushServers == nil {
+		return nil, true
+	}
+	return s.pushServers()
 }
 
 func invalid(msg string) error { return connect.NewError(connect.CodeInvalidArgument, msg) }
@@ -146,14 +157,15 @@ func (s *subscribers) GetSubscriber(ctx context.Context, req *rezifyv1.GetSubscr
 const MaxServerDevicesPerSubscriber = 100
 
 var providerPlatforms = map[rezifyv1.Provider]map[rezifyv1.Platform]bool{
-	rezifyv1.Provider_PROVIDER_FCM:     {rezifyv1.Platform_PLATFORM_ANDROID: true, rezifyv1.Platform_PLATFORM_IOS: true, rezifyv1.Platform_PLATFORM_WEB: true},
-	rezifyv1.Provider_PROVIDER_APNS:    {rezifyv1.Platform_PLATFORM_IOS: true},
-	rezifyv1.Provider_PROVIDER_WEBPUSH: {rezifyv1.Platform_PLATFORM_WEB: true},
-	rezifyv1.Provider_PROVIDER_HMS:     {rezifyv1.Platform_PLATFORM_ANDROID: true},
-	rezifyv1.Provider_PROVIDER_XIAOMI:  {rezifyv1.Platform_PLATFORM_ANDROID: true},
-	rezifyv1.Provider_PROVIDER_OPPO:    {rezifyv1.Platform_PLATFORM_ANDROID: true},
-	rezifyv1.Provider_PROVIDER_VIVO:    {rezifyv1.Platform_PLATFORM_ANDROID: true},
-	rezifyv1.Provider_PROVIDER_HONOR:   {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_FCM:         {rezifyv1.Platform_PLATFORM_ANDROID: true, rezifyv1.Platform_PLATFORM_IOS: true, rezifyv1.Platform_PLATFORM_WEB: true},
+	rezifyv1.Provider_PROVIDER_APNS:        {rezifyv1.Platform_PLATFORM_IOS: true},
+	rezifyv1.Provider_PROVIDER_WEBPUSH:     {rezifyv1.Platform_PLATFORM_WEB: true},
+	rezifyv1.Provider_PROVIDER_HMS:         {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_XIAOMI:      {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_OPPO:        {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_VIVO:        {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_HONOR:       {rezifyv1.Platform_PLATFORM_ANDROID: true},
+	rezifyv1.Provider_PROVIDER_UNIFIEDPUSH: {rezifyv1.Platform_PLATFORM_ANDROID: true},
 }
 
 var (
@@ -162,6 +174,7 @@ var (
 		rezifyv1.Provider_PROVIDER_FCM: "fcm", rezifyv1.Provider_PROVIDER_APNS: "apns", rezifyv1.Provider_PROVIDER_WEBPUSH: "webpush",
 		rezifyv1.Provider_PROVIDER_HMS: "hms", rezifyv1.Provider_PROVIDER_XIAOMI: "xiaomi", rezifyv1.Provider_PROVIDER_OPPO: "oppo",
 		rezifyv1.Provider_PROVIDER_VIVO: "vivo", rezifyv1.Provider_PROVIDER_HONOR: "honor",
+		rezifyv1.Provider_PROVIDER_UNIFIEDPUSH: "unifiedpush",
 	}
 )
 
@@ -187,9 +200,23 @@ func validToken(token string) error {
 // web push token is a subscription naming the URL Rezify will send to, so it must be on
 // a known push service; it is stored in one canonical form so the same subscription is
 // one device.
-func deviceToken(provider rezifyv1.Provider, token string) (string, error) {
+//
+// A UnifiedPush token is the same JSON, naming a push server the app chose: it must be
+// one an admin has allowed.
+func (s *subscribers) deviceToken(provider rezifyv1.Provider, token string) (string, error) {
 	if err := validToken(token); err != nil {
 		return "", err
+	}
+	if provider == rezifyv1.Provider_PROVIDER_UNIFIEDPUSH {
+		hosts, known := s.allowedPushServers()
+		if !known {
+			return "", connect.NewError(connect.CodeUnavailable, "the push server list is not available yet; try again")
+		}
+		n, err := unifiedpush.Normalize(token, hosts)
+		if err != nil {
+			return "", invalid("a UnifiedPush token must be the endpoint and keys as JSON, with an https endpoint on a push server an admin has allowed")
+		}
+		return n, nil
 	}
 	if provider != rezifyv1.Provider_PROVIDER_WEBPUSH {
 		return token, nil
@@ -203,9 +230,17 @@ func deviceToken(provider rezifyv1.Provider, token string) (string, error) {
 
 // storedToken finds the stored form of a token being deactivated. A web push
 // subscription that no longer passes the checks is still looked up, as given.
-func storedToken(provider rezifyv1.Provider, token string) (string, error) {
+func (s *subscribers) storedToken(provider rezifyv1.Provider, token string) (string, error) {
 	if err := validToken(token); err != nil {
 		return "", err
+	}
+	if provider == rezifyv1.Provider_PROVIDER_UNIFIEDPUSH {
+		if hosts, _ := s.allowedPushServers(); hosts != nil {
+			if n, err := unifiedpush.Normalize(token, hosts); err == nil {
+				return n, nil
+			}
+		}
+		return token, nil
 	}
 	if provider == rezifyv1.Provider_PROVIDER_WEBPUSH {
 		if n, err := webpush.Normalize(token); err == nil {
@@ -224,7 +259,7 @@ func (s *subscribers) RegisterDevice(ctx context.Context, req *rezifyv1.Register
 	if !providerPlatforms[provider][platform] {
 		return nil, invalid("provider cannot deliver to this platform")
 	}
-	token, err := deviceToken(provider, req.GetToken())
+	token, err := s.deviceToken(provider, req.GetToken())
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +317,7 @@ func (s *subscribers) DeactivateDevice(ctx context.Context, req *rezifyv1.Deacti
 	if !ok {
 		return nil, invalid("provider is required")
 	}
-	token, err := storedToken(req.GetProvider(), req.GetToken())
+	token, err := s.storedToken(req.GetProvider(), req.GetToken())
 	if err != nil {
 		return nil, err
 	}
