@@ -1,8 +1,8 @@
 # Push providers
 
 The worker role sends notifications through push providers.
-- **Built:** FCM and APNs.
-- **Planned:** Web Push, HMS (Huawei), the Chinese OEM services (Xiaomi, OPPO/OnePlus/realme, vivo, Honor) and UnifiedPush (de-Googled phones).
+- **Built:** FCM, APNs, Web Push and HMS (Huawei).
+- **Planned:** the Chinese OEM services (Xiaomi, OPPO/OnePlus/realme, vivo, Honor) and UnifiedPush (de-Googled phones).
 
 ## Phones with several identities
 
@@ -95,19 +95,49 @@ The worker role sends notifications through push providers.
 - **401 and 403** are recorded as credential errors for that device only. Unlike APNs and FCM, a refusal is not remembered for other sends: a browser subscribed with another key is refused alone, and anyone can register one. The worker logs a credential error only when most of a job is refused.
 - **After changing the key,** old subscriptions are refused for ever but stay active until the browsers subscribe again. Deactivating a device after repeated refusals is not built yet.
 
+## HMS (Huawei phones)
+
+Huawei phones sold since 2019 have no Google services, so FCM cannot reach them; Huawei Push Kit can. Phones that have both get HMS first and FCM as fallback when they are registered under one `installation_id`.
+
+1. **Enable Push Kit** for the app in AppGallery Connect (Grow → Push Kit).
+2. **Find the app's OAuth 2.0 client** in AppGallery Connect → Project settings → App information: the App ID, the Client ID and the Client secret. On older apps the App ID and the Client ID are the same number.
+3. **Write a credential file:**
+
+   ```json
+   {"app_id": "104123456", "client_id": "104123456", "client_secret": "…"}
+   ```
+
+   `app_id` may be left out when it equals `client_id`.
+4. **Store it:**
+
+   ```sh
+   rezify admin set-credential ENVIRONMENT_ID hms hms.json
+   ```
+
+   It prints only the app and client ids.
+5. **Register each phone** with provider `PROVIDER_HMS`, platform `PLATFORM_ANDROID`, and the token from `HmsInstanceId.getToken()`.
+
+- **Access tokens:** Rezify asks Huawei's OAuth endpoint (`oauth-login.cloud.huawei.com`, client credentials) and reuses each token until a minute before it expires. A refused client, or a token refused right after it was issued, is not asked again for a minute; a failed token request (5xx, timeout) is not repeated for 5 seconds.
+- **Sending:** Push Kit's v1 API, one device per request. A notification goes as a notification message that opens the app when tapped; `data` travels as a JSON string in `message.data`. A notification without title, body or image is a data message. Huawei limits a message to 4 KB; a longer one is recorded as a bad request.
+- **Priority:** transactional notifications ask for `urgency: HIGH`. Huawei lets an app send high priority only after approving it; an app without approval gets `80300011`. Rezify then sends the same message at normal priority, and later ones at normal priority straight away for an hour, then tries high priority again.
+- **Duplicates:** `android.notification.tag` and `bi_tag` carry the notification, so a retried copy replaces one that had already arrived.
+- **When a device is deactivated:** Huawei answers `80300007` ("all tokens invalid") both for a gone token and, for every device, when the credential belongs to another app. So a device is deactivated only after this credential has delivered at least once since the worker started. Before that the answer is recorded as a bad request, and the worker warns when most of a job is refused that way: check that the credential is the app's own. A partial failure (`80100000`) deactivates a device only when its `illegal_tokens` names it.
+- **One environment, one Huawei app:** the rule above trusts the credential once it has delivered to any device. If an environment held tokens of two Huawei apps, the other app's tokens would then be deactivated. Use one environment per app.
+- **No permission (`80300002`, 403):** a credential error for that device only. Huawei also answers it for a token the app may not send to, and anyone can register a token, so it never stops other sends. When most of a job gets it, the worker logs a credential error.
+
 ## What happens to each device
 
 | Provider answer | Rezify |
 |---|---|
 | Accepted | Recorded as `sent`, with the provider's message id |
-| Token gone (FCM `UNREGISTERED`, APNs 410, Web Push 404 or 410) | The device is deactivated and recorded as `invalid`. It is never retried |
+| Token gone (FCM `UNREGISTERED`, APNs 410, Web Push 404 or 410, HMS `80300007` once the credential has delivered) | The device is deactivated and recorded as `invalid`. It is never retried |
 | 429, 5xx, timeout | Retried as a new job after `Retry-After` or a backoff, at most 5 sends, then recorded as `failed` (`retry_exhausted`) |
 | The message was refused (bad request) | `failed` (`bad_request`) |
 | The credential was refused (401 on a fresh token, 403, unknown project, `SENDER_ID_MISMATCH`) | `failed` (`credential`), with one error logged per job. Fix the credential with `set-credential`. `SENDER_ID_MISMATCH` is how FCM answers every device when the credential belongs to another project, so it never deactivates devices |
 | No credential stored | `failed` (`no_credential`), with a warning at most once a minute per environment |
-| No worker for the provider yet (HMS, Xiaomi, OPPO, vivo, Honor) | `failed` (`no_provider`); nothing is queued for them |
+| No worker for the provider yet (Xiaomi, OPPO, vivo, Honor) | `failed` (`no_provider`); nothing is queued for them |
 
-- **Message priority:** transactional notifications are sent with high priority (Android `HIGH`, APNs `10`); bulk ones with normal priority.
+- **Message priority:** transactional notifications are sent with high priority (Android `HIGH`, APNs `10`, HMS `HIGH` where Huawei allows it); bulk ones with normal priority.
 - **Counts:** `GET /v1/environments/{env}/notifications/{id}` returns `deliveries {sent, invalid, failed}`.
 
 ## Duplicates
@@ -131,7 +161,6 @@ The worker role sends notifications through push providers.
 
 ## Not yet
 
-- HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush.
+- Xiaomi, OPPO, vivo, Honor and UnifiedPush.
 - A circuit breaker that pauses an environment's provider after a credential failure, instead of failing its deliveries (spec 5.5).
 - Per-credential rate limits in Redis.
-- Routing a phone with several identities (for example FCM and HMS) to one.
