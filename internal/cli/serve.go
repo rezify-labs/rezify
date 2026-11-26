@@ -33,9 +33,11 @@ import (
 	"github.com/rezify-labs/rezify/internal/provider/hms"
 	"github.com/rezify-labs/rezify/internal/provider/honor"
 	"github.com/rezify-labs/rezify/internal/provider/oppo"
+	"github.com/rezify-labs/rezify/internal/provider/unifiedpush"
 	"github.com/rezify-labs/rezify/internal/provider/vivo"
 	"github.com/rezify-labs/rezify/internal/provider/webpush"
 	"github.com/rezify-labs/rezify/internal/provider/xiaomi"
+	"github.com/rezify-labs/rezify/internal/pushservers"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/queue/redisqueue"
@@ -108,6 +110,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		defer closeQueue()
 	}
+	var pushServers *pushservers.Cache
+	if st != nil {
+		pushServers = pushservers.NewCache(st, 30*time.Second)
+	}
 	if st != nil && runAPI {
 		limiter, closeLimiter, err := rateLimiter(cfg, log)
 		if err != nil {
@@ -128,6 +134,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			ClientPerEnv:       cfg.RateLimits.ClientPerEnv,
 			PerDevice:          cfg.RateLimits.PerDevice,
 			DeviceLimiter:      deviceLimiter(limiter),
+			PushServers:        pushServers.Hosts,
 		})
 		if err != nil {
 			return err
@@ -168,6 +175,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			"oppo":    oppo.New(oppo.Options{}),
 			"vivo":    vivo.New(vivo.Options{}),
 			"honor":   honor.New(honor.Options{}),
+			// UnifiedPush sends only to push servers an admin allowed (none by default).
+			"unifiedpush": unifiedpush.New(unifiedpush.Options{Hosts: pushServers.Hosts}),
 		}
 		dedupe, closeDedupe, err := newDeduper(cfg)
 		if err != nil {
