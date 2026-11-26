@@ -90,6 +90,7 @@ func TestEveryProcedureDeclaresAScope(t *testing.T) {
 	_ = rezifyv1.File_rezify_v1_subscribers_proto // registers the package's files
 	_ = rezifyv1.File_rezify_v1_client_proto
 	_ = rezifyv1.File_rezify_v1_dashboard_proto
+	_ = rezifyv1.File_rezify_v1_templates_proto
 	checked := 0
 	protoregistry.GlobalFiles.RangeFilesByPackage("rezify.v1", func(fd protoreflect.FileDescriptor) bool {
 		services := fd.Services()

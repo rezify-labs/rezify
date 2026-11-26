@@ -10,6 +10,7 @@ import (
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -413,8 +414,13 @@ type SendNotificationRequest struct {
 	// Optional. A second request with the same key in the same environment, within at
 	// least 24 hours, returns the first notification instead of sending again.
 	IdempotencyKey string `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Instead of content: a workflow's key. The workflow gives the category, the lane
+	// (lane must then be unset or the same) and the template, rendered with payload.
+	Workflow string `protobuf:"bytes,6,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	// The values the workflow's template reads, a JSON object of at most 16 KB.
+	Payload       *structpb.Struct `protobuf:"bytes,7,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SendNotificationRequest) Reset() {
@@ -480,6 +486,20 @@ func (x *SendNotificationRequest) GetIdempotencyKey() string {
 		return x.IdempotencyKey
 	}
 	return ""
+}
+
+func (x *SendNotificationRequest) GetWorkflow() string {
+	if x != nil {
+		return x.Workflow
+	}
+	return ""
+}
+
+func (x *SendNotificationRequest) GetPayload() *structpb.Struct {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
 }
 
 type SendNotificationResponse struct {
@@ -773,7 +793,7 @@ var File_rezify_v1_notifications_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\n" +
-	"\x1drezify/v1/notifications.proto\x12\trezify.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"g\n" +
+	"\x1drezify/v1/notifications.proto\x12\trezify.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"g\n" +
 	"\bAudience\x12=\n" +
 	"\vsubscribers\x18\x01 \x01(\v2\x19.rezify.v1.SubscriberListH\x00R\vsubscribers\x12\x12\n" +
 	"\x03all\x18\x02 \x01(\bH\x00R\x03allB\b\n" +
@@ -795,13 +815,15 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\x10LocalizedContent\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\tR\x04body\x12\x1b\n" +
-	"\timage_url\x18\x03 \x01(\tR\bimageUrl\"\xed\x01\n" +
+	"\timage_url\x18\x03 \x01(\tR\bimageUrl\"\xbc\x02\n" +
 	"\x17SendNotificationRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12/\n" +
 	"\baudience\x18\x02 \x01(\v2\x13.rezify.v1.AudienceR\baudience\x12,\n" +
 	"\acontent\x18\x03 \x01(\v2\x12.rezify.v1.ContentR\acontent\x12#\n" +
 	"\x04lane\x18\x04 \x01(\x0e2\x0f.rezify.v1.LaneR\x04lane\x12'\n" +
-	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\"u\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\x12\x1a\n" +
+	"\bworkflow\x18\x06 \x01(\tR\bworkflow\x121\n" +
+	"\apayload\x18\a \x01(\v2\x17.google.protobuf.StructR\apayload\"u\n" +
 	"\x18SendNotificationResponse\x12;\n" +
 	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification\x12\x1c\n" +
 	"\tduplicate\x18\x02 \x01(\bR\tduplicate\"h\n" +
@@ -867,7 +889,8 @@ var file_rezify_v1_notifications_proto_goTypes = []any{
 	(*DeliveryCounts)(nil),           // 11: rezify.v1.DeliveryCounts
 	nil,                              // 12: rezify.v1.Content.DataEntry
 	nil,                              // 13: rezify.v1.Content.LocalizedEntry
-	(*timestamppb.Timestamp)(nil),    // 14: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),          // 14: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),    // 15: google.protobuf.Timestamp
 }
 var file_rezify_v1_notifications_proto_depIdxs = []int32{
 	3,  // 0: rezify.v1.Audience.subscribers:type_name -> rezify.v1.SubscriberList
@@ -876,22 +899,23 @@ var file_rezify_v1_notifications_proto_depIdxs = []int32{
 	2,  // 3: rezify.v1.SendNotificationRequest.audience:type_name -> rezify.v1.Audience
 	4,  // 4: rezify.v1.SendNotificationRequest.content:type_name -> rezify.v1.Content
 	0,  // 5: rezify.v1.SendNotificationRequest.lane:type_name -> rezify.v1.Lane
-	10, // 6: rezify.v1.SendNotificationResponse.notification:type_name -> rezify.v1.Notification
-	10, // 7: rezify.v1.GetNotificationResponse.notification:type_name -> rezify.v1.Notification
-	1,  // 8: rezify.v1.Notification.status:type_name -> rezify.v1.NotificationStatus
-	0,  // 9: rezify.v1.Notification.lane:type_name -> rezify.v1.Lane
-	14, // 10: rezify.v1.Notification.created_at:type_name -> google.protobuf.Timestamp
-	11, // 11: rezify.v1.Notification.deliveries:type_name -> rezify.v1.DeliveryCounts
-	5,  // 12: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
-	6,  // 13: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
-	8,  // 14: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
-	7,  // 15: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
-	9,  // 16: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
-	15, // [15:17] is the sub-list for method output_type
-	13, // [13:15] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	14, // 6: rezify.v1.SendNotificationRequest.payload:type_name -> google.protobuf.Struct
+	10, // 7: rezify.v1.SendNotificationResponse.notification:type_name -> rezify.v1.Notification
+	10, // 8: rezify.v1.GetNotificationResponse.notification:type_name -> rezify.v1.Notification
+	1,  // 9: rezify.v1.Notification.status:type_name -> rezify.v1.NotificationStatus
+	0,  // 10: rezify.v1.Notification.lane:type_name -> rezify.v1.Lane
+	15, // 11: rezify.v1.Notification.created_at:type_name -> google.protobuf.Timestamp
+	11, // 12: rezify.v1.Notification.deliveries:type_name -> rezify.v1.DeliveryCounts
+	5,  // 13: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
+	6,  // 14: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
+	8,  // 15: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
+	7,  // 16: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
+	9,  // 17: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
+	16, // [16:18] is the sub-list for method output_type
+	14, // [14:16] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_notifications_proto_init() }

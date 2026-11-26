@@ -211,9 +211,32 @@ type Subscriber struct {
 	UpdatedAt  time.Time
 }
 
+type Template struct {
+	ID             uuid.UUID
+	EnvID          uuid.UUID
+	Key            string
+	Version        int32
+	Content        json.RawMessage
+	UsesSubscriber bool
+	CreatedBy      string
+	CreatedAt      time.Time
+}
+
 type TlsCache struct {
 	Name       string
 	Sealed     []byte
 	KeyVersion int32
 	UpdatedAt  time.Time
+}
+
+type Workflow struct {
+	ID          uuid.UUID
+	EnvID       uuid.UUID
+	Key         string
+	Category    string
+	Lane        string
+	Critical    bool
+	TemplateKey string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }

@@ -29,6 +29,20 @@ components:
           description: A URL/resource name that uniquely identifies the type of the serialized message.
       additionalProperties: true
       description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.ListValue:
+      type: array
+      items:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: A JSON array whose elements may be any JSON value.
+    google.protobuf.NullValue:
+      type: "null"
+      title: NullValue
+      description: The JSON `null` value.
+    google.protobuf.Struct:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: A JSON object whose property values may be any JSON value.
     google.protobuf.Timestamp:
       type: string
       examples:
@@ -36,6 +50,16 @@ components:
         - "2024-12-25T12:00:00Z"
       format: date-time
       description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    google.protobuf.Value:
+      oneOf:
+        - type: "null"
+        - type: number
+        - type: string
+        - type: boolean
+        - type: array
+        - type: object
+          additionalProperties: true
+      description: 'Any JSON value: `null`, number, string, boolean, array, or object.'
     google.rpc.Status:
       type: object
       properties:
@@ -226,6 +250,16 @@ components:
           description: |-
             Optional. A second request with the same key in the same environment, within at
              least 24 hours, returns the first notification instead of sending again.
+        workflow:
+          type: string
+          title: workflow
+          description: |-
+            Instead of content: a workflow's key. The workflow gives the category, the lane
+             (lane must then be unset or the same) and the template, rendered with payload.
+        payload:
+          title: payload
+          description: The values the workflow's template reads, a JSON object of at most 16 KB.
+          $ref: '#/components/schemas/google.protobuf.Struct'
       title: SendNotificationRequest
       additionalProperties: false
     rezify.v1.SendNotificationResponse:
@@ -285,6 +319,16 @@ paths:
                   description: |-
                     Optional. A second request with the same key in the same environment, within at
                      least 24 hours, returns the first notification instead of sending again.
+                workflow:
+                  type: string
+                  title: workflow
+                  description: |-
+                    Instead of content: a workflow's key. The workflow gives the category, the lane
+                     (lane must then be unset or the same) and the template, rendered with payload.
+                payload:
+                  title: payload
+                  description: The values the workflow's template reads, a JSON object of at most 16 KB.
+                  $ref: '#/components/schemas/google.protobuf.Struct'
               title: SendNotificationRequest
               additionalProperties: false
         required: true

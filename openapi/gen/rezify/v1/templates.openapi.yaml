@@ -1,0 +1,424 @@
+openapi: 3.1.0
+info:
+  title: rezify.v1
+  version: 0.1.0
+  description: "API documentation for rezify.v1"
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8080
+security:
+  - serviceKey: []
+components:
+  securitySchemes:
+    serviceKey:
+      type: http
+      scheme: bearer
+      description: Service API key (rzf_live_... or rzf_test_...).
+  schemas:
+    google.protobuf.Any:
+      type: object
+      properties:
+        '@type':
+          type: string
+          description: A URL/resource name that uniquely identifies the type of the serialized message.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    google.rpc.Status:
+      type: object
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: The status code, which should be an enum value of google.rpc.Code.
+        message:
+          type: string
+          description: A developer-facing error message.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Any'
+          description: A list of messages that carry the error details.
+      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.Content:
+      type: object
+      properties:
+        title:
+          type: string
+          title: title
+        body:
+          type: string
+          title: body
+        data:
+          type: object
+          title: data
+          additionalProperties:
+            type: string
+            title: value
+          description: |-
+            Delivered to the app with the notification. Keys must not start with "google." or
+             "gcm.", and "from", "notification" and "message_type" are reserved by FCM.
+        imageUrl:
+          type: string
+          title: image_url
+          description: https only.
+        localized:
+          type: object
+          title: localized
+          additionalProperties:
+            title: value
+            $ref: '#/components/schemas/rezify.v1.LocalizedContent'
+          description: |-
+            Variants by BCP 47 locale, such as "bn-BD" or "bn". Unset fields fall back to the
+             fields above.
+      title: Content
+      additionalProperties: false
+      description: |-
+        Content is what the notification says. Each subscriber gets the variant for their
+         locale (bn-BD, then bn, then this default). Each variant must fit in about 3.5 KB.
+    rezify.v1.GetTemplateRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        key:
+          type: string
+          title: key
+        version:
+          type: integer
+          title: version
+          format: int32
+      title: GetTemplateRequest
+      additionalProperties: false
+    rezify.v1.GetTemplateResponse:
+      type: object
+      properties:
+        template:
+          title: template
+          $ref: '#/components/schemas/rezify.v1.Template'
+      title: GetTemplateResponse
+      additionalProperties: false
+    rezify.v1.GetWorkflowRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        key:
+          type: string
+          title: key
+      title: GetWorkflowRequest
+      additionalProperties: false
+    rezify.v1.GetWorkflowResponse:
+      type: object
+      properties:
+        workflow:
+          title: workflow
+          $ref: '#/components/schemas/rezify.v1.Workflow'
+      title: GetWorkflowResponse
+      additionalProperties: false
+    rezify.v1.Lane:
+      type: string
+      title: Lane
+      enum:
+        - LANE_UNSPECIFIED
+        - LANE_TRANSACTIONAL
+        - LANE_BULK
+      description: |-
+        Lane separates urgent notifications (one-time codes, payments) from bulk ones.
+         Transactional work is always handled first, so a broadcast never delays an OTP.
+    rezify.v1.LocalizedContent:
+      type: object
+      properties:
+        title:
+          type: string
+          title: title
+        body:
+          type: string
+          title: body
+        imageUrl:
+          type: string
+          title: image_url
+      title: LocalizedContent
+      additionalProperties: false
+    rezify.v1.SaveTemplateRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        key:
+          type: string
+          title: key
+          description: '1 to 64 characters: lowercase letters, digits, _ and -.'
+        content:
+          title: content
+          description: The same shape as a notification's inline content, with {{tags}} in any text.
+          $ref: '#/components/schemas/rezify.v1.Content'
+      title: SaveTemplateRequest
+      additionalProperties: false
+    rezify.v1.SaveTemplateResponse:
+      type: object
+      properties:
+        version:
+          type: integer
+          title: version
+          format: int32
+      title: SaveTemplateResponse
+      additionalProperties: false
+    rezify.v1.SaveWorkflowRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        key:
+          type: string
+          title: key
+        workflow:
+          title: workflow
+          $ref: '#/components/schemas/rezify.v1.Workflow'
+      title: SaveWorkflowRequest
+      additionalProperties: false
+    rezify.v1.SaveWorkflowResponse:
+      type: object
+      title: SaveWorkflowResponse
+      additionalProperties: false
+    rezify.v1.Template:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        version:
+          type: integer
+          title: version
+          format: int32
+        content:
+          title: content
+          $ref: '#/components/schemas/rezify.v1.Content'
+        usesSubscriber:
+          type: boolean
+          title: uses_subscriber
+          description: |-
+            True when a field reads {{subscriber.…}}: the template is then rendered for each
+             subscriber, which costs more for large sends than one render per locale.
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Template
+      additionalProperties: false
+    rezify.v1.Workflow:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        category:
+          type: string
+          title: category
+          description: |-
+            What subscribers' preferences, frequency caps and quiet hours apply to, such as
+             "orders" or "marketing". Same character rules as a key.
+        lane:
+          title: lane
+          description: LANE_UNSPECIFIED means bulk.
+          $ref: '#/components/schemas/rezify.v1.Lane'
+        critical:
+          type: boolean
+          title: critical
+          description: |-
+            Sent whatever the subscriber's preferences, caps and quiet hours: an OTP or a
+             security alert. Must be transactional.
+        templateKey:
+          type: string
+          title: template_key
+      title: Workflow
+      additionalProperties: false
+paths:
+  /v1/environments/{environmentId}/templates/{key}:
+    get:
+      tags:
+        - rezify.v1.TemplateService
+      summary: GetTemplate
+      description: GetTemplate returns a version; version 0 is the latest.
+      operationId: rezify.v1.TemplateService.GetTemplate
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+            title: key
+        - name: version
+          in: query
+          schema:
+            type: integer
+            title: version
+            format: int32
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.GetTemplateResponse'
+    put:
+      tags:
+        - rezify.v1.TemplateService
+      summary: SaveTemplate
+      operationId: rezify.v1.TemplateService.SaveTemplate
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: key
+          in: path
+          description: '1 to 64 characters: lowercase letters, digits, _ and -.'
+          required: true
+          schema:
+            type: string
+            title: key
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  title: content
+                  description: The same shape as a notification's inline content, with {{tags}} in any text.
+                  $ref: '#/components/schemas/rezify.v1.Content'
+              title: SaveTemplateRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.SaveTemplateResponse'
+  /v1/environments/{environmentId}/workflows/{key}:
+    get:
+      tags:
+        - rezify.v1.WorkflowService
+      summary: GetWorkflow
+      operationId: rezify.v1.WorkflowService.GetWorkflow
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+            title: key
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.GetWorkflowResponse'
+    put:
+      tags:
+        - rezify.v1.WorkflowService
+      summary: SaveWorkflow
+      operationId: rezify.v1.WorkflowService.SaveWorkflow
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+            title: key
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workflow:
+                  title: workflow
+                  $ref: '#/components/schemas/rezify.v1.Workflow'
+              title: SaveWorkflowRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.SaveWorkflowResponse'
+tags:
+  - name: rezify.v1.TemplateService
+    description: |-
+      TemplateService stores message templates. Every save makes a new version; versions
+       never change. Needs the templates:write scope.
+
+       Fields may use {{tags}}: {{name}} or {{payload.name}} reads the send's payload,
+       {{subscriber.first_name}} the subscriber's attributes (and {{subscriber.external_id}}),
+       {{#x}}…{{/x}} repeats or shows a part, {{^x}}…{{/x}} shows it when x is empty, and
+       filters | upper, | lower and | default "text" change a value.
+  - name: rezify.v1.WorkflowService
+    description: |-
+      WorkflowService stores workflows: what a notification sent by key does. Needs the
+       templates:write scope.

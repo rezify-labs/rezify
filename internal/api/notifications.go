@@ -193,25 +193,52 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 	if !ok {
 		return nil, invalid("lane must be transactional or bulk")
 	}
-	if who.principal.Lane != "any" && who.principal.Lane != lane {
-		return nil, connect.NewError(connect.CodePermissionDenied, "this key may only send "+who.principal.Lane+" notifications")
+	key := req.GetIdempotencyKey()
+	if len(key) > maxIdempotencyLn || hasNUL(key) {
+		return nil, invalid("idempotency_key must be at most 255 characters")
 	}
 	aud, err := audience(req.GetAudience())
 	if err != nil {
 		return nil, err
+	}
+	// A retry returns the first notification before anything that may have changed
+	// since (the workflow, its template, its lane) is looked at. The claim at insert
+	// still settles two first requests racing.
+	if key != "" {
+		if earlier, found, err := n.earlier(ctx, env, who.principal.ServiceID, key); err != nil {
+			return nil, err
+		} else if found {
+			return &rezifyv1.SendNotificationResponse{Notification: toNotification(earlier), Duplicate: true}, nil
+		}
+	}
+	var body pipeline.Content
+	var wf db.GetWorkflowForSendRow
+	if req.GetWorkflow() != "" {
+		if wf, err = n.workflow(ctx, env, req); err != nil {
+			return nil, err
+		}
+		if req.GetLane() != rezifyv1.Lane_LANE_UNSPECIFIED && lane != wf.Lane {
+			return nil, invalid("lane must be unset or the workflow's lane")
+		}
+		lane = wf.Lane
+	} else if req.GetPayload() != nil {
+		return nil, invalid("payload needs a workflow")
+	}
+	// Every check that needs no rendering comes first: a refused request costs nothing.
+	if who.principal.Lane != "any" && who.principal.Lane != lane {
+		return nil, connect.NewError(connect.CodePermissionDenied, "this key may only send "+who.principal.Lane+" notifications")
 	}
 	// Lanes are shared by every environment and transactional work always goes first:
 	// a broadcast there would delay every tenant's one-time codes (spec 5.2).
 	if aud.All && lane == "transactional" {
 		return nil, invalid("an audience of all subscribers must use the bulk lane")
 	}
-	body, err := content(req.GetContent())
-	if err != nil {
+	if req.GetWorkflow() != "" {
+		if body, err = n.fromWorkflow(wf, req); err != nil {
+			return nil, err
+		}
+	} else if body, err = content(req.GetContent()); err != nil {
 		return nil, err
-	}
-	key := req.GetIdempotencyKey()
-	if len(key) > maxIdempotencyLn || hasNUL(key) {
-		return nil, invalid("idempotency_key must be at most 255 characters")
 	}
 	audJSON, _ := json.Marshal(aud)
 	contentJSON, _ := json.Marshal(body)
@@ -341,4 +368,85 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 		}
 	}
 	return &rezifyv1.GetNotificationResponse{Notification: out}, nil
+}
+
+const maxPayloadBytes = 16 * 1024
+
+// fromWorkflow builds a notification's content from its workflow and the template's
+// latest version, copied in so later edits never change it. A template that does not
+// read the subscriber is rendered here, once per locale; one that does is rendered by
+// the provider worker for each subscriber.
+// earlier returns the notification an idempotency key already names.
+func (n *notifications) earlier(ctx context.Context, env, service uuid.UUID, key string) (db.Notification, bool, error) {
+	var row db.Notification
+	err := n.st.InEnv(ctx, env, func(q *db.Queries) error {
+		id, err := q.GetIdempotentNotificationID(ctx, db.GetIdempotentNotificationIDParams{EnvID: env, ServiceID: service, IdempotencyKey: key})
+		if err != nil {
+			return err
+		}
+		at, _ := createdAt(id)
+		row, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: id, CreatedAt: at})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, (&subscribers{st: n.st, log: n.log}).dbError("idempotency lookup", err)
+	}
+	return row, true, nil
+}
+
+// workflow reads a workflow and its template's latest version.
+func (n *notifications) workflow(ctx context.Context, env uuid.UUID, req *rezifyv1.SendNotificationRequest) (db.GetWorkflowForSendRow, error) {
+	var w db.GetWorkflowForSendRow
+	if req.GetContent() != nil {
+		return w, invalid("send either content or a workflow, not both")
+	}
+	if !keyRE.MatchString(req.GetWorkflow()) {
+		return w, invalid("workflow must be a key: 1 to 64 lowercase letters, digits, _ and -")
+	}
+	err := n.st.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		w, err = q.GetWorkflowForSend(ctx, db.GetWorkflowForSendParams{EnvID: env, Key: req.GetWorkflow()})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) { // also a workflow whose template was never saved
+		return w, connect.NewError(connect.CodeNotFound, "workflow not found, or its template has no version")
+	}
+	if err != nil {
+		return w, (&subscribers{st: n.st, log: n.log}).dbError("workflow", err)
+	}
+	return w, nil
+}
+
+// fromWorkflow builds a notification's content from its workflow and the template's
+// latest version, copied in so later edits never change it. A template that does not
+// read the subscriber is rendered here, once per locale; one that does is rendered by
+// the provider worker for each subscriber.
+func (n *notifications) fromWorkflow(w db.GetWorkflowForSendRow, req *rezifyv1.SendNotificationRequest) (pipeline.Content, error) {
+	payload := []byte("{}")
+	if p := req.GetPayload(); p != nil {
+		var err error
+		if payload, err = json.Marshal(p.AsMap()); err != nil || len(payload) > maxPayloadBytes || hasNUL(string(payload)) {
+			return pipeline.Content{}, invalid("payload must be a JSON object of at most 16 KB without NUL characters")
+		}
+	}
+	var c pipeline.Content
+	if err := json.Unmarshal(w.Content, &c); err != nil {
+		return pipeline.Content{}, (&subscribers{st: n.st, log: n.log}).dbError("template content", err)
+	}
+	c.Workflow, c.Category, c.Critical, c.TemplateVersion = w.Key, w.Category, w.Critical, int(w.TemplateVersion)
+	c.Templated, c.Payload = true, payload
+	if w.UsesSubscriber {
+		if _, err := pipeline.NewRenderer(c); err != nil {
+			return pipeline.Content{}, invalid(err.Error())
+		}
+		return c, nil
+	}
+	out, err := pipeline.RenderContent(c)
+	if err != nil {
+		return pipeline.Content{}, invalid(err.Error())
+	}
+	return out, nil
 }

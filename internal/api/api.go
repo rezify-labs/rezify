@@ -41,7 +41,8 @@ const callTimeout = 15 * time.Second
 var Prefixes = []string{
 	"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/", "/" + rezifyv1connect.ClientServiceName + "/",
 	"/" + rezifyv1connect.NotificationServiceName + "/", "/" + rezifyv1connect.DashboardAuthServiceName + "/",
-	"/" + rezifyv1connect.MemberServiceName + "/",
+	"/" + rezifyv1connect.MemberServiceName + "/", "/" + rezifyv1connect.TemplateServiceName + "/",
+	"/" + rezifyv1connect.WorkflowServiceName + "/",
 }
 
 // procedureScopes is the scope each procedure needs. A procedure missing here is denied
@@ -53,6 +54,10 @@ var procedureScopes = map[string]string{
 	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:   auth.ScopeSubscribersWrite,
 	rezifyv1connect.NotificationServiceSendNotificationProcedure: auth.ScopeSend,
 	rezifyv1connect.NotificationServiceGetNotificationProcedure:  auth.ScopeSend,
+	rezifyv1connect.TemplateServiceSaveTemplateProcedure:         auth.ScopeTemplatesWrite,
+	rezifyv1connect.TemplateServiceGetTemplateProcedure:          auth.ScopeTemplatesWrite,
+	rezifyv1connect.WorkflowServiceSaveWorkflowProcedure:         auth.ScopeTemplatesWrite,
+	rezifyv1connect.WorkflowServiceGetWorkflowProcedure:          auth.ScopeTemplatesWrite,
 }
 
 // ScopeFor reports the scope a procedure requires.
@@ -119,6 +124,9 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	server := connect.NewServer(authenticate(a, log, lim))
 	rezifyv1connect.RegisterSubscriberServiceHandler(server, subs)
 	rezifyv1connect.RegisterNotificationServiceHandler(server, &notifications{st: st, q: o.Queue, log: log})
+	tpl := &templates{st: st, log: log}
+	rezifyv1connect.RegisterTemplateServiceHandler(server, tpl)
+	rezifyv1connect.RegisterWorkflowServiceHandler(server, tpl)
 	serverAPI, err := protocols(server)
 	if err != nil {
 		return nil, err

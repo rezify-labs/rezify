@@ -3,6 +3,7 @@ syntax = "proto3";
 package rezify.v1;
 
 import "google/api/annotations.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1";
@@ -77,6 +78,11 @@ message SendNotificationRequest {
   // Optional. A second request with the same key in the same environment, within at
   // least 24 hours, returns the first notification instead of sending again.
   string idempotency_key = 5;
+  // Instead of content: a workflow's key. The workflow gives the category, the lane
+  // (lane must then be unset or the same) and the template, rendered with payload.
+  string workflow = 6;
+  // The values the workflow's template reads, a JSON object of at most 16 KB.
+  google.protobuf.Struct payload = 7;
 }
 
 message SendNotificationResponse {
