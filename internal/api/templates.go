@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -13,12 +14,16 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/rezify-labs/rezify/internal/auth"
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 	"github.com/rezify-labs/rezify/internal/template"
 )
+
+var errCriticalTemplate = connect.NewError(connect.CodePermissionDenied,
+	"a critical workflow sends this template: saving it needs the "+auth.ScopeWorkflowsCritical+" scope")
 
 // keyRE is the form of template, workflow and category keys (migration 00017).
 var keyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -82,11 +87,23 @@ func (t *templates) SaveTemplate(ctx context.Context, req *rezifyv1.SaveTemplate
 	}
 	body, _ := json.Marshal(c)
 	who, _ := ctx.Value(ctxKey{}).(caller)
+	mayCritical := slices.Contains(who.principal.Scopes, auth.ScopeWorkflowsCritical)
 	var version int32
 	for try := 0; ; try++ {
 		err = t.st.InEnv(ctx, env, func(q *db.Queries) error {
 			if err := q.LockTemplateKey(ctx, db.LockTemplateKeyParams{Env: env.String(), Key: req.GetKey()}); err != nil {
 				return err
+			}
+			// A critical workflow ignores preferences: what it sends is decided only by a
+			// key that may manage critical workflows.
+			if !mayCritical {
+				used, err := q.CriticalWorkflowUsesTemplate(ctx, db.CriticalWorkflowUsesTemplateParams{EnvID: env, TemplateKey: req.GetKey()})
+				if err != nil {
+					return err
+				}
+				if used {
+					return errCriticalTemplate
+				}
 			}
 			var err error
 			version, err = q.InsertTemplateVersion(ctx, db.InsertTemplateVersionParams{
@@ -103,6 +120,9 @@ func (t *templates) SaveTemplate(ctx context.Context, req *rezifyv1.SaveTemplate
 			continue
 		}
 		break
+	}
+	if errors.Is(err, errCriticalTemplate) {
+		return nil, errCriticalTemplate
 	}
 	if err != nil {
 		return nil, t.dbError("save template", err)
@@ -165,17 +185,36 @@ func (t *templates) SaveWorkflow(ctx context.Context, req *rezifyv1.SaveWorkflow
 	if w.GetCritical() && lane != "transactional" {
 		return nil, invalid("a critical workflow must be transactional")
 	}
+	who, _ := ctx.Value(ctxKey{}).(caller)
+	mayCritical := slices.Contains(who.principal.Scopes, auth.ScopeWorkflowsCritical)
+	errCritical := connect.NewError(connect.CodePermissionDenied, "critical workflows need the "+auth.ScopeWorkflowsCritical+" scope")
+	if w.GetCritical() && !mayCritical {
+		return nil, errCritical
+	}
 	err = t.st.InEnv(ctx, env, func(q *db.Queries) error {
+		// The template's lock orders this save against saves of the template, which check
+		// whether a critical workflow sends it (SaveTemplate).
+		if err := q.LockTemplateKey(ctx, db.LockTemplateKeyParams{Env: env.String(), Key: w.GetTemplateKey()}); err != nil {
+			return err
+		}
+		// A critical workflow is changed only with the scope, decided by the upsert
+		// itself: otherwise a key that edits copy could point it at another template and
+		// keep it past preferences, or race a critical save and clear it.
 		if _, err := q.UpsertWorkflow(ctx, db.UpsertWorkflowParams{
 			ID: uuid.Must(uuid.NewV7()), EnvID: env, Key: req.GetKey(), Category: w.GetCategory(), Lane: lane,
-			Critical: w.GetCritical(), TemplateKey: w.GetTemplateKey(),
-		}); err != nil {
+			Critical: w.GetCritical(), TemplateKey: w.GetTemplateKey(), MayCritical: mayCritical,
+		}); errors.Is(err, pgx.ErrNoRows) {
+			return errCritical
+		} else if err != nil {
 			return err
 		}
 		return auditAs(ctx, q, env, "workflow.saved", "workflow:"+req.GetKey(), map[string]any{
 			"category": w.GetCategory(), "lane": lane, "critical": w.GetCritical(), "template": w.GetTemplateKey(),
 		})
 	})
+	if errors.Is(err, errCritical) {
+		return nil, errCritical
+	}
 	if err != nil {
 		return nil, t.dbError("save workflow", err)
 	}

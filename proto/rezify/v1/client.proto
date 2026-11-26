@@ -39,6 +39,19 @@ service ClientService {
       body: "*"
     };
   }
+
+  // SetPreferences changes the verified subscriber's opt-outs, as the server API does.
+  // An anonymous caller is refused: preferences belong to a known subscriber.
+  rpc SetPreferences(ClientServiceSetPreferencesRequest) returns (ClientServiceSetPreferencesResponse) {
+    option (google.api.http) = {
+      put: "/v1/client/preferences"
+      body: "*"
+    };
+  }
+
+  rpc GetPreferences(ClientServiceGetPreferencesRequest) returns (ClientServiceGetPreferencesResponse) {
+    option (google.api.http) = {get: "/v1/client/preferences"};
+  }
 }
 
 message ClientServiceRegisterDeviceRequest {
@@ -61,3 +74,15 @@ message ClientServiceDeactivateDeviceRequest {
 }
 
 message ClientServiceDeactivateDeviceResponse {}
+
+message ClientServiceSetPreferencesRequest {
+  repeated Preference preferences = 1;
+}
+
+message ClientServiceSetPreferencesResponse {}
+
+message ClientServiceGetPreferencesRequest {}
+
+message ClientServiceGetPreferencesResponse {
+  repeated Preference preferences = 1;
+}

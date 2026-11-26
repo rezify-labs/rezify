@@ -365,6 +365,8 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 			out.Deliveries.Invalid = c.N
 		case "failed":
 			out.Deliveries.Failed = c.N
+		case "skipped":
+			out.Deliveries.Skipped = c.N
 		}
 	}
 	return &rezifyv1.GetNotificationResponse{Notification: out}, nil

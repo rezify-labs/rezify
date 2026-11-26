@@ -76,6 +76,12 @@ components:
             $ref: '#/components/schemas/google.protobuf.Any'
           description: A list of messages that carry the error details.
       description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.Channel:
+      type: string
+      title: Channel
+      enum:
+        - CHANNEL_UNSPECIFIED
+        - CHANNEL_PUSH
     rezify.v1.DeactivateDeviceRequest:
       type: object
       properties:
@@ -121,6 +127,28 @@ components:
           $ref: '#/components/schemas/google.protobuf.Timestamp'
       title: Device
       additionalProperties: false
+    rezify.v1.GetPreferencesRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        externalId:
+          type: string
+          title: external_id
+      title: GetPreferencesRequest
+      additionalProperties: false
+    rezify.v1.GetPreferencesResponse:
+      type: object
+      properties:
+        preferences:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Preference'
+          title: preferences
+          description: Only the categories that were set; any other category is enabled.
+      title: GetPreferencesResponse
+      additionalProperties: false
     rezify.v1.GetSubscriberRequest:
       type: object
       properties:
@@ -148,6 +176,21 @@ components:
         - PLATFORM_ANDROID
         - PLATFORM_IOS
         - PLATFORM_WEB
+    rezify.v1.Preference:
+      type: object
+      properties:
+        category:
+          type: string
+          title: category
+          description: A workflow's category, such as "marketing".
+        channel:
+          title: channel
+          $ref: '#/components/schemas/rezify.v1.Channel'
+        enabled:
+          type: boolean
+          title: enabled
+      title: Preference
+      additionalProperties: false
     rezify.v1.Provider:
       type: string
       title: Provider
@@ -204,6 +247,26 @@ components:
           title: device
           $ref: '#/components/schemas/rezify.v1.Device'
       title: RegisterDeviceResponse
+      additionalProperties: false
+    rezify.v1.SetPreferencesRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        externalId:
+          type: string
+          title: external_id
+        preferences:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Preference'
+          title: preferences
+      title: SetPreferencesRequest
+      additionalProperties: false
+    rezify.v1.SetPreferencesResponse:
+      type: object
+      title: SetPreferencesResponse
       additionalProperties: false
     rezify.v1.Subscriber:
       type: object
@@ -456,6 +519,86 @@ paths:
               schema:
                 title: subscriber
                 $ref: '#/components/schemas/rezify.v1.Subscriber'
+  /v1/environments/{environmentId}/subscribers/{externalId}/preferences:
+    get:
+      tags:
+        - rezify.v1.SubscriberService
+      summary: GetPreferences
+      operationId: rezify.v1.SubscriberService.GetPreferences
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: externalId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: external_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.GetPreferencesResponse'
+    put:
+      tags:
+        - rezify.v1.SubscriberService
+      summary: SetPreferences
+      description: |-
+        SetPreferences changes a subscriber's opt-outs: up to 50 categories per call, at
+         most 500 stored. A category not set is enabled. Critical workflows ignore them.
+      operationId: rezify.v1.SubscriberService.SetPreferences
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: externalId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: external_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                preferences:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/rezify.v1.Preference'
+                  title: preferences
+              title: SetPreferencesRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.SetPreferencesResponse'
 tags:
   - name: rezify.v1.SubscriberService
     description: |-

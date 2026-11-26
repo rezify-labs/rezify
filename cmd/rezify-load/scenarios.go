@@ -90,6 +90,18 @@ func (e *env) broadcast(ctx context.Context) error {
 	if err := e.super.QueryRow(ctx, `SELECT count(DISTINCT device_id) FROM deliveries WHERE env_id = $1 AND notification_id = $2 AND status = 'sent'`, e.envID, id).Scan(&distinct); err != nil {
 		return err
 	}
+	var opted int64
+	if e.o.optedOut > 0 {
+		if err := e.super.QueryRow(ctx, `SELECT count(*) FROM preferences WHERE env_id = $1 AND NOT enabled`, e.envID).Scan(&opted); err != nil {
+			return err
+		}
+		return errors.Join(
+			e.check(final["skipped"] == opted, "skipped %d phones, the %d that opted out", final["skipped"], opted),
+			e.check(final["sent"]+opted == int64(e.o.phones), "sent %d + skipped %d = %d phones", final["sent"], opted, e.o.phones),
+			e.check(final["failed"] == 0 && final["invalid"] == 0, "nothing failed or invalid (%d, %d)", final["failed"], final["invalid"]),
+			e.check(e.fakes.Accepted() == final["sent"], "the fakes accepted %d: no message lost, sent twice or sent to an opted-out phone", e.fakes.Accepted()),
+		)
+	}
 	return errors.Join(
 		e.check(final["sent"] == int64(e.o.phones), "sent %d of %d phones", final["sent"], e.o.phones),
 		e.check(distinct == int64(e.o.phones), "%d distinct devices sent to", distinct),
@@ -144,7 +156,7 @@ func (e *env) waitFinal(ctx context.Context, id uuid.UUID, want int64) (map[stri
 		if err != nil {
 			return nil, err
 		}
-		done := c["sent"] + c["failed"] + c["invalid"]
+		done := c["sent"] + c["failed"] + c["invalid"] + c["skipped"]
 		if done >= want {
 			return c, nil
 		}

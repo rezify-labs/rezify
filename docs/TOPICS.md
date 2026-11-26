@@ -54,7 +54,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - Invalid tokens are deactivated; retryable devices are sent again as new jobs, up to 5 sends.
   - Outcomes go to `deliveries` in one statement per job.
   - Guide: `docs/operations/providers.md`.
-  - **Not yet (📋):** preferences, quiet hours and frequency caps. They key on a notification's category, which arrives with workflows (Phase 2), so they are built with workflows.
+  - **Preferences** ✅ (2.1b): a workflow's notification skips subscribers who opted out of its category; each such phone is recorded `skipped` / `preference`. One query per batch (`ListOptedOut`, partial index `preferences_opted_out`). Critical workflows and inline content (no category) are not filtered. A batch delivered twice records its skipped phones twice, so `skipped` can over-report after a redelivery. Migrating 00018 down leaves `skipped` rows behind its narrower check (NOT VALID): delete them before validating.
+  - **Not yet (📋):** quiet hours and frequency caps (2.1c, 2.1d).
 - **Database pool:** up to 32 connections per process (pgx's default was 8 here and starved the load tests), unless `REZIFY_DATABASE_URL` sets `pool_max_conns`. Keep processes × 32 under PostgreSQL's `max_connections` (100 by default), or put PgBouncer in transaction mode in front. Guide: `docs/operations/database-roles.md`.
 - **Provider jobs:** 64 at once per provider per process, a transactional job being one device; sends are bounded per provider across jobs (256). Devices a job could not start before its deadline keep their attempt (up to 10 deferrals).
 - **Planner backpressure** also pauses while the provider queues together hold 20,000 jobs.
@@ -168,7 +169,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 ### 2.2 Authentication and scopes ✅
 - **Header:** `Authorization: Bearer rzf_live_…|rzf_test_…`. The scheme is case-insensitive; a bare key is not accepted.
 - **Live and test keys:** `rzf_live_` keys work only on production environments, and `rzf_test_` keys only on development ones.
-- **Scopes:** `notifications:send`, `subscribers:write`, `subscribers:read`, `templates:write`, `analytics:read`.
+- **Scopes:** `notifications:send`, `subscribers:write`, `subscribers:read`, `templates:write`, `analytics:read`, `workflows:critical` (saves critical workflows, or changes one; 2.8).
 - **Deny by default:** every method must declare a scope.
 - **Code:** `internal/auth`, `internal/api/api.go` (`procedureScopes`, `environment()`).
 
@@ -182,7 +183,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - A web push token is the browser's subscription JSON. Its endpoint must be https on a known push service, and it is stored in one canonical form (both APIs).
 - **Deactivate a device:** `POST …/devices:deactivate`.
 - **Limits:** 1 MiB body, 15 s per call. NUL bytes are rejected.
-- Code: `internal/api/subscribers.go`.
+- **Preferences:** `PUT/GET /v1/environments/{env}/subscribers/{external_id}/preferences` (`subscribers:write` / `subscribers:read`): up to 50 `{category, channel, enabled}` per call, at most 500 stored per subscriber; a category not set is enabled; only the `push` channel exists. Unknown subscribers get 404 without the id. Table `preferences` (migration 00018), forced RLS.
+- Code: `internal/api/subscribers.go`, `internal/api/preferences.go`.
 
 ### 2.4 Client SDK access ✅
 - **API:** `ClientService` (`POST /v1/client/devices`, `…/devices:deactivate`, or gRPC/Connect `rezify.v1.ClientService`).
@@ -198,6 +200,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - the logout flow (deactivate as the user, then register anonymously);
   - examples in each language;
   - the generated OpenAPI is `openapi/gen/rezify/v1/client.openapi.yaml`, with its own base (`openapi/base-client.yaml`, `buf.gen.client.yaml`).
+- **Preferences:** `PUT/GET /v1/client/preferences` (or `rezify.v1.ClientService/SetPreferences`, `GetPreferences`) for a verified subscriber only; anonymous callers get 403. A verified subscriber the backend has not created yet is created, as `RegisterDevice` does.
 - **Not yet (📋):** JWT/JWKS verification and per-environment CORS origins.
 - **Guide:** `docs/operations/identity-verification.md`.
 - **Code:** `internal/api/client.go`, `internal/idv`, `proto/rezify/v1/client.proto`, migration 00006.
@@ -227,7 +230,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - **Retention** ✅: the scheduler drops whole months older than 13 (besides the current one) every hour, through `rezify_drop_old_notification_partitions` (migration 00015, owner-run, callable by the runtime role, never fewer than 2 months). Deliveries are kept 30 days the same way. Neither is an environment variable yet.
 - **Code:** `internal/api/notifications.go`, `internal/pipeline`, `internal/scheduler`, migration 00007, `proto/rezify/v1/notifications.proto`.
 - **Statuses:** broadcasts `ACCEPTED` → `PLANNING` → `PLANNED`, or `FAILED` (an unreadable audience, or unplanned for 7 days); lists are `PLANNED` from the start.
-- **Delivery outcomes:** `GetNotification` returns `deliveries {sent, invalid, failed}`, counted from the `deliveries` rows (1.7a).
+- **Delivery outcomes:** `GetNotification` returns `deliveries {sent, invalid, failed, skipped}`, counted from the `deliveries` rows (1.7a; `skipped` from 2.1b).
 - **Providers:**
   - FCM ✅;
   - APNs ✅ (1.7c, `set-credential ENV apns FILE`);
@@ -249,7 +252,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Tags:** `{{name}}` and `{{payload.a.b}}` read the send's payload; `{{subscriber.attr}}` and `{{subscriber.external_id}}` the subscriber; `{{#x}}…{{/x}}` shows a part when x is true or repeats it for each item of a list; `{{^x}}…{{/x}}` when x is empty; `{{! comment }}`; filters `| upper`, `| lower`, `| default "text"`. No escaping (push is text). Values are data: a value that looks like a tag is printed, never rendered.
 - **Limits:** 8 KB of source per field, 8 nested sections, 100 items per list. Work is counted in steps (a node, a section item, 64 bytes a filter changes): 20,000 for a whole message, 100,000 for every locale of a notification rendered at accept time. The rendered message must fit the 3.5 KB variant limit and keep an https image.
 - **Numbers** in the payload pass through JSON doubles: integers above 2^53 lose precision. Send large ids as strings.
-- **Workflows:** a key, a `category` (what 2.1b–d's preferences, caps and quiet hours key on), a lane, `critical` (must be transactional) and a template key. One push step for now.
+- **Workflows:** a key, a `category` (what 2.1b–d's preferences, caps and quiet hours key on), a lane, `critical` (must be transactional, ignores preferences; saving one, changing a workflow that is critical, or saving a template a critical workflow sends needs `workflows:critical`) and a template key. One push step for now.
 - **Sending:** `SendNotification` with `workflow` and `payload` (a JSON object, at most 16 KB) instead of `content`. The lane is the workflow's (a different `lane` is refused; a key limited to the other lane gets 403). The workflow and the template's latest version are copied into the notification when it is accepted, so later edits never change it; the stored content names the workflow, category and template version.
 - **Where it renders:** a template without `{{subscriber.…}}` is rendered in the API, once per locale, and stored as plain content: a broadcast costs what inline content costs. One with subscriber tags is stored as source with the payload, and each provider job reads its subscribers in one query and renders each one; a subscriber whose message does not render is recorded `failed` / `bad_request`, not sent and not handed on to the phone's other identities, and the job logs one warning with the workflow and template version. Rendering happens before a send slot is taken, and a subscriber's phones share one render. `GetTemplate` reports `usesSubscriber`.
 - **Idempotency:** a retry with the same key returns the first notification before the workflow is read, so later template or workflow edits cannot turn a retry into an error.

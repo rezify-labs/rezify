@@ -40,9 +40,12 @@ const (
 	ScopeSubscribersRead  = "subscribers:read"
 	ScopeTemplatesWrite   = "templates:write"
 	ScopeAnalyticsRead    = "analytics:read"
+	// ScopeWorkflowsCritical saves critical workflows, which ignore subscribers'
+	// preferences: kept apart from templates:write so a key that edits copy cannot.
+	ScopeWorkflowsCritical = "workflows:critical"
 )
 
-var knownScopes = []string{ScopeSend, ScopeSubscribersWrite, ScopeSubscribersRead, ScopeTemplatesWrite, ScopeAnalyticsRead}
+var knownScopes = []string{ScopeSend, ScopeSubscribersWrite, ScopeSubscribersRead, ScopeTemplatesWrite, ScopeAnalyticsRead, ScopeWorkflowsCritical}
 
 // ErrUnauthenticated is the only error a caller sees for a bad key. Unknown, revoked,
 // expired and malformed keys are indistinguishable from outside.

@@ -13,6 +13,40 @@ import (
 	"github.com/google/uuid"
 )
 
+const countPreferences = `-- name: CountPreferences :one
+SELECT count(*) FROM preferences WHERE env_id = $1::uuid AND subscriber_id = $2::uuid
+`
+
+type CountPreferencesParams struct {
+	EnvID        uuid.UUID
+	SubscriberID uuid.UUID
+}
+
+func (q *Queries) CountPreferences(ctx context.Context, arg CountPreferencesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPreferences, arg.EnvID, arg.SubscriberID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const criticalWorkflowUsesTemplate = `-- name: CriticalWorkflowUsesTemplate :one
+SELECT EXISTS (SELECT 1 FROM workflows WHERE env_id = $1::uuid AND template_key = $2::text AND critical)
+`
+
+type CriticalWorkflowUsesTemplateParams struct {
+	EnvID       uuid.UUID
+	TemplateKey string
+}
+
+// Whether a critical workflow sends this template: then only a key that may manage
+// critical workflows may save a new version of it.
+func (q *Queries) CriticalWorkflowUsesTemplate(ctx context.Context, arg CriticalWorkflowUsesTemplateParams) (bool, error) {
+	row := q.db.QueryRow(ctx, criticalWorkflowUsesTemplate, arg.EnvID, arg.TemplateKey)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getTemplateVersion = `-- name: GetTemplateVersion :one
 SELECT id, key, version, content, uses_subscriber, created_at FROM templates
 WHERE env_id = $1::uuid AND key = $2::text AND ($3::integer = 0 OR version = $3::integer)
@@ -145,6 +179,83 @@ func (q *Queries) InsertTemplateVersion(ctx context.Context, arg InsertTemplateV
 	return version, err
 }
 
+const listOptedOut = `-- name: ListOptedOut :many
+SELECT subscriber_id FROM preferences
+WHERE env_id = $1::uuid AND category = $2::text AND channel = 'push' AND NOT enabled
+  AND subscriber_id = ANY($3::uuid[])
+`
+
+type ListOptedOutParams struct {
+	EnvID         uuid.UUID
+	Category      string
+	SubscriberIds []uuid.UUID
+}
+
+// Which of a batch's subscribers (at most 1,000) opted out of a category's push.
+func (q *Queries) ListOptedOut(ctx context.Context, arg ListOptedOutParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listOptedOut, arg.EnvID, arg.Category, arg.SubscriberIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var subscriber_id uuid.UUID
+		if err := rows.Scan(&subscriber_id); err != nil {
+			return nil, err
+		}
+		items = append(items, subscriber_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPreferences = `-- name: ListPreferences :many
+SELECT category, channel, enabled, updated_at FROM preferences
+WHERE env_id = $1::uuid AND subscriber_id = $2::uuid ORDER BY category, channel LIMIT 1000
+`
+
+type ListPreferencesParams struct {
+	EnvID        uuid.UUID
+	SubscriberID uuid.UUID
+}
+
+type ListPreferencesRow struct {
+	Category  string
+	Channel   string
+	Enabled   bool
+	UpdatedAt time.Time
+}
+
+// A subscriber's stored preferences; bounded by the per-call limit times how often a
+// subscriber is changed, so capped here as well.
+func (q *Queries) ListPreferences(ctx context.Context, arg ListPreferencesParams) ([]ListPreferencesRow, error) {
+	rows, err := q.db.Query(ctx, listPreferences, arg.EnvID, arg.SubscriberID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPreferencesRow
+	for rows.Next() {
+		var i ListPreferencesRow
+		if err := rows.Scan(
+			&i.Category,
+			&i.Channel,
+			&i.Enabled,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubscribersForRender = `-- name: ListSubscribersForRender :many
 SELECT id, external_id, attributes FROM subscribers WHERE env_id = $1::uuid AND id = ANY($2::uuid[])
 `
@@ -181,6 +292,21 @@ func (q *Queries) ListSubscribersForRender(ctx context.Context, arg ListSubscrib
 	return items, nil
 }
 
+const lockSubscriberPreferences = `-- name: LockSubscriberPreferences :exec
+SELECT id FROM subscribers WHERE env_id = $1::uuid AND id = $2::uuid FOR UPDATE
+`
+
+type LockSubscriberPreferencesParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+// Serialises preference writes for one subscriber, so the stored limit holds.
+func (q *Queries) LockSubscriberPreferences(ctx context.Context, arg LockSubscriberPreferencesParams) error {
+	_, err := q.db.Exec(ctx, lockSubscriberPreferences, arg.EnvID, arg.ID)
+	return err
+}
+
 const lockTemplateKey = `-- name: LockTemplateKey :exec
 
 SELECT pg_advisory_xact_lock(hashtextextended($1::text || '/' || $2::text, 7))
@@ -199,11 +325,38 @@ func (q *Queries) LockTemplateKey(ctx context.Context, arg LockTemplateKeyParams
 	return err
 }
 
+const upsertPreferences = `-- name: UpsertPreferences :exec
+INSERT INTO preferences (env_id, subscriber_id, category, channel, enabled)
+SELECT $1::uuid, $2::uuid, unnest($3::text[]), unnest($4::text[]), unnest($5::boolean[])
+ON CONFLICT (env_id, subscriber_id, category, channel) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()
+`
+
+type UpsertPreferencesParams struct {
+	EnvID        uuid.UUID
+	SubscriberID uuid.UUID
+	Categories   []string
+	Channels     []string
+	Enabled      []bool
+}
+
+// One statement for every preference a call sets.
+func (q *Queries) UpsertPreferences(ctx context.Context, arg UpsertPreferencesParams) error {
+	_, err := q.db.Exec(ctx, upsertPreferences,
+		arg.EnvID,
+		arg.SubscriberID,
+		arg.Categories,
+		arg.Channels,
+		arg.Enabled,
+	)
+	return err
+}
+
 const upsertWorkflow = `-- name: UpsertWorkflow :one
 INSERT INTO workflows (id, env_id, key, category, lane, critical, template_key)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::boolean, $7::text)
 ON CONFLICT (env_id, key) DO UPDATE SET category = EXCLUDED.category, lane = EXCLUDED.lane,
     critical = EXCLUDED.critical, template_key = EXCLUDED.template_key, updated_at = now()
+WHERE NOT workflows.critical OR $8::boolean
 RETURNING id, env_id, key, category, lane, critical, template_key, created_at, updated_at
 `
 
@@ -215,8 +368,12 @@ type UpsertWorkflowParams struct {
 	Lane        string
 	Critical    bool
 	TemplateKey string
+	MayCritical bool
 }
 
+// A workflow that is critical is changed only when may_critical: decided in this one
+// statement, so a save without the scope cannot race a critical save and clear it. No
+// row comes back when it is refused.
 func (q *Queries) UpsertWorkflow(ctx context.Context, arg UpsertWorkflowParams) (Workflow, error) {
 	row := q.db.QueryRow(ctx, upsertWorkflow,
 		arg.ID,
@@ -226,6 +383,7 @@ func (q *Queries) UpsertWorkflow(ctx context.Context, arg UpsertWorkflowParams) 
 		arg.Lane,
 		arg.Critical,
 		arg.TemplateKey,
+		arg.MayCritical,
 	)
 	var i Workflow
 	err := row.Scan(

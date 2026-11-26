@@ -734,6 +734,7 @@ type DeliveryCounts struct {
 	Sent          int64                  `protobuf:"varint,1,opt,name=sent,proto3" json:"sent,omitempty"`       // accepted by the provider
 	Invalid       int64                  `protobuf:"varint,2,opt,name=invalid,proto3" json:"invalid,omitempty"` // the token was gone; the device is deactivated
 	Failed        int64                  `protobuf:"varint,3,opt,name=failed,proto3" json:"failed,omitempty"`   // refused, no credential, or retries ran out
+	Skipped       int64                  `protobuf:"varint,4,opt,name=skipped,proto3" json:"skipped,omitempty"` // not sent on purpose: the subscriber opted out of the category
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -789,6 +790,13 @@ func (x *DeliveryCounts) GetFailed() int64 {
 	return 0
 }
 
+func (x *DeliveryCounts) GetSkipped() int64 {
+	if x != nil {
+		return x.Skipped
+	}
+	return 0
+}
+
 var File_rezify_v1_notifications_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_notifications_proto_rawDesc = "" +
@@ -840,11 +848,12 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"deliveries\x18\x05 \x01(\v2\x19.rezify.v1.DeliveryCountsR\n" +
-	"deliveries\"V\n" +
+	"deliveries\"p\n" +
 	"\x0eDeliveryCounts\x12\x12\n" +
 	"\x04sent\x18\x01 \x01(\x03R\x04sent\x12\x18\n" +
 	"\ainvalid\x18\x02 \x01(\x03R\ainvalid\x12\x16\n" +
-	"\x06failed\x18\x03 \x01(\x03R\x06failed*C\n" +
+	"\x06failed\x18\x03 \x01(\x03R\x06failed\x12\x18\n" +
+	"\askipped\x18\x04 \x01(\x03R\askipped*C\n" +
 	"\x04Lane\x12\x14\n" +
 	"\x10LANE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12LANE_TRANSACTIONAL\x10\x01\x12\r\n" +

@@ -43,6 +43,19 @@ service SubscriberService {
       body: "*"
     };
   }
+
+  // SetPreferences changes a subscriber's opt-outs: up to 50 categories per call, at
+  // most 500 stored. A category not set is enabled. Critical workflows ignore them.
+  rpc SetPreferences(SetPreferencesRequest) returns (SetPreferencesResponse) {
+    option (google.api.http) = {
+      put: "/v1/environments/{environment_id}/subscribers/{external_id}/preferences"
+      body: "*"
+    };
+  }
+
+  rpc GetPreferences(GetPreferencesRequest) returns (GetPreferencesResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/subscribers/{external_id}/preferences"};
+  }
 }
 
 message Subscriber {
@@ -140,4 +153,34 @@ message DeactivateDeviceRequest {
 
 message DeactivateDeviceResponse {
   bool deactivated = 1;
+}
+
+enum Channel {
+  CHANNEL_UNSPECIFIED = 0; // push
+  CHANNEL_PUSH = 1;
+}
+
+message Preference {
+  // A workflow's category, such as "marketing".
+  string category = 1;
+  Channel channel = 2;
+  bool enabled = 3;
+}
+
+message SetPreferencesRequest {
+  string environment_id = 1;
+  string external_id = 2;
+  repeated Preference preferences = 3;
+}
+
+message SetPreferencesResponse {}
+
+message GetPreferencesRequest {
+  string environment_id = 1;
+  string external_id = 2;
+}
+
+message GetPreferencesResponse {
+  // Only the categories that were set; any other category is enabled.
+  repeated Preference preferences = 1;
 }

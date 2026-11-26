@@ -45,6 +45,8 @@ var clientPrefixes = []string{"/v1/client/", "/" + rezifyv1connect.ClientService
 var clientProcedures = map[string]bool{
 	rezifyv1connect.ClientServiceRegisterDeviceProcedure:   true,
 	rezifyv1connect.ClientServiceDeactivateDeviceProcedure: true,
+	rezifyv1connect.ClientServiceSetPreferencesProcedure:   true,
+	rezifyv1connect.ClientServiceGetPreferencesProcedure:   true,
 }
 
 // IsClientProcedure reports whether a procedure belongs to the client SDK API.

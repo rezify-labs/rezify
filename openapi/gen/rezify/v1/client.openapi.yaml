@@ -46,6 +46,12 @@ components:
             $ref: '#/components/schemas/google.protobuf.Any'
           description: A list of messages that carry the error details.
       description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.Channel:
+      type: string
+      title: Channel
+      enum:
+        - CHANNEL_UNSPECIFIED
+        - CHANNEL_PUSH
     rezify.v1.ClientServiceDeactivateDeviceRequest:
       type: object
       properties:
@@ -60,6 +66,20 @@ components:
     rezify.v1.ClientServiceDeactivateDeviceResponse:
       type: object
       title: ClientServiceDeactivateDeviceResponse
+      additionalProperties: false
+    rezify.v1.ClientServiceGetPreferencesRequest:
+      type: object
+      title: ClientServiceGetPreferencesRequest
+      additionalProperties: false
+    rezify.v1.ClientServiceGetPreferencesResponse:
+      type: object
+      properties:
+        preferences:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Preference'
+          title: preferences
+      title: ClientServiceGetPreferencesResponse
       additionalProperties: false
     rezify.v1.ClientServiceRegisterDeviceRequest:
       type: object
@@ -92,6 +112,20 @@ components:
       type: object
       title: ClientServiceRegisterDeviceResponse
       additionalProperties: false
+    rezify.v1.ClientServiceSetPreferencesRequest:
+      type: object
+      properties:
+        preferences:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Preference'
+          title: preferences
+      title: ClientServiceSetPreferencesRequest
+      additionalProperties: false
+    rezify.v1.ClientServiceSetPreferencesResponse:
+      type: object
+      title: ClientServiceSetPreferencesResponse
+      additionalProperties: false
     rezify.v1.Platform:
       type: string
       title: Platform
@@ -100,6 +134,21 @@ components:
         - PLATFORM_ANDROID
         - PLATFORM_IOS
         - PLATFORM_WEB
+    rezify.v1.Preference:
+      type: object
+      properties:
+        category:
+          type: string
+          title: category
+          description: A workflow's category, such as "marketing".
+        channel:
+          title: channel
+          $ref: '#/components/schemas/rezify.v1.Channel'
+        enabled:
+          type: boolean
+          title: enabled
+      title: Preference
+      additionalProperties: false
     rezify.v1.Provider:
       type: string
       title: Provider
@@ -173,6 +222,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.ClientServiceDeactivateDeviceResponse'
+  /v1/client/preferences:
+    get:
+      tags:
+        - rezify.v1.ClientService
+      summary: GetPreferences
+      operationId: rezify.v1.ClientService.GetPreferences
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ClientServiceGetPreferencesResponse'
+    put:
+      tags:
+        - rezify.v1.ClientService
+      summary: SetPreferences
+      description: |-
+        SetPreferences changes the verified subscriber's opt-outs, as the server API does.
+         An anonymous caller is refused: preferences belong to a known subscriber.
+      operationId: rezify.v1.ClientService.SetPreferences
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.ClientServiceSetPreferencesRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ClientServiceSetPreferencesResponse'
 tags:
   - name: rezify.v1.ClientService
     description: |-

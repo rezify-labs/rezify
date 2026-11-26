@@ -151,6 +151,11 @@ components:
           title: failed
           format: int64
           description: refused, no credential, or retries ran out
+        skipped:
+          type: string
+          title: skipped
+          format: int64
+          description: 'not sent on purpose: the subscriber opted out of the category'
       title: DeliveryCounts
       additionalProperties: false
     rezify.v1.GetNotificationRequest:
