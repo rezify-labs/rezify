@@ -301,6 +301,42 @@ func TestMaintainDropsOldNotificationMonths(t *testing.T) {
 	}
 }
 
+func TestMaintainDeletesExpiredSessions(t *testing.T) {
+	st := storetest.Get(t)
+	ctx := context.Background()
+	owner, err := pgx.Connect(ctx, storetest.OwnerURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close(ctx) }()
+	member := uuid.Must(uuid.NewV7())
+	if _, err := owner.Exec(ctx, `INSERT INTO members (id, email, password_hash) VALUES ($1, $2, repeat('x', 40))`, member, "s-"+member.String()+"@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	session := func(expires string) uuid.UUID {
+		id := uuid.Must(uuid.NewV7())
+		if _, err := owner.Exec(ctx, `INSERT INTO member_sessions (id, member_id, token_hash, csrf_hash, expires_at)
+			VALUES ($1::uuid, $2::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), sha256(convert_to($1::uuid::text || 'c', 'UTF8')), now() + $3::interval)`, id, member, expires); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	old, recent := session("-2 days"), session("-1 hour")
+	if err := Maintain(ctx, Options{Store: st, Log: quiet}); err != nil {
+		t.Fatal(err)
+	}
+	left := map[uuid.UUID]bool{}
+	rows, _ := owner.Query(ctx, `SELECT id FROM member_sessions WHERE member_id = $1`, member)
+	for rows.Next() {
+		var id uuid.UUID
+		_ = rows.Scan(&id)
+		left[id] = true
+	}
+	if left[old] || !left[recent] {
+		t.Fatalf("expired two days ago kept %v, an hour ago kept %v", left[old], left[recent])
+	}
+}
+
 func notificationStatus(t *testing.T, st *store.Store, env, id uuid.UUID) string {
 	t.Helper()
 	ctx := context.Background()

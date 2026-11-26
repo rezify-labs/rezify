@@ -40,7 +40,8 @@ const callTimeout = 15 * time.Second
 // Prefixes are the URL paths the API handler serves; the HTTP server routes them here.
 var Prefixes = []string{
 	"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/", "/" + rezifyv1connect.ClientServiceName + "/",
-	"/" + rezifyv1connect.NotificationServiceName + "/",
+	"/" + rezifyv1connect.NotificationServiceName + "/", "/" + rezifyv1connect.DashboardAuthServiceName + "/",
+	"/" + rezifyv1connect.MemberServiceName + "/",
 }
 
 // procedureScopes is the scope each procedure needs. A procedure missing here is denied
@@ -86,6 +87,14 @@ type Options struct {
 	// scheduler's outbox sweeper, which queues them within seconds.
 	Queue          queue.Driver
 	ClientCacheTTL time.Duration // how long environments are cached for client calls; 0 means 30s
+	// Dashboard limits. Failed sign-ins are charged per address and per account (the
+	// lowercased email) and checked before the password is hashed.
+	DashboardPerIP          ratelimit.Limit // dashboard calls per address
+	DashboardLoginFailures  ratelimit.Limit // failed sign-ins and TOTP codes per address
+	DashboardMemberFailures ratelimit.Limit // failed sign-ins and TOTP codes per account
+	// MemberKeys seals members' TOTP secrets. nil refuses TOTP enrolment, and a member
+	// who has TOTP cannot sign in.
+	MemberKeys *secrets.KeyRing
 	// PushServers lists the UnifiedPush push servers an admin has allowed, and false
 	// while the list is not known yet. nil allows none: UnifiedPush devices are refused.
 	PushServers func() ([]string, bool)
@@ -121,8 +130,25 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 		return nil, err
 	}
 	clientAPI = cors(clientAPI)
+	// Members get a third server: a session cookie never reaches a server or client
+	// method, and no key reaches a dashboard method.
+	dashServer := connect.NewServer(dashboardAuthenticate(st, lim, log))
+	dash := newDashboard(st, o.MemberKeys, lim, log)
+	rezifyv1connect.RegisterDashboardAuthServiceHandler(dashServer, dash)
+	rezifyv1connect.RegisterMemberServiceHandler(dashServer, dash)
+	dashAPI, err := protocols(dashServer)
+	if err != nil {
+		return nil, err
+	}
+	dashAPI = preflighted(dashAPI)
 
 	return o.Proxies.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range dashboardPrefixes {
+			if strings.HasPrefix(r.URL.Path, p) {
+				dashAPI.ServeHTTP(w, r)
+				return
+			}
+		}
 		for _, p := range clientPrefixes {
 			if strings.HasPrefix(r.URL.Path, p) {
 				clientAPI.ServeHTTP(w, r)

@@ -51,6 +51,9 @@ const adminUsage = `usage:
   rezify admin allow-push-server HOST[:PORT] [NOTE...]   (a UnifiedPush server you have reviewed; none allowed by default)
   rezify admin revoke-push-server HOST[:PORT]
   rezify admin list-push-servers
+  rezify admin create-owner EMAIL     (dashboard owner; the password is read from stdin)
+  rezify admin reset-password EMAIL   (password from stdin; ends the member's sessions)
+  rezify admin reset-totp EMAIL       (for a member who lost their authenticator)
 
 Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.ScopeSubscribersRead + ", " +
 	auth.ScopeTemplatesWrite + ", " + auth.ScopeAnalyticsRead
@@ -112,6 +115,8 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 			}
 		}
 		return nil
+	case (args[0] == "create-owner" || args[0] == "reset-password" || args[0] == "reset-totp") && len(args) == 2:
+		return memberAdmin(ctx, st, args[0], args[1], stdout)
 	case args[0] == "create-app" && len(args) == 2:
 		return createApp(ctx, st, args[1], stdout)
 	case args[0] == "create-service" && len(args) == 2:

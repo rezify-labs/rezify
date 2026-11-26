@@ -38,6 +38,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
 | `REZIFY_TEST_PROVIDER_URL` | unset | Load tests only: points FCM, HMS, Xiaomi, OPPO, vivo and Honor at fake providers. Loopback addresses only; `serve` warns while it is set |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
+| `REZIFY_RATE_LIMIT_DASHBOARD_PER_IP` / `_DASHBOARD_LOGIN_FAILURES` / `_DASHBOARD_MEMBER_FAILURES` | `20,200` / `0.1,10` / `0.02,5` | Dashboard calls per address; sign-in attempts and TOTP codes per address and per account (the names keep "failures" for the limits' purpose). See 2.7 |
 
 ### 1.2 Roles and process layout ✅ (api, planner, worker and scheduler ✅; realtime 📋)
 - **Command:** `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`).
@@ -90,7 +91,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   3. Run `rezify keys rotate`.
   4. Run it again and confirm it reports 0.
   5. Remove the old key.
-- **What `keys rotate` re-wraps:** provider credentials, the TLS cache, and identity verification secrets.
+- **What `keys rotate` re-wraps:** provider credentials, the TLS cache, identity verification secrets and members' TOTP secrets.
 - **Code:** `internal/secrets`, `internal/credentials` (`Rotate`), `internal/tlsserve/acme.go` (`DBCache.Rotate`), `internal/idv` (`Rewrap`), `internal/cli/keys.go`.
 - **Docs:** `docs/operations/database-roles.md#master-key-rotation`.
 
@@ -102,6 +103,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - `idv-secret ENV [GRACE]` issues an identity verification secret, shown once. The previous secret keeps working for the grace period. ✅
 - `idv-required ENV true|false` relaxes verification, for development environments only. ✅
 - `set-credential ENV fcm FILE` stores an FCM service account, sealed, and prints only its project and account. The other providers take the same command (2.5). ✅
+- `create-owner EMAIL` creates a dashboard owner; `reset-password EMAIL` and `reset-totp EMAIL` recover a member. Passwords are read from stdin, never from arguments, and both resets end the member's sessions. ✅ (2.7)
 - All of these are audited. Code: `internal/cli/admin.go`.
 
 ### 1.6 TLS ✅
@@ -244,6 +246,21 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 ### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋
 Design: spec section 4.1.
 
+### 2.7 Dashboard members, roles and sessions ✅ (Phase 1.9; the dashboard UI is Phase 2)
+- **API:** `DashboardAuthService` (Login, Logout, GetMe, ListSessions, RevokeSession, EnrollTotp, ConfirmTotp) and `MemberService` (CreateMember, ListMembers, SetRole, RemoveRole, DisableMember, SetRequireTotp), REST under `/v1/dashboard/...`. OpenAPI: `openapi/gen/rezify/v1/dashboard.openapi.yaml` (base `openapi/base-dashboard.yaml`, `buf.gen.dashboard.yaml`).
+- **Its own server and interceptor:** a session cookie never reaches a server or client method, and no key reaches a dashboard method.
+- **Roles:** an install-level `owner` flag, and per app `admin`, `editor` or `viewer`. Owners manage members and settings; an app's admins manage roles on that app. Editors and viewers have no member rights yet; their content rights arrive with templates and sends (Phase 2).
+- **Permissions:** `procedurePermissions` (anyone: Login; any session: Logout, GetMe, TOTP enrolment; member: sessions; app admin: roles; owner: the rest). Missing means denied; a test calls every procedure as every role.
+- **Passwords:** Argon2id, 64 MiB, 1 pass, 4 lanes, PHC strings. 12 to 1,024 bytes. An unknown email is hashed against a dummy, and every failure says "wrong email, password or code". At most 4 hashes run at once per process, so a login flood cannot exhaust memory.
+- **Sessions:** cookie `__Host-rezify_session` (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`), 30 minutes idle and 12 hours at most; only SHA-256 hashes stored. A CSRF token, returned at login, is required in `X-Rezify-CSRF` on every call. Members list and revoke their own sessions; disabling a member or resetting their password ends theirs. Sessions expired a day ago are deleted hourly.
+- **TOTP:** RFC 6238 (SHA-1, 30 s, 6 digits, one step either side), sealed with the master keys, each code accepted once. `SetRequireTotp` makes it mandatory: until a member enrols, only GetMe, Logout and enrolment work. Without `REZIFY_MASTER_KEYS`, enrolment is refused.
+- **Brute force:** every sign-in attempt and TOTP confirmation takes a token per address and per account before hashing (successful ones too, so concurrent guesses cannot all pass). Only a call with the CSRF token keeps a session alive. TOTP enrolment is trust-on-first-use. **To document:** anyone can slow sign-ins for a known email by failing them (the account limit); the address limit and the owner's `reset-password` are the remedies.
+- **Last owner:** the last active owner cannot be disabled (owners are locked while checking).
+- **Audit:** sign-ins (failed ones without the email), sign-outs, session revokes, member, role, TOTP and setting changes.
+- **Tables:** `members`, `member_roles`, `member_sessions`, `install_settings` (migration 00016), install-wide.
+- **Not yet (📋):** WebAuthn, OIDC SSO, email invitations and password reset (no email channel), members creating API keys.
+- **Guide:** `docs/operations/members.md`. **Code:** `internal/members`, `internal/api/dashboard.go`, `internal/cli/admin_members.go`, `proto/rezify/v1/dashboard.proto`.
+
 ## 3. Security model (for a security page and SECURITY.md)
 
 | Topic | Status | Where |
@@ -256,6 +273,7 @@ Design: spec section 4.1.
 | TLS policy, HSTS, refusal of plain HTTP on public addresses | ✅ | `internal/tlsserve` |
 | Rate limits (address, failed logins, key); spoof-resistant client addresses behind trusted proxies | ✅ | `internal/ratelimit`, `internal/clientip`, `docs/operations/rate-limits.md` |
 | Client SDK identity verification: sealed HMAC secrets with graceful rotation; separate servers for service and app keys; anonymous callers cannot take over devices | ✅ | `internal/idv`, `internal/api/client.go` |
+| Dashboard login: Argon2id with bounded parameters and concurrency, uniform failures, `__Host-` session cookies with CSRF tokens, single-use TOTP codes, per-role authorization test for every procedure | ✅ | `internal/members`, `internal/api/dashboard.go` |
 | Supply chain: SHA-pinned actions, 14-day cooldown (security fixes excepted), signed releases, SBOM, govulncheck | ✅ | `.github/`, `CONTRIBUTING.md` |
 | Independent security reviews and their findings | ✅ | each phase plan in `docs/plans/` |
 

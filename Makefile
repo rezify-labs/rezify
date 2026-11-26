@@ -46,6 +46,7 @@ proto-generate:
 	$(BUF) lint
 	$(BUF) generate
 	$(BUF) generate --template buf.gen.client.yaml --path proto/rezify/v1/client.proto
+	$(BUF) generate --template buf.gen.dashboard.yaml --path proto/rezify/v1/dashboard.proto
 
 proto-check: proto-generate
 	test -z "$$(git status --porcelain -- internal/gen openapi/gen)"

@@ -1,0 +1,732 @@
+openapi: 3.1.0
+info:
+  title: rezify.v1
+  version: 0.1.0
+  description: "API documentation for rezify.v1"
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: https://127.0.0.1:8080
+security:
+  - session: []
+    csrf: []
+components:
+  securitySchemes:
+    csrf:
+      type: apiKey
+      in: header
+      name: X-Rezify-CSRF
+      description: "The csrf_token Login returned."
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-rezify_session
+      description: "Set by Login. HttpOnly, Secure, SameSite=Lax; 30 minutes idle, 12 hours at most."
+  schemas:
+    google.protobuf.Any:
+      type: object
+      properties:
+        '@type':
+          type: string
+          description: A URL/resource name that uniquely identifies the type of the serialized message.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    google.rpc.Status:
+      type: object
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: The status code, which should be an enum value of google.rpc.Code.
+        message:
+          type: string
+          description: A developer-facing error message.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Any'
+          description: A list of messages that carry the error details.
+      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.AppRole:
+      type: object
+      properties:
+        appId:
+          type: string
+          title: app_id
+        role:
+          title: role
+          $ref: '#/components/schemas/rezify.v1.Role'
+      title: AppRole
+      additionalProperties: false
+    rezify.v1.ConfirmTotpRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          title: code
+      title: ConfirmTotpRequest
+      additionalProperties: false
+    rezify.v1.ConfirmTotpResponse:
+      type: object
+      title: ConfirmTotpResponse
+      additionalProperties: false
+    rezify.v1.CreateMemberRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          title: email
+        password:
+          type: string
+          title: password
+          description: At least 12 bytes. Never logged or stored.
+        owner:
+          type: boolean
+          title: owner
+      title: CreateMemberRequest
+      additionalProperties: false
+    rezify.v1.CreateMemberResponse:
+      type: object
+      properties:
+        memberId:
+          type: string
+          title: member_id
+      title: CreateMemberResponse
+      additionalProperties: false
+    rezify.v1.DisableMemberRequest:
+      type: object
+      properties:
+        memberId:
+          type: string
+          title: member_id
+      title: DisableMemberRequest
+      additionalProperties: false
+    rezify.v1.DisableMemberResponse:
+      type: object
+      title: DisableMemberResponse
+      additionalProperties: false
+    rezify.v1.EnrollTotpRequest:
+      type: object
+      title: EnrollTotpRequest
+      additionalProperties: false
+    rezify.v1.EnrollTotpResponse:
+      type: object
+      properties:
+        provisioningUri:
+          type: string
+          title: provisioning_uri
+          description: Shown once. Open it in an authenticator app, or render it as a QR code.
+      title: EnrollTotpResponse
+      additionalProperties: false
+    rezify.v1.GetMeRequest:
+      type: object
+      title: GetMeRequest
+      additionalProperties: false
+    rezify.v1.GetMeResponse:
+      type: object
+      properties:
+        memberId:
+          type: string
+          title: member_id
+        email:
+          type: string
+          title: email
+        owner:
+          type: boolean
+          title: owner
+        totpEnabled:
+          type: boolean
+          title: totp_enabled
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.AppRole'
+          title: roles
+      title: GetMeResponse
+      additionalProperties: false
+    rezify.v1.ListMembersRequest:
+      type: object
+      properties:
+        afterId:
+          type: string
+          title: after_id
+          description: Members after this id; empty for the first page.
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: 1 to 500; 0 means 100.
+      title: ListMembersRequest
+      additionalProperties: false
+    rezify.v1.ListMembersResponse:
+      type: object
+      properties:
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Member'
+          title: members
+        nextAfterId:
+          type: string
+          title: next_after_id
+          description: Pass as after_id for the next page; empty on the last page.
+      title: ListMembersResponse
+      additionalProperties: false
+    rezify.v1.ListSessionsRequest:
+      type: object
+      title: ListSessionsRequest
+      additionalProperties: false
+    rezify.v1.ListSessionsResponse:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Session'
+          title: sessions
+      title: ListSessionsResponse
+      additionalProperties: false
+    rezify.v1.LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          title: email
+        password:
+          type: string
+          title: password
+          description: Never logged or stored.
+        totpCode:
+          type: string
+          title: totp_code
+          description: Required when the member has TOTP enabled.
+      title: LoginRequest
+      additionalProperties: false
+    rezify.v1.LoginResponse:
+      type: object
+      properties:
+        csrfToken:
+          type: string
+          title: csrf_token
+          description: Send it back in the X-Rezify-CSRF header.
+        totpEnrollmentRequired:
+          type: boolean
+          title: totp_enrollment_required
+          description: |-
+            True while the install requires TOTP and this member has none: only TOTP
+             enrolment, GetMe and Logout are allowed until it is confirmed.
+      title: LoginResponse
+      additionalProperties: false
+    rezify.v1.LogoutRequest:
+      type: object
+      title: LogoutRequest
+      additionalProperties: false
+    rezify.v1.LogoutResponse:
+      type: object
+      title: LogoutResponse
+      additionalProperties: false
+    rezify.v1.Member:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        email:
+          type: string
+          title: email
+        owner:
+          type: boolean
+          title: owner
+        disabled:
+          type: boolean
+          title: disabled
+        totpEnabled:
+          type: boolean
+          title: totp_enabled
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        lastLoginAt:
+          title: last_login_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Member
+      additionalProperties: false
+    rezify.v1.RemoveRoleRequest:
+      type: object
+      properties:
+        appId:
+          type: string
+          title: app_id
+        memberId:
+          type: string
+          title: member_id
+      title: RemoveRoleRequest
+      additionalProperties: false
+    rezify.v1.RemoveRoleResponse:
+      type: object
+      title: RemoveRoleResponse
+      additionalProperties: false
+    rezify.v1.RevokeSessionRequest:
+      type: object
+      properties:
+        sessionId:
+          type: string
+          title: session_id
+      title: RevokeSessionRequest
+      additionalProperties: false
+    rezify.v1.RevokeSessionResponse:
+      type: object
+      title: RevokeSessionResponse
+      additionalProperties: false
+    rezify.v1.Role:
+      type: string
+      title: Role
+      enum:
+        - ROLE_UNSPECIFIED
+        - ROLE_ADMIN
+        - ROLE_EDITOR
+        - ROLE_VIEWER
+    rezify.v1.Session:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        ip:
+          type: string
+          title: ip
+        userAgent:
+          type: string
+          title: user_agent
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        lastSeenAt:
+          title: last_seen_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expiresAt:
+          title: expires_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        current:
+          type: boolean
+          title: current
+      title: Session
+      additionalProperties: false
+    rezify.v1.SetRequireTotpRequest:
+      type: object
+      properties:
+        requireTotp:
+          type: boolean
+          title: require_totp
+      title: SetRequireTotpRequest
+      additionalProperties: false
+    rezify.v1.SetRequireTotpResponse:
+      type: object
+      title: SetRequireTotpResponse
+      additionalProperties: false
+    rezify.v1.SetRoleRequest:
+      type: object
+      properties:
+        appId:
+          type: string
+          title: app_id
+        memberId:
+          type: string
+          title: member_id
+        role:
+          title: role
+          $ref: '#/components/schemas/rezify.v1.Role'
+      title: SetRoleRequest
+      additionalProperties: false
+    rezify.v1.SetRoleResponse:
+      type: object
+      title: SetRoleResponse
+      additionalProperties: false
+paths:
+  /v1/dashboard/apps/{appId}/members/{memberId}:
+    put:
+      tags:
+        - rezify.v1.MemberService
+      summary: SetRole
+      description: SetRole gives a member a role on an app (owner, or that app's admin).
+      operationId: rezify.v1.MemberService.SetRole
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: app_id
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: member_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  title: role
+                  $ref: '#/components/schemas/rezify.v1.Role'
+              title: SetRoleRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.SetRoleResponse'
+    delete:
+      tags:
+        - rezify.v1.MemberService
+      summary: RemoveRole
+      description: RemoveRole takes a member's role on an app away (owner, or that app's admin).
+      operationId: rezify.v1.MemberService.RemoveRole
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: app_id
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: member_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.RemoveRoleResponse'
+  /v1/dashboard/login:
+    post:
+      tags:
+        - rezify.v1.DashboardAuthService
+      summary: Login
+      description: Login checks the email, the password and, when the member has TOTP, its code.
+      operationId: rezify.v1.DashboardAuthService.Login
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.LoginRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.LoginResponse'
+  /v1/dashboard/logout:
+    post:
+      tags:
+        - rezify.v1.DashboardAuthService
+      summary: Logout
+      description: Logout revokes the calling session.
+      operationId: rezify.v1.DashboardAuthService.Logout
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.LogoutRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.LogoutResponse'
+  /v1/dashboard/me:
+    get:
+      tags:
+        - rezify.v1.DashboardAuthService
+      summary: GetMe
+      description: GetMe returns the signed-in member and their roles.
+      operationId: rezify.v1.DashboardAuthService.GetMe
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.GetMeResponse'
+  /v1/dashboard/members:
+    get:
+      tags:
+        - rezify.v1.MemberService
+      summary: ListMembers
+      description: ListMembers pages through members in id order (owner only).
+      operationId: rezify.v1.MemberService.ListMembers
+      parameters:
+        - name: afterId
+          in: query
+          description: Members after this id; empty for the first page.
+          schema:
+            type: string
+            title: after_id
+        - name: pageSize
+          in: query
+          description: 1 to 500; 0 means 100.
+          schema:
+            type: integer
+            title: page_size
+            format: int32
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListMembersResponse'
+    post:
+      tags:
+        - rezify.v1.MemberService
+      summary: CreateMember
+      description: CreateMember adds a member with a first password (owner only).
+      operationId: rezify.v1.MemberService.CreateMember
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.CreateMemberRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.CreateMemberResponse'
+  /v1/dashboard/members/{memberId}:disable:
+    post:
+      tags:
+        - rezify.v1.MemberService
+      summary: DisableMember
+      description: |-
+        DisableMember stops a member from signing in and ends their sessions (owner only).
+         The last active owner cannot be disabled.
+      operationId: rezify.v1.MemberService.DisableMember
+      parameters:
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: member_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.DisableMemberResponse'
+  /v1/dashboard/sessions:
+    get:
+      tags:
+        - rezify.v1.DashboardAuthService
+      summary: ListSessions
+      description: ListSessions returns the member's live sessions.
+      operationId: rezify.v1.DashboardAuthService.ListSessions
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListSessionsResponse'
+  /v1/dashboard/sessions/{sessionId}:revoke:
+    post:
+      tags:
+        - rezify.v1.DashboardAuthService
+      summary: RevokeSession
+      description: RevokeSession ends one of the member's own sessions.
+      operationId: rezify.v1.DashboardAuthService.RevokeSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: session_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.RevokeSessionResponse'
+  /v1/dashboard/settings/require-totp:
+    put:
+      tags:
+        - rezify.v1.MemberService
+      summary: SetRequireTotp
+      description: SetRequireTotp switches the install-wide TOTP requirement (owner only).
+      operationId: rezify.v1.MemberService.SetRequireTotp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.SetRequireTotpRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.SetRequireTotpResponse'
+  /v1/dashboard/totp:confirm:
+    post:
+      tags:
+        - rezify.v1.DashboardAuthService
+      summary: ConfirmTotp
+      description: ConfirmTotp enables TOTP with a first code from the enrolled secret.
+      operationId: rezify.v1.DashboardAuthService.ConfirmTotp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.ConfirmTotpRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ConfirmTotpResponse'
+  /v1/dashboard/totp:enroll:
+    post:
+      tags:
+        - rezify.v1.DashboardAuthService
+      summary: EnrollTotp
+      description: |-
+        EnrollTotp starts TOTP enrolment and returns the secret once, as an otpauth:// URI.
+         It is refused once TOTP is enabled.
+      operationId: rezify.v1.DashboardAuthService.EnrollTotp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.EnrollTotpRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.EnrollTotpResponse'
+tags:
+  - name: rezify.v1.DashboardAuthService
+    description: |-
+      DashboardAuthService signs members in and out of the dashboard. It takes no service
+       key. Login sets the session cookie (__Host-rezify_session, HttpOnly, Secure,
+       SameSite=Lax) and returns a CSRF token; every other call sends the cookie and the
+       token in the X-Rezify-CSRF header. Errors never reveal whether an email is a member.
+  - name: rezify.v1.MemberService
+    description: |-
+      MemberService manages members and their roles. Owners manage everyone; an app's
+       admins manage roles on that app only.

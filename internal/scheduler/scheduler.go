@@ -185,7 +185,8 @@ func sweepOnce(ctx context.Context, o Options) (int, bool, error) {
 }
 
 // Maintain keeps notification and delivery partitions ahead of time, drops those past
-// retention, and prunes idempotency keys older than the TTL.
+// retention, deletes dashboard sessions expired a day ago, and prunes idempotency keys
+// older than the TTL.
 func Maintain(ctx context.Context, o Options) error {
 	o.defaults()
 	// Each step in its own transaction: a step that times out on a lock (dropping a day
@@ -206,6 +207,10 @@ func Maintain(ctx context.Context, o Options) error {
 		}),
 		step(func(q *db.Queries) error {
 			_, err := q.DropOldNotificationPartitions(ctx, int32(o.NotificationMonths)) //nolint:gosec // months
+			return err
+		}),
+		step(func(q *db.Queries) error {
+			_, err := q.DeleteOldSessions(ctx) // at most 1,000 an hour; enough for dashboard sign-ins
 			return err
 		}),
 	}

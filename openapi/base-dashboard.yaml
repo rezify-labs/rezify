@@ -1,0 +1,30 @@
+# Base for the dashboard API document (buf.gen.dashboard.yaml). Keep in step with base.yaml.
+openapi: 3.1.0
+info:
+  title: Rezify API
+  version: 0.1.0
+  description: "Rezify dashboard API, called by the dashboard rather than backends. Sign in with `POST /v1/dashboard/login`, which sets the `__Host-rezify_session` cookie and returns a CSRF token; send the cookie and the token in `X-Rezify-CSRF` on every other call."
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: https://127.0.0.1:8080
+security:
+  - session: []
+    csrf: []
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-rezify_session
+      description: "Set by Login. HttpOnly, Secure, SameSite=Lax; 30 minutes idle, 12 hours at most."
+    csrf:
+      type: apiKey
+      in: header
+      name: X-Rezify-CSRF
+      description: "The csrf_token Login returned."

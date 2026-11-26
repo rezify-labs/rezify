@@ -11,6 +11,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/idv"
+	"github.com/rezify-labs/rezify/internal/members"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/tlsserve"
@@ -18,7 +19,7 @@ import (
 
 const keysUsage = `usage:
   rezify keys generate   Print a new random master key
-  rezify keys rotate     Re-wrap stored credentials under the current master key
+  rezify keys rotate     Re-wrap stored credentials, TLS cache, identity verification and TOTP secrets under the current master key
 
 Rotation: put the new key first, e.g. REZIFY_MASTER_KEYS="2:<new>,1:<old>", restart,
 run "rezify keys rotate", then remove the old key once it reports nothing left`
@@ -63,5 +64,9 @@ func rotateKeys(ctx context.Context, stdout io.Writer) error {
 	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d identity verification secret(s)\n", k); werr != nil {
 		return werr
 	}
-	return errors.Join(err, terr, ierr)
+	j, merr := members.RewrapTOTP(ctx, st, cfg.MasterKeys, "cli")
+	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d member TOTP secret(s)\n", j); werr != nil {
+		return werr
+	}
+	return errors.Join(err, terr, ierr, merr)
 }

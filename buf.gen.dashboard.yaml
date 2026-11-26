@@ -1,0 +1,9 @@
+# Regenerates the dashboard API's OpenAPI with its own base (session cookie and CSRF
+# token, not a service key). Runs after buf.gen.yaml, which it overwrites for
+# dashboard.proto only.
+version: v2
+clean: false
+plugins:
+  - local: [go, tool, -modfile=tools/go.mod, protoc-gen-connect-openapi]
+    out: openapi/gen
+    opt: [format=yaml, features=google.api.http, base=openapi/base-dashboard.yaml]
