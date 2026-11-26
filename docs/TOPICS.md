@@ -47,7 +47,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - **Job contents:** device ids and message keys only. No tokens, and no message text (the provider worker reads that from the notification).
   - **Unique keys** hash a job's device ids, so a retried batch never drops a device. A duplicate is possible, and the 1.7 per-device dedupe absorbs it.
   - **Mismatch:** a batch whose kind does not match the stored audience is refused.
-- **Worker (provider step, spec 5.5):** it sends FCM, APNs, Web Push, HMS, Xiaomi, OPPO, vivo and Honor. It needs `REZIFY_MASTER_KEYS` to open credentials, and refuses to start without them.
+- **Worker (provider step, spec 5.5):** it sends FCM, APNs, Web Push, HMS, Xiaomi, OPPO, vivo, Honor and UnifiedPush. It needs `REZIFY_MASTER_KEYS` to open credentials, and refuses to start without them.
   - Each device is deduplicated per notification: a 2-minute in-flight claim owned by its job (and inherited by retries), then 24 hours (Redis, or memory with the memory queue). No send starts within 30 s of a job's deadline.
   - Invalid tokens are deactivated; retryable devices are sent again as new jobs, up to 5 sends.
   - Outcomes go to `deliveries` in one statement per job.
@@ -173,7 +173,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - Limits: 50 keys and about 8 KiB stored; locale in BCP 47; timezone as an IANA name.
 - **Register a device:** `POST /v1/environments/{env}/devices`.
   - A token moves to the newest subscriber.
-  - The provider must match the platform: apns→ios, webpush→web, hms→android, fcm→any.
+  - The provider must match the platform: apns→ios, webpush→web, hms, xiaomi, oppo, vivo, honor and unifiedpush→android, fcm→any.
   - A web push token is the browser's subscription JSON. Its endpoint must be https on a known push service, and it is stored in one canonical form (both APIs).
 - **Deactivate a device:** `POST …/devices:deactivate`.
 - **Limits:** 1 MiB body, 15 s per call. NUL bytes are rejected.
@@ -197,7 +197,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Guide:** `docs/operations/identity-verification.md`.
 - **Code:** `internal/api/client.go`, `internal/idv`, `proto/rezify/v1/client.proto`, migration 00006.
 
-### 2.5 Sending notifications 🚧 (trigger, planning and batch worker ✅; FCM, APNs, Web Push, HMS and the Chinese OEMs 🚧; UnifiedPush 📋)
+### 2.5 Sending notifications 🚧 (trigger, planning and batch worker ✅; FCM, APNs, Web Push, HMS, the Chinese OEMs and UnifiedPush 🚧)
 - **Endpoint:** `POST /v1/environments/{env}/notifications` (`NotificationService.SendNotification`, scope `notifications:send`).
   - **Audience:** `{"subscribers":{"externalIds":[…]}}` (1–1,000, duplicates dropped, unknown ids skipped later), or `{"all":true}`.
 - **Content:** inline, until workflows and templates arrive with the dashboard.
@@ -226,7 +226,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - Web Push 🚧 (1.7c, `generate-vapid SUBJECT FILE`, then `set-credential ENV webpush FILE`). Subscriptions must be https on an exact known push host, are checked again at send time, and are stored in one canonical form;
   - HMS 🚧 (1.7d, `set-credential ENV hms FILE` with the app's OAuth client). `80300007` deactivates a device only after the credential has delivered once, since Huawei answers it for every device of a wrong-app credential. High priority falls back to normal when Huawei has not approved it (`80300011`);
   - Xiaomi, OPPO, vivo and Honor 🚧 (1.7e, `set-credential ENV xiaomi|oppo|vivo|honor FILE`). Xiaomi takes a region; OPPO and vivo send notifications only (data-only messages go to the phone's FCM identity); gone tokens are trusted only after the credential has delivered; an auth error stops sends only before then; tokens holding a separator are deactivated unsent;
-  - UnifiedPush 📋. It is off until an admin trust-reviews each push server.
+  - UnifiedPush 🚧 (1.7f). Off until an admin allows a push server (`allow-push-server HOST`, `revoke-push-server`, `list-push-servers`; table `push_servers`, migration 00012, install-wide, audited). Tokens are endpoint and keys JSON on an allowed host, at most 1,000 bytes; the sender dials public addresses only (checked on the dialled address), uses no proxy and follows no redirects; credential `set-credential ENV unifiedpush VAPID_FILE`;
 - **One identity per phone** ✅ (1.7b):
   - devices sharing an `installation_id` are one phone, sent once through its best identity with a provider worker;
   - the others are fallback;
@@ -266,6 +266,7 @@ Design: spec section 4.1.
 | Batch worker: one query per table per batch, paged devices, delivery jobs per provider (bulkhead) keyed by their contents | ✅ | `internal/worker`, `internal/pipeline` |
 | Provider workers: sender interface and answer classes, FCM (JWT bearer grant on the standard library), dedupe, retries as new jobs, bulk outcome writes | 🚧 | `internal/provider`, `internal/deliver`, migration 00010 |
 | Access-token cache shared by providers with OAuth-style tokens (one mint for all callers, refusals remembered for a minute, the refusal policy before and after a delivery) | ✅ | `internal/provider/tokens` (HMS, OPPO, vivo, Honor) |
+| UnifiedPush allowlist cache (read every 30 s outside the lock, last list kept on failure, empty before any read) and the public-address dialer | ✅ | `internal/pushservers`, `internal/provider/unifiedpush` |
 | Provider contract suite: sends, gone tokens trusted after a delivery, per-device auth errors, multi-device tokens, retries, deadlines, concurrency, no secrets in results | ✅ | `internal/provider/providertest` (HMS, Xiaomi, OPPO, vivo, Honor) |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
 | Fake providers for tests and load tests | ✅ | `test/fakeproviders`, `rezify-fakes` |
