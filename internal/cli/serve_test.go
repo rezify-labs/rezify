@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -19,9 +20,12 @@ import (
 	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/httpserver"
+	"github.com/rezify-labs/rezify/internal/pipeline"
+	"github.com/rezify-labs/rezify/internal/provider"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store/storetest"
+	"github.com/rezify-labs/rezify/test/fakeproviders"
 )
 
 func TestRunServerServesUntilCancelled(t *testing.T) {
@@ -331,5 +335,35 @@ func TestWorkerRoleNeedsMasterKeys(t *testing.T) {
 	err := Run(context.Background(), []string{"serve", "--roles", "all"}, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "REZIFY_MASTER_KEYS") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// With REZIFY_TEST_PROVIDER_URL, every HTTP provider sends to the fakes there.
+func TestTestProviderURLPointsProvidersAtTheFakes(t *testing.T) {
+	all := fakeproviders.NewAll(fakeproviders.Behavior{})
+	srv := httptest.NewServer(all.Handler())
+	defer srv.Close()
+	creds, err := fakeproviders.LoadCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := providerFactories(config.Config{TestProviderURL: srv.URL}, nil)
+	for name, cred := range creds {
+		s, err := f[name](cred)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		r := s.Send(context.Background(), provider.Target{Token: name + "-token", CollapseID: "n1"}, pipeline.Message{Title: "Hi", Body: "There"})
+		if r.Class != provider.Sent {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	if n := all.Accepted(); n != int64(len(creds)) {
+		t.Fatalf("the fakes accepted %d of %d", n, len(creds))
+	}
+	for _, name := range []string{"apns", "webpush", "unifiedpush"} {
+		if f[name] == nil {
+			t.Errorf("%s has no factory", name)
+		}
 	}
 }

@@ -218,7 +218,13 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 
 	id := uuid.Must(uuid.NewV7())
 	at, _ := createdAt(id)
-	row := db.Notification{ID: id, EnvID: env, Lane: lane, Status: "accepted", CreatedAt: at}
+	// A list is one batch: the API plans it itself and the worker gets it straight away.
+	// Only a broadcast needs the planner, which pages through every subscriber.
+	kind, status := "plan", "accepted"
+	if !aud.All {
+		kind, status = "batch", "planned"
+	}
+	row := db.Notification{ID: id, EnvID: env, Lane: lane, Status: status, CreatedAt: at}
 	duplicate := false
 	insert := func() error {
 		duplicate = false
@@ -239,13 +245,19 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 					return err
 				}
 			}
-			if err := q.InsertNotification(ctx, db.InsertNotificationParams{
+			insert := q.InsertNotification
+			if kind == "batch" {
+				insert = func(ctx context.Context, p db.InsertNotificationParams) error {
+					return q.InsertPlannedNotification(ctx, db.InsertPlannedNotificationParams(p))
+				}
+			}
+			if err := insert(ctx, db.InsertNotificationParams{
 				ID: id, EnvID: env, ServiceID: &who.principal.ServiceID, ApiKeyID: &who.principal.KeyID, Lane: lane,
 				Audience: audJSON, Content: contentJSON, IdempotencyKey: optional(key), CreatedAt: at,
 			}); err != nil {
 				return err
 			}
-			return q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: env, Lane: lane, NotificationCreatedAt: at})
+			return q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: env, Lane: lane, NotificationCreatedAt: at, Kind: kind})
 		})
 	}
 	err = insert()
@@ -261,28 +273,29 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 		return nil, (&subscribers{st: n.st, log: n.log}).dbError("send notification", err)
 	}
 	if !duplicate {
-		n.dispatch(ctx, pipeline.PlanJob{NotificationID: id, EnvID: env, CreatedAt: at}, queue.Lane(lane))
+		n.dispatch(ctx, pipeline.OutboxJob(id, env, at, kind), queue.Lane(lane))
 	}
 	return &rezifyv1.SendNotificationResponse{Notification: toNotification(row), Duplicate: duplicate}, nil
 }
 
-// dispatch queues the plan job and clears the outbox row. Any failure leaves the row for
-// the scheduler's sweeper, so an accepted notification is never lost to a queue outage.
-func (n *notifications) dispatch(ctx context.Context, j pipeline.PlanJob, lane queue.Lane) {
+// dispatch queues the outbox row's job (a plan job, or a list's batch) and clears the
+// row. Any failure leaves the row for the scheduler's sweeper, so an accepted
+// notification is never lost to a queue outage.
+func (n *notifications) dispatch(ctx context.Context, j pipeline.Outboxed, lane queue.Lane) {
 	if n.q == nil {
 		return
 	}
 	base := context.WithoutCancel(ctx)
 	qctx, cancel := context.WithTimeout(base, enqueueTimeout)
-	err := pipeline.EnqueuePlan(qctx, n.q, j, lane)
+	err := j.Enqueue(qctx, n.q, lane)
 	cancel()
 	if err == nil { // its own time: a slow enqueue must not leave the row to be queued again
 		dctx, cancel := context.WithTimeout(base, outboxTimeout)
-		err = n.st.Admin(dctx, func(q *db.Queries) error { return q.DeleteOutbox(dctx, j.NotificationID) })
+		err = n.st.Admin(dctx, func(q *db.Queries) error { return q.DeleteOutbox(dctx, j.NotificationID()) })
 		cancel()
 	}
 	if err != nil && n.queued.ok() {
-		n.log.Warn("api: plan job left to the outbox sweeper", "err", err)
+		n.log.Warn("api: job left to the outbox sweeper", "err", err)
 	}
 }
 

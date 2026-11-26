@@ -59,6 +59,23 @@ func send(t *testing.T, f fixture, key, body string) (int, sendResult, string) {
 
 const okBody = `{"audience":{"subscribers":{"externalIds":["u1","u2"]}},"content":{"title":"Hi","body":"There"}}`
 
+// A broadcast still goes through the planner, which pages through every subscriber.
+func TestBroadcastIsQueuedForThePlanner(t *testing.T) {
+	q := memqueue.New()
+	f := setupWith(t, api.Options{Queue: q})
+	k := f.key(t, f.dev, auth.ScopeSend)
+	code, r, raw := send(t, f, k, `{"audience":{"all":true},"content":{"title":"Hi"},"lane":"LANE_BULK"}`)
+	if code != 200 || r.Notification.Status != "NOTIFICATION_STATUS_ACCEPTED" {
+		t.Fatalf("send: %d %s", code, raw)
+	}
+	if jobs := planJobs(t, q); len(jobs) != 1 || jobs[0].NotificationID != uuid.MustParse(r.Notification.ID) {
+		t.Fatalf("plan jobs = %+v", jobs)
+	}
+	if jobs := batchJobs(t, q); len(jobs) != 0 {
+		t.Fatalf("batch jobs = %+v, want none from the API", jobs)
+	}
+}
+
 // outbox lists the outbox rows for ids (older_than 0 sees every row).
 func (f fixture) outbox(t *testing.T) map[uuid.UUID]bool {
 	t.Helper()
@@ -95,24 +112,49 @@ func planJobs(t *testing.T, q queue.Driver) []pipeline.PlanJob {
 	return got
 }
 
-func TestSendNotificationQueuesAPlanJob(t *testing.T) {
+func batchJobs(t *testing.T, q queue.Driver) []pipeline.BatchJob {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var mu sync.Mutex
+	var got []pipeline.BatchJob
+	_ = q.Consume(ctx, queue.ConsumeOptions{Queue: pipeline.QueueBatch, Concurrency: 4}, func(_ context.Context, j queue.Job) error {
+		b, err := pipeline.DecodeBatch(j.Payload)
+		if err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		got = append(got, b)
+		mu.Unlock()
+		return nil
+	})
+	return got
+}
+
+// A list of subscribers is one batch: the API plans it itself and queues the batch
+// straight to the worker, skipping the planner's lease and its three writes (found by
+// the 1.8 load tests: the planner held transactional sends back by seconds).
+func TestListNotificationIsQueuedStraightToTheWorker(t *testing.T) {
 	q := memqueue.New()
 	f := setupWith(t, api.Options{Queue: q})
 	k := f.key(t, f.dev, auth.ScopeSend)
 	code, r, raw := send(t, f, k, okBody)
-	if code != 200 || r.Notification.Status != "NOTIFICATION_STATUS_ACCEPTED" || r.Notification.Lane != "LANE_BULK" || r.Duplicate {
+	if code != 200 || r.Notification.Status != "NOTIFICATION_STATUS_PLANNED" || r.Notification.Lane != "LANE_BULK" || r.Duplicate {
 		t.Fatalf("send: %d %s", code, raw)
 	}
 	id := uuid.MustParse(r.Notification.ID)
-	jobs := planJobs(t, q)
-	if len(jobs) != 1 || jobs[0].NotificationID != id || jobs[0].EnvID != f.dev {
-		t.Fatalf("plan jobs = %+v", jobs)
+	if jobs := planJobs(t, q); len(jobs) != 0 {
+		t.Fatalf("plan jobs = %+v, want none", jobs)
+	}
+	jobs := batchJobs(t, q)
+	if len(jobs) != 1 || jobs[0].NotificationID != id || jobs[0].EnvID != f.dev || !jobs[0].List || jobs[0].Seq != 0 {
+		t.Fatalf("batch jobs = %+v", jobs)
 	}
 	if f.outbox(t)[id] {
-		t.Fatal("outbox row left behind after the plan job was queued")
+		t.Fatal("outbox row left behind after the batch job was queued")
 	}
 	code, raw = call(t, http.MethodGet, f.notifURL(f.dev)+"/"+id.String(), k, "")
-	if code != 200 || !strings.Contains(raw, id.String()) || !strings.Contains(raw, "ACCEPTED") {
+	if code != 200 || !strings.Contains(raw, id.String()) || !strings.Contains(raw, "PLANNED") {
 		t.Fatalf("get: %d %s", code, raw)
 	}
 	// Outcomes recorded by provider workers are counted.

@@ -36,6 +36,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_AUTH_FAILURES` | `2,20` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_KEY` | `1000,2000` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
+| `REZIFY_TEST_PROVIDER_URL` | unset | Load tests only: points FCM, HMS, Xiaomi, OPPO, vivo and Honor at fake providers. Loopback addresses only; `serve` warns while it is set |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 
 ### 1.2 Roles and process layout 🚧 (api, scheduler and planner ✅; worker 🚧; realtime 📋)
@@ -53,6 +54,8 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - Outcomes go to `deliveries` in one statement per job.
   - Guide: `docs/operations/providers.md`.
   - **Not yet (📋):** preferences, quiet hours and frequency caps.
+- **Database pool:** up to 32 connections per process (pgx's default was 8 here and starved the load tests), unless `REZIFY_DATABASE_URL` sets `pool_max_conns`. Keep processes × 32 under PostgreSQL's `max_connections` (100 by default), or put PgBouncer in transaction mode in front. Guide: `docs/operations/database-roles.md`.
+- **Provider jobs:** 64 at once per provider per process, a transactional job being one device; sends are bounded per provider across jobs (256). Devices a job could not start before its deadline keep their attempt (up to 10 deferrals).
 - **Planner backpressure** also pauses while the provider queues together hold 20,000 jobs.
 - **Devices per subscriber:** at most 100 stay active through the server API, and 20 through the client API. Registering more deactivates the least recently seen. Every role serves `/healthz` and `/readyz`, and a role that fails stops the process.
 - **Planner:**
@@ -211,14 +214,17 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Lane:** `LANE_TRANSACTIONAL` or `LANE_BULK` (the default). A key limited to one lane gets 403 for the other. An audience of `all` must be bulk, because lanes are shared by every tenant.
 - **Audience size:** at most 60,000 bytes of external ids. Locale keys are at most 35 characters.
 - **Idempotency:** `idempotencyKey` (up to 255 characters), scoped to the calling service. A repeat within at least 24 h, even a concurrent one, returns the first notification with `duplicate: true` and sends nothing. The first request's content wins; a later request with the same key and different content is not compared.
-- **Response:** 200 (Vanguard cannot answer 202) with `notification {id, status: ACCEPTED, lane, createdAt}`.
+- **Response:** 200 (Vanguard cannot answer 202) with `notification {id, status, lane, createdAt}`: `PLANNED` for a list, `ACCEPTED` for a broadcast.
 - **Status:** `GET /v1/environments/{env}/notifications/{id}` returns the notification, or 404 without echoing the id.
-- **Durability:** the notification and an outbox row are written in one transaction. The plan job is queued after commit, and the scheduler re-queues anything left over after 10 s, so a queue outage never loses an accepted notification.
+- **Durability:** the notification and an outbox row are written in one transaction. The job is queued after commit, and the scheduler re-queues anything left over after 10 s, so a queue outage never loses an accepted notification.
+- **Lists skip the planner** (1.8): a subscriber list is one batch, so the API stores the notification as `PLANNED` and queues that batch straight to the worker; the outbox row (`kind` batch, migration 00013) lets the sweeper re-queue it. Broadcasts (`all`) go through the planner (`kind` plan).
+  - **Upgrade order for 00013:** schedulers and planners before APIs; an old scheduler would turn a batch row into a plan job that an old planner drops. Migrating down is refused while batch rows are pending.
+  - A batch queued twice (the API's outbox delete failed) never sends twice, but its unsendable devices (`no_provider`, `no_credential`, `no_identity`) can be recorded twice.
 - **Storage:** `notifications` is partitioned by month. The id is a UUIDv7 and `created_at` is the time inside it.
   - Partitions are created by a `SECURITY DEFINER` function owned by the migrating role, called by `migrate`, by the scheduler, and by the API as a fallback.
   - Dropping old partitions (13-month retention) is 📋.
 - **Code:** `internal/api/notifications.go`, `internal/pipeline`, `internal/scheduler`, migration 00007, `proto/rezify/v1/notifications.proto`.
-- **Statuses:** `ACCEPTED` → `PLANNING` → `PLANNED`, or `FAILED` (an unreadable audience, or unplanned for 7 days).
+- **Statuses:** broadcasts `ACCEPTED` → `PLANNING` → `PLANNED`, or `FAILED` (an unreadable audience, or unplanned for 7 days); lists are `PLANNED` from the start.
 - **Delivery outcomes:** `GetNotification` returns `deliveries {sent, invalid, failed}`, counted from the `deliveries` rows (1.7a).
 - **Providers:**
   - FCM ✅;
@@ -269,7 +275,9 @@ Design: spec section 4.1.
 | UnifiedPush allowlist cache (read every 30 s outside the lock, last list kept on failure, empty before any read) and the public-address dialer | ✅ | `internal/pushservers`, `internal/provider/unifiedpush` |
 | Provider contract suite: sends, gone tokens trusted after a delivery, per-device auth errors, multi-device tokens, retries, deadlines, concurrency, no secrets in results | ✅ | `internal/provider/providertest` (HMS, Xiaomi, OPPO, vivo, Honor) |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
-| Fake providers for tests and load tests | ✅ | `test/fakeproviders`, `rezify-fakes` |
+| Fake providers for tests and load tests; every HTTP fake on one address (`fakeproviders.NewAll`) | ✅ | `test/fakeproviders`, `rezify-fakes` |
+| Load harness: containers, seeding, Rezify as real processes, k6 scenarios, exact-count checks, `pg_stat_statements` and `auto_explain` reports | ✅ | `cmd/rezify-load`, `test/load`, `docs/plans/2026-11-26-phase-1.8-load-tests.md` |
+| Concurrency defaults from the load tests: 64 provider jobs and 256 sends per provider per process, 32 batches, a 32-connection pool | ✅ | `internal/deliver`, `internal/worker`, `internal/store` |
 | Testing practice: real PostgreSQL/Redis via testcontainers, mutation checks, independent reviews | ✅ | `CONTRIBUTING.md`, phase plans |
 
 ## 5. Contributor guide ✅

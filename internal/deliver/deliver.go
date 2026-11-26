@@ -43,8 +43,11 @@ type Options struct {
 	Factories map[string]provider.Factory // the providers this worker sends for
 	Dedupe    Deduper
 
-	Concurrency     int           // 8 jobs at once per provider
+	// Concurrency is jobs at once per provider. A transactional job is one device, so
+	// many must run at once; ProviderSends bounds the sends they add up to.
+	Concurrency     int           // 64 jobs at once per provider
 	SendConcurrency int           // 32 sends at once per job
+	ProviderSends   int           // 8 × SendConcurrency sends at once per provider, across jobs
 	Visibility      time.Duration // 5m per job
 	SendMargin      time.Duration // 30s: no new send starts this close to the job's deadline
 	MaxAttempts     int           // 5 sends per device before giving up
@@ -56,10 +59,13 @@ type Options struct {
 
 func (o *Options) defaults() {
 	if o.Concurrency < 1 {
-		o.Concurrency = 8
+		o.Concurrency = 64
 	}
 	if o.SendConcurrency < 1 {
 		o.SendConcurrency = 32
+	}
+	if o.ProviderSends < 1 {
+		o.ProviderSends = 8 * o.SendConcurrency
 	}
 	set := func(d *time.Duration, v time.Duration) {
 		if *d <= 0 {
@@ -108,6 +114,7 @@ func Handler(o Options) queue.Handler {
 
 type worker struct {
 	o       Options
+	sends   map[string]chan struct{} // per provider, across jobs
 	loads   singleflight.Group
 	mu      sync.Mutex
 	senders map[string]cachedSender // env/provider
@@ -124,7 +131,11 @@ type cachedSender struct {
 }
 
 func newWorker(o Options) *worker {
-	return &worker{o: o, senders: map[string]cachedSender{}, warned: map[uuid.UUID]time.Time{}}
+	sends := map[string]chan struct{}{}
+	for name := range o.Factories {
+		sends[name] = make(chan struct{}, o.ProviderSends)
+	}
+	return &worker{o: o, sends: sends, senders: map[string]cachedSender{}, warned: map[uuid.UUID]time.Time{}}
 }
 
 // sender returns the env's sender for a provider, or nil when no credential is stored.
@@ -242,7 +253,7 @@ func (w *worker) handle(ctx context.Context, job queue.Job) error {
 		return err
 	}
 	outcomes := lost
-	var retry []pipeline.DeliveryDevice
+	var retry, deferred []pipeline.DeliveryDevice
 	var wait time.Duration
 	var handedKeys []string // identities handing their phone on: confirmed once it is handed on
 	if s == nil {
@@ -260,8 +271,13 @@ func (w *worker) handle(ctx context.Context, job queue.Job) error {
 		}
 		j.Owner = owner // retries inherit it
 		var sent []Outcome
-		sent, retry, wait, handedKeys = w.send(ctx, log, j, n, content, s, owner, devices, targets)
+		sent, retry, deferred, wait, handedKeys = w.send(ctx, log, j, n, content, s, owner, devices, targets)
 		outcomes = append(outcomes, sent...)
+	}
+	// Deferred devices were never sent to: they keep their attempt, up to a bound, so a
+	// slow provider filling every job slot cannot spend their attempts on waiting.
+	if len(deferred) > 0 && j.Deferrals >= maxDeferrals {
+		retry, deferred = append(retry, deferred...), nil
 	}
 
 	next := j.Attempt + 1
@@ -294,9 +310,16 @@ func (w *worker) handle(ctx context.Context, job queue.Job) error {
 		_ = w.o.Dedupe.Confirm(cctx, key, w.o.DedupeFor)
 		cancel()
 	}
+	if len(deferred) > 0 {
+		d := j
+		d.Devices, d.Deferrals = deferred, j.Deferrals+1
+		if err := pipeline.EnqueueDeliveryAfter(context.WithoutCancel(ctx), w.o.Queue, d, job.Lane, w.o.Backoff(1)); err != nil {
+			return err // the whole job runs again; devices already done are deduplicated
+		}
+	}
 	if len(retry) > 0 {
 		r := j
-		r.Devices, r.Attempt = retry, next
+		r.Devices, r.Attempt, r.Deferrals = retry, next, 0
 		if err := pipeline.EnqueueDeliveryAfter(context.WithoutCancel(ctx), w.o.Queue, r, job.Lane, max(wait, w.o.Backoff(next))); err != nil {
 			return err // the whole job runs again; devices already done are deduplicated
 		}
@@ -344,14 +367,18 @@ func (w *worker) warnMissing(log *slog.Logger, env uuid.UUID) {
 	}
 }
 
+// maxDeferrals bounds how often a job's devices may be put off without an attempt.
+const maxDeferrals = 10
+
 // send sends to every device, at most SendConcurrency at once. Devices it cannot start
-// before the job's deadline are returned for retry, unclaimed.
+// before the job's deadline, or cannot claim while the deduper is unavailable, are
+// returned as deferred, unclaimed: they were never sent to.
 func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.DeliveryJob, n db.Notification, content pipeline.Content,
 	s provider.Sender, owner string, devices []pipeline.DeliveryDevice, targets map[uuid.UUID]db.ListDeliveryTargetsRow,
-) ([]Outcome, []pipeline.DeliveryDevice, time.Duration, []string) {
+) ([]Outcome, []pipeline.DeliveryDevice, []pipeline.DeliveryDevice, time.Duration, []string) {
 	var mu sync.Mutex
 	var outcomes []Outcome
-	var retry []pipeline.DeliveryDevice
+	var retry, deferred []pipeline.DeliveryDevice
 	var wait time.Duration
 	var handedKeys []string
 	credentialRefused, refusals := "", 0
@@ -363,7 +390,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 	for i, d := range devices {
 		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < w.o.SendMargin || ctx.Err() != nil {
 			mu.Lock()
-			retry = append(retry, devices[i:]...) // too late to start: not claimed, sent next time
+			deferred = append(deferred, devices[i:]...) // too late to start: not claimed, sent next time
 			mu.Unlock()
 			break
 		}
@@ -373,7 +400,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 		cancel()
 		if err != nil {
 			mu.Lock()
-			retry = append(retry, d) // dedupe unavailable: try later rather than risk a duplicate
+			deferred = append(deferred, d) // dedupe unavailable: try later rather than risk a duplicate
 			mu.Unlock()
 			continue
 		}
@@ -381,9 +408,11 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 			continue // sent already, or being sent by another job
 		}
 		sem <- struct{}{}
+		providerSends := w.sends[j.Provider]
+		providerSends <- struct{}{} // every send ends within the client's timeout
 		wg.Add(1)
 		go func() {
-			defer func() { <-sem; wg.Done() }()
+			defer func() { <-providerSends; <-sem; wg.Done() }()
 			o := Outcome{Device: d}
 			r, panicked := sendOne(ctx, s, targets[d.ID], n.Lane == "transactional", j.NotificationID.String(), content.For(d.Message))
 			switch {
@@ -448,7 +477,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 		log.Warn("deliver: the provider refused most of a job's messages; check this environment's provider settings",
 			"refused", badRequests, "devices", len(devices), "detail", badDetail)
 	}
-	return outcomes, retry, wait, handedKeys
+	return outcomes, retry, deferred, wait, handedKeys
 }
 
 // sendOne sends one message, turning a panic in a sender into a failed outcome rather

@@ -210,3 +210,28 @@ func TestRateLimits(t *testing.T) {
 		}
 	}
 }
+
+// The test provider URL points every HTTP provider at a fake. It must be loopback, so a
+// misconfigured install cannot send device tokens to another host.
+func TestTestProviderURLIsLoopbackOnly(t *testing.T) {
+	for v, ok := range map[string]bool{
+		"http://127.0.0.1:9005": true, "http://localhost:9005": true, "http://[::1]:9005": true, "http://127.0.0.1:9005/": true,
+		"http://10.0.0.5:9005": false, "https://fakes.example.org": false, "ftp://127.0.0.1": false,
+		"http://127.0.0.1:9005/path": false, "http://user@127.0.0.1:9005": false, "not a url": false,
+		"http://localhost.evil.com:9005": false, "http://127.0.0.1.nip.io:9005": false,
+	} {
+		c, err := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_TEST_PROVIDER_URL": v}))
+		if ok && (err != nil || c.TestProviderURL != strings.TrimSuffix(v, "/")) {
+			t.Errorf("%s refused: %v", v, err)
+		}
+		if !ok && err == nil {
+			t.Errorf("%s accepted", v)
+		}
+		if err != nil && strings.Contains(err.Error(), v) {
+			t.Errorf("error echoes the value: %v", err)
+		}
+	}
+	if c, _ := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory"})); c.TestProviderURL != "" {
+		t.Fatal("set by default")
+	}
+}

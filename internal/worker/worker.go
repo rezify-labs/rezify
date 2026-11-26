@@ -37,7 +37,7 @@ type Options struct {
 	Queue queue.Driver
 	Log   *slog.Logger
 
-	Concurrency int           // 8 batches at once
+	Concurrency int           // 32 batches at once: a list's batch is a few queries
 	Visibility  time.Duration // 5m per batch
 	ChunkSize   int           // pipeline.MaxDevicesPerDelivery devices per delivery job
 	// Providers that have provider workers. nil means all of them, which only tests
@@ -49,7 +49,7 @@ type Options struct {
 
 func (o *Options) defaults() {
 	if o.Concurrency < 1 {
-		o.Concurrency = 8
+		o.Concurrency = 32
 	}
 	if o.Visibility <= 0 {
 		o.Visibility = 5 * time.Minute

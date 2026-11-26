@@ -34,7 +34,7 @@ func accept(t *testing.T, st *store.Store, env uuid.UUID) uuid.UUID {
 		}); err != nil {
 			return err
 		}
-		return q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: env, Lane: "transactional", NotificationCreatedAt: at})
+		return q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: env, Lane: "transactional", NotificationCreatedAt: at, Kind: "plan"})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +91,51 @@ func TestSweepQueuesStaleRowsOnly(t *testing.T) {
 	}
 	if outboxHas(t, st, stale) || !outboxHas(t, st, fresh) {
 		t.Fatal("the stale row must be removed and the fresh one kept for the API")
+	}
+}
+
+// A list notification's outbox row holds its batch, which the API planned itself: the
+// sweeper queues that batch, not a plan job.
+func TestSweepQueuesBatchRowsAsBatches(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	q := memqueue.New()
+	ctx := context.Background()
+	id := uuid.Must(uuid.NewV7())
+	sec, nsec := id.Time().UnixTime()
+	at := time.Unix(sec, nsec).UTC().Truncate(time.Millisecond)
+	if err := st.InEnv(ctx, dev, func(qq *db.Queries) error {
+		if err := qq.InsertPlannedNotification(ctx, db.InsertPlannedNotificationParams{
+			ID: id, EnvID: dev, Lane: "transactional", Audience: []byte(`{"external_ids":["u1"]}`), Content: []byte(`{"title":"x"}`), CreatedAt: at,
+		}); err != nil {
+			return err
+		}
+		return qq.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: dev, Lane: "transactional", NotificationCreatedAt: at, Kind: "batch"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Sweep(ctx, Options{Store: st, Queue: q, Log: quiet, OutboxGrace: time.Nanosecond}); err != nil {
+		t.Fatal(err)
+	}
+	if got := drain(t, q); got[id] != "" {
+		t.Fatal("a plan job was queued for a list notification") // other tests' rows may be swept too
+	}
+	cctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	var batches []pipeline.BatchJob
+	var lane queue.Lane
+	_ = q.Consume(cctx, queue.ConsumeOptions{Queue: pipeline.QueueBatch, Concurrency: 1}, func(_ context.Context, j queue.Job) error {
+		b, err := pipeline.DecodeBatch(j.Payload)
+		if err == nil {
+			batches, lane = append(batches, b), j.Lane
+		}
+		return err
+	})
+	if len(batches) != 1 || batches[0].NotificationID != id || !batches[0].List || batches[0].Seq != 0 || lane != queue.LaneTransactional {
+		t.Fatalf("batches %+v in lane %q", batches, lane)
+	}
+	if outboxHas(t, st, id) {
+		t.Fatal("the row was kept after its batch was queued")
 	}
 }
 
