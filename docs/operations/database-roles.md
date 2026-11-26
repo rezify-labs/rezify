@@ -36,6 +36,10 @@ REZIFY_DATABASE_URL=postgres://rezify:...@db/rezify rezify serve
 
 Migrations fail with a clear message if `rezify_runtime` does not exist. A test checks that every table is granted to `rezify_runtime`, and that `audit_log` is granted only `SELECT` and `INSERT`.
 
+## Connections
+
+Each Rezify process opens up to 32 connections (`DefaultMaxConns`), unless `REZIFY_DATABASE_URL` sets `pool_max_conns`. Keep the sum over every process under PostgreSQL's `max_connections` (100 by default, a few reserved for superusers): for example 2 API and 2 worker processes and a scheduler need 160, so raise `max_connections` or set `pool_max_conns=16`. With many processes, put PgBouncer in transaction mode in front and size the two together. The load tests ran 5 processes against `max_connections=400`.
+
 ## Master key rotation
 
 1. Generate a key: `rezify keys generate`.
