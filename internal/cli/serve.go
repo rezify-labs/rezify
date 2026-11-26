@@ -31,7 +31,11 @@ import (
 	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
 	"github.com/rezify-labs/rezify/internal/provider/hms"
+	"github.com/rezify-labs/rezify/internal/provider/honor"
+	"github.com/rezify-labs/rezify/internal/provider/oppo"
+	"github.com/rezify-labs/rezify/internal/provider/vivo"
 	"github.com/rezify-labs/rezify/internal/provider/webpush"
+	"github.com/rezify-labs/rezify/internal/provider/xiaomi"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/queue/redisqueue"
@@ -160,6 +164,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			"apns":    apns.New(apns.Options{}),
 			"webpush": webpush.New(webpush.Options{}),
 			"hms":     hms.New(hms.Options{}),
+			"xiaomi":  xiaomi.New(xiaomi.Options{}),
+			"oppo":    oppo.New(oppo.Options{}),
+			"vivo":    vivo.New(vivo.Options{}),
+			"honor":   honor.New(honor.Options{}),
 		}
 		dedupe, closeDedupe, err := newDeduper(cfg)
 		if err != nil {
