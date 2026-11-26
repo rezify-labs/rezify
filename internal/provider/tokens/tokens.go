@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"github.com/rezify-labs/rezify/internal/provider"
 )
 
 // ErrRefused is what Mint returns when the provider refused the credential itself.
@@ -29,6 +31,8 @@ const mintTimeout = 15 * time.Second
 type Cache struct {
 	Mint func(ctx context.Context) (token string, expires time.Time, err error)
 	Now  func() time.Time // nil: time.Now
+	// FailedFor overrides FailedFor, for providers that limit token requests per day.
+	FailedFor time.Duration
 
 	fetch   singleflight.Group
 	mu      sync.Mutex
@@ -61,7 +65,11 @@ func (c *Cache) Get(ctx context.Context) (string, time.Time, error) {
 		c.mu.Unlock()
 		return "", time.Time{}, ErrRefused
 	}
-	if !c.failed.IsZero() && now.Sub(c.failed) < FailedFor {
+	failedFor := FailedFor
+	if c.FailedFor > 0 {
+		failedFor = c.FailedFor
+	}
+	if !c.failed.IsZero() && now.Sub(c.failed) < failedFor {
 		err := c.failErr
 		c.mu.Unlock()
 		return "", time.Time{}, err
@@ -125,6 +133,30 @@ func (c *Cache) Refuse(token string) {
 	if c.token == token {
 		c.token = ""
 		c.refused = c.now()
+	}
+}
+
+// Refused answers a send the provider refused for its access token (a 401 or the
+// provider's own code), given when the token was minted and whether the credential has
+// delivered:
+//   - not yet delivered: a token refused within a minute of minting means the credential
+//     may not send, so it is refused for RefusedFor; an older one may have expired early,
+//     so it is forgotten and the send retried;
+//   - delivered: the credential works, so the answer may be about this device, and anyone
+//     can register one. A fresh token fails only this send and is kept; an older one is
+//     forgotten and the send retried, which costs at most one mint, since the next token
+//     is fresh.
+func (c *Cache) Refused(token string, minted time.Time, trusted bool, detail string) provider.Result {
+	fresh := c.now().Sub(minted) < time.Minute
+	switch {
+	case fresh && trusted:
+		return provider.Result{Class: provider.Credential, Detail: detail}
+	case fresh:
+		c.Refuse(token)
+		return provider.Result{Class: provider.Credential, Detail: detail}
+	default:
+		c.Forget(token)
+		return provider.Result{Class: provider.Retryable, Detail: detail}
 	}
 }
 

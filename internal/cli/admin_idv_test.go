@@ -175,6 +175,41 @@ func TestAdminSetHMSCredential(t *testing.T) {
 	}
 }
 
+func TestAdminSetOEMCredentials(t *testing.T) {
+	st := storetest.Get(t)
+	key := secrets.GenerateKey()
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", storetest.URL(t))
+	t.Setenv("REZIFY_MASTER_KEYS", "1:"+key)
+	dev, _ := storetest.NewEnvs(t, st)
+	ring, _ := secrets.ParseKeyRing("1:" + key)
+	dir := t.TempDir()
+	for name, c := range map[string]struct{ raw, shown, secret string }{
+		"xiaomi": {`{"app_secret":"xm-secret-value","package_name":"com.example.app","region":"india"}`, "package com.example.app, region india", "xm-secret-value"},
+		"oppo":   {`{"app_key":"op-key","master_secret":"op-secret-value","region":"global","channel_id":"general"}`, "app key op-key, region global", "op-secret-value"},
+		"vivo":   {`{"app_id":"10004","app_key":"vv-key","app_secret":"vv-secret-value"}`, "app 10004, key vv-key", "vv-secret-value"},
+		"honor":  {`{"app_id":"10005","client_id":"20005","client_secret":"ho-secret-value"}`, "app 10005, client 20005", "ho-secret-value"},
+	} {
+		file := filepath.Join(dir, name+".json")
+		_ = os.WriteFile(file, []byte(c.raw), 0o600)
+		var out bytes.Buffer
+		if err := Run(context.Background(), []string{"admin", "set-credential", dev.String(), name, file}, &out, &out); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !strings.Contains(out.String(), c.shown) || strings.Contains(out.String(), c.secret) {
+			t.Fatalf("%s output: %q", name, out.String())
+		}
+		if got, err := credentials.New(st, ring).Load(context.Background(), dev, name); err != nil || string(got) != c.raw {
+			t.Fatalf("%s: stored credential differs: %v", name, err)
+		}
+		bad := filepath.Join(dir, name+"-bad.json")
+		_ = os.WriteFile(bad, []byte(`{}`), 0o600)
+		if err := Run(context.Background(), []string{"admin", "set-credential", dev.String(), name, bad}, io.Discard, io.Discard); err == nil {
+			t.Fatalf("%s: an empty credential was accepted", name)
+		}
+	}
+}
+
 func TestAdminGenerateAndSetVAPID(t *testing.T) {
 	st := storetest.Get(t)
 	key := secrets.GenerateKey()

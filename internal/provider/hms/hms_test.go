@@ -14,6 +14,7 @@ import (
 
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/provider"
+	"github.com/rezify-labs/rezify/internal/provider/providertest"
 	"github.com/rezify-labs/rezify/test/fakeproviders"
 )
 
@@ -98,8 +99,8 @@ func TestClassifiesProviderAnswers(t *testing.T) {
 	if r := send(throttled.sender, "t"); r.Class != provider.Retryable || r.RetryAfter != time.Second {
 		t.Fatalf("429: %+v, want retryable after 1s", r)
 	}
-	if r := send(setup(t, "10001", fakeproviders.Behavior{}).sender, ""); r.Class != provider.BadRequest {
-		t.Fatalf("no token: %+v", r)
+	if r := send(setup(t, "10001", fakeproviders.Behavior{}).sender, ""); r.Class != provider.Invalid {
+		t.Fatalf("no token: %+v, want invalid without a request", r)
 	}
 	big := pipeline.Message{Title: "x", Body: strings.Repeat("b", 5000)}
 	if r := setup(t, "10001", fakeproviders.Behavior{}).sender.Send(context.Background(), provider.Target{Token: "t"}, big); r.Class != provider.BadRequest {
@@ -534,4 +535,16 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	if leaked.Load() {
 		t.Fatal("a redirect was followed")
 	}
+}
+
+func TestContract(t *testing.T) {
+	providertest.Run(t, providertest.Harness{
+		New: func(t *testing.T, b fakeproviders.Behavior) (provider.Sender, providertest.Fake) {
+			f := setup(t, "10001", b)
+			return f.sender, f.fake
+		},
+		Token:   providertest.Token("hms"),
+		Secrets: []string{secret, fakeproviders.FakeHMSAccessToken},
+		Message: msg,
+	})
 }

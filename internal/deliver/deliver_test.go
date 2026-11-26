@@ -27,6 +27,10 @@ import (
 	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
 	"github.com/rezify-labs/rezify/internal/provider/hms"
+	"github.com/rezify-labs/rezify/internal/provider/honor"
+	"github.com/rezify-labs/rezify/internal/provider/oppo"
+	"github.com/rezify-labs/rezify/internal/provider/vivo"
+	"github.com/rezify-labs/rezify/internal/provider/xiaomi"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/secrets"
@@ -791,5 +795,66 @@ func TestDeliversThroughHMS(t *testing.T) {
 	}
 	if c := f.counts(t, id); c["sent"] != 1 {
 		t.Fatalf("recorded %v", c)
+	}
+}
+
+// A phone of each Chinese OEM is sent to through its vendor's push service, end to end
+// in the provider worker.
+func TestDeliversThroughEveryOEM(t *testing.T) {
+	type oem struct {
+		handler http.Handler
+		stats   *fakeproviders.Stats
+		factory func(url string) provider.Factory
+		cred    string
+	}
+	xm := fakeproviders.NewXiaomi("xm-secret", "com.example.app", fakeproviders.Behavior{})
+	op := fakeproviders.NewOPPO("op-key", "op-secret", fakeproviders.Behavior{})
+	vv := fakeproviders.NewVivo("10004", "vv-key", "vv-secret", fakeproviders.Behavior{})
+	ho := fakeproviders.NewHonor("10005", "20005", "ho-secret", fakeproviders.Behavior{})
+	for name, o := range map[string]oem{
+		"xiaomi": {xm.Handler(), xm.Stats(), func(u string) provider.Factory { return xiaomi.New(xiaomi.Options{Endpoint: u}) },
+			`{"app_secret":"xm-secret","package_name":"com.example.app","region":"global"}`},
+		"oppo": {op.Handler(), op.Stats(), func(u string) provider.Factory { return oppo.New(oppo.Options{Endpoint: u}) },
+			`{"app_key":"op-key","master_secret":"op-secret","region":"global","channel_id":"general"}`},
+		"vivo": {vv.Handler(), vv.Stats(), func(u string) provider.Factory { return vivo.New(vivo.Options{Endpoint: u}) },
+			`{"app_id":"10004","app_key":"vv-key","app_secret":"vv-secret"}`},
+		"honor": {ho.Handler(), ho.Stats(), func(u string) provider.Factory {
+			return honor.New(honor.Options{Endpoint: u, TokenURL: u + "/auth/token"})
+		}, `{"app_id":"10005","client_id":"20005","client_secret":"ho-secret"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t, "demo-project", fakeproviders.Behavior{})
+			srv := httptest.NewServer(o.handler)
+			defer srv.Close()
+			f.o.Factories[name] = o.factory(srv.URL)
+			ctx := context.Background()
+			if err := credentials.New(f.st, keys).Save(ctx, f.env, name, []byte(o.cred), "test", "test"); err != nil {
+				t.Fatal(err)
+			}
+			var d device
+			if err := f.st.InEnv(ctx, f.env, func(q *db.Queries) error {
+				s, err := q.UpsertSubscriber(ctx, db.UpsertSubscriberParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, ExternalID: uuid.NewString(), Attributes: []byte(`{}`)})
+				if err != nil {
+					return err
+				}
+				row, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, SubscriberID: &s.ID, Platform: "android", Provider: name, Token: name + "-token-1"})
+				d = device{sub: s.ID, id: row.ID}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			id, at := f.notification(t, "")
+			j := pipeline.DeliveryJob{NotificationID: id, EnvID: f.env, CreatedAt: at, Provider: name, Devices: []pipeline.DeliveryDevice{{ID: d.id, SubscriberID: d.sub}}}
+			b, _ := json.Marshal(j)
+			if err := Handler(f.o)(ctx, queue.Job{ID: "a", Queue: pipeline.DeliveryQueue(name), Lane: queue.LaneBulk, Payload: b}); err != nil {
+				t.Fatal(err)
+			}
+			if n := o.stats.Accepted.Load(); n != 1 {
+				t.Fatalf("%s accepted %d", name, n)
+			}
+			if c := f.counts(t, id); c["sent"] != 1 {
+				t.Fatalf("recorded %v", c)
+			}
+		})
 	}
 }

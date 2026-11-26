@@ -1,8 +1,8 @@
 # Push providers
 
 The worker role sends notifications through push providers.
-- **Built:** FCM, APNs, Web Push and HMS (Huawei).
-- **Planned:** the Chinese OEM services (Xiaomi, OPPO/OnePlus/realme, vivo, Honor) and UnifiedPush (de-Googled phones).
+- **Built:** FCM, APNs, Web Push, HMS (Huawei), and the Chinese OEM services: Xiaomi MiPush, OPPO Push (OPPO, OnePlus, realme), vivo Push and Honor Push.
+- **Planned:** UnifiedPush (de-Googled phones).
 
 ## Phones with several identities
 
@@ -13,7 +13,6 @@ The worker role sends notifications through push providers.
   - If that identity cannot deliver, Rezify sends through the phone's next identity at once. That covers a gone token, a refused or missing credential, a refused message, and a retryable answer such as a quota used up. The first is recorded as `replaced`, or `invalid` when its token is gone, so the counts show the phone as delivered, not failed.
   - A phone handed on to an identity that is no longer usable, with none left, counts as `failed` (`no_identity`).
   - A phone that changed hands (its first identity now belongs to another user) is not handed on to its other identities.
-  - A vendor token can be registered today. Until that vendor's provider worker exists, the phone is reached through FCM.
 - **Without an installation id,** each device is treated as a phone of its own, and a phone with two identities gets the notification twice.
 - **Development environments with relaxed verification:** anyone can act as any subscriber there. That includes registering a token under someone else's installation id, so their phone's own identity becomes fallback only. Production always verifies.
 
@@ -125,17 +124,101 @@ Huawei phones sold since 2019 have no Google services, so FCM cannot reach them;
 - **One environment, one Huawei app:** the rule above trusts the credential once it has delivered to any device. If an environment held tokens of two Huawei apps, the other app's tokens would then be deactivated. Use one environment per app.
 - **No permission (`80300002`, 403):** a credential error for that device only. Huawei also answers it for a token the app may not send to, and anyone can register a token, so it never stops other sends. When most of a job gets it, the worker logs a credential error.
 
+## Chinese OEM phones (Xiaomi, OPPO, vivo, Honor)
+
+These phones often stop FCM in the background, and in China they have no Google services at all. Each vendor's own push service is the one the system keeps alive. Register the vendor token and the FCM token of a phone under one `installation_id`: Rezify sends through the vendor first and falls back to FCM.
+
+**What all four share:**
+- **Tokens are trusted only once the credential has delivered, and only while deliveries keep up.** Each vendor answers "token not found" both for a gone token and, for every device, when the credential belongs to another app. Until the credential has delivered once since the worker started, such an answer is recorded as a bad request. After that, a device is deactivated only while the credential's deliveries are at least its gone answers: with another app's credential, one real token of that app (anyone can register one) must not unlock every deactivation. The same rule applies to HMS.
+- **An authentication error stops sends only before the credential has delivered.** Once it has, the error may be about one device, and anyone can register one, so it fails only that send.
+- **A token that lists several devices is refused.** MiPush splits `registration_id` on commas, so a registered token holding a comma, semicolon or space would reach every device it lists. A token that is not printable ASCII without those separators is deactivated without a request, on HMS and all four vendors.
+- **Daily limits pause the credential.** OPPO (`33`) and vivo (`10070`) ask senders to stop until the next day once an app's daily total is used up (vivo lowers the quota of apps that keep calling). One such answer pauses that credential's sends until midnight Beijing time; phones with another identity go through it at once.
+- **Text is cut to each vendor's limits** (counted in characters); a notification with only a title or only a body uses it for both.
+- **Duplicates:** each vendor's replace-or-dedupe id carries the notification.
+- **Images** are not sent: these vendors take only images uploaded to them first.
+- **Not yet checked against the vendors' real servers.** Their reference pages are mostly in Chinese or rendered by JavaScript; the API shapes and codes come from community SDKs and the Alibaba Cloud and Tencent Cloud code tables. Dogfooding will check them.
+
+### Xiaomi MiPush (Xiaomi, Redmi, POCO)
+
+1. In the Xiaomi developer console, enable Push for the app and copy its **AppSecret**.
+2. Write a credential file:
+
+   ```json
+   {"app_secret": "…", "package_name": "com.example.app", "region": "global", "channel_id": "orders"}
+   ```
+
+   - `region`: `china`, `global` (every region below excepted), `europe` (the EEA and the UK), `russia` or `india`. MiPush runs a server per region, and a token works only on its region's server. An app whose users span regions needs one environment per region for now.
+   - `channel_id` (optional): a notification channel registered with Xiaomi. Newer MIUI and HyperOS versions limit messages sent without one.
+3. `rezify admin set-credential ENVIRONMENT_ID xiaomi xiaomi.json` (prints the package and region).
+
+- **Sending:** `/v3/message/regid`, authenticated by the secret. Title up to 50 characters, description up to 128. A notification without text is a pass-through (data) message. `data` goes in `payload` as JSON; `notify_id` carries the notification.
+- **Gone tokens:** `20301` (invalid target), or a token listed in `bad_regids`.
+- **Refused secret (`21301`):** before the secret has delivered, sends stop for a minute.
+
+### OPPO Push (OPPO, OnePlus, realme)
+
+1. In the OPPO open platform (HeyTap), enable Push and copy the **AppKey** and **MasterSecret**.
+2. Write a credential file:
+
+   ```json
+   {"app_key": "…", "master_secret": "…", "region": "global", "channel_id": "orders"}
+   ```
+
+   - `region` is `china` (`api.push.oppomobile.com`) or `global` (`api-intl.push.oppomobile.com`). OPPO requires an app outside China to be on OPPO's overseas store before it grants push.
+   - `channel_id` is required: OPPO requires a notification channel from Android 9. Newer OPPO guides also describe message categories (`category`, `notify_level`) that Rezify does not set yet, so notifications may be counted as marketing messages.
+3. `rezify admin set-credential ENVIRONMENT_ID oppo oppo.json` (prints the app key and region).
+
+- **Auth token:** `sha256(app_key + timestamp + master_secret)`, valid a day; Rezify renews it a minute before.
+- **Notifications only.** A data-only message is refused without a request, so the phone's FCM identity carries it. Title up to 50 characters; text up to 50, or 128 in the long-text style, which Rezify picks when needed. `data` goes in `action_parameters`.
+- **Duplicates:** `app_message_id` is a hash of the notification and the device. OPPO sends an id once, so an id shared by every device would let a broadcast reach only one phone.
+- **Gone tokens:** `10000` (invalid registration id).
+
+### vivo Push
+
+1. In the vivo developer platform, enable Push and copy the **AppID**, **AppKey** and **AppSecret**.
+2. Write a credential file:
+
+   ```json
+   {"app_id": "10004", "app_key": "…", "app_secret": "…", "system_category": "ACCOUNT"}
+   ```
+
+   `system_category` (optional) is the category vivo approved for the app's system messages. With it, transactional notifications go as system messages; without it, every notification is an operational one, which vivo limits per user per day.
+3. `rezify admin set-credential ENVIRONMENT_ID vivo vivo.json` (prints the app id and key).
+
+- **Auth token:** `md5(appId + appKey + timestamp + appSecret)`, renewed every hour (vivo issues them for a day).
+- **Notifications only,** like OPPO. Title up to 40 units and content up to 100, where vivo counts a non-ASCII character (Chinese, Bengali) as two. `data` goes in `clientCustomMap` (vivo allows 10 keys).
+- **Duplicates:** `requestId` is a hash of the notification and the device. vivo refuses an id it has seen (`10303`), which Rezify records as sent. If vivo stores an id even for a request it refuses, a retry would be recorded as sent; vivo's documentation does not say, and this is not handled yet.
+- **Gone tokens:** `10302`, or `invalidUser` with status 1 (not in this app), 2 (uninstalled or notifications turned off) or 3 (offline for 90 days). A device deactivated for status 2 is active again when the app registers it again.
+- **Auth calls:** vivo allows 10,000 a day, so a failing auth endpoint is asked at most once a minute.
+- **Server:** `api-push.vivo.com.cn`.
+
+### Honor Push
+
+1. In the Honor developer console, enable Push and copy the **App ID**, **Client ID** and **Client Secret**.
+2. Write a credential file:
+
+   ```json
+   {"app_id": "10005", "client_id": "…", "client_secret": "…"}
+   ```
+
+3. `rezify admin set-credential ENVIRONMENT_ID honor honor.json` (prints the app and client ids).
+
+- **Access token:** client credentials at `iam.developer.honor.com`, reused until a minute before it expires.
+- **Sending:** `push-api.cloud.honor.com/api/v1/{app_id}/sendMessage`, one device per request, with a `timestamp` header. Notifications open the app; a message without text is a data message. `biTag` and the notification `tag` carry the notification.
+- **Gone tokens:** a token listed in `expireTokens`. A token in `failTokens` is a bad request.
+- **403** fails only that send: Honor's service grew out of Huawei's, where 403 also answers a token the app may not send to.
+
 ## What happens to each device
 
 | Provider answer | Rezify |
 |---|---|
 | Accepted | Recorded as `sent`, with the provider's message id |
-| Token gone (FCM `UNREGISTERED`, APNs 410, Web Push 404 or 410, HMS `80300007` once the credential has delivered) | The device is deactivated and recorded as `invalid`. It is never retried |
+| Token gone (FCM `UNREGISTERED`, APNs 410, Web Push 404 or 410; HMS, Xiaomi, OPPO, vivo and Honor once the credential has delivered) | The device is deactivated and recorded as `invalid`. It is never retried |
 | 429, 5xx, timeout | Retried as a new job after `Retry-After` or a backoff, at most 5 sends, then recorded as `failed` (`retry_exhausted`) |
 | The message was refused (bad request) | `failed` (`bad_request`) |
 | The credential was refused (401 on a fresh token, 403, unknown project, `SENDER_ID_MISMATCH`) | `failed` (`credential`), with one error logged per job. Fix the credential with `set-credential`. `SENDER_ID_MISMATCH` is how FCM answers every device when the credential belongs to another project, so it never deactivates devices |
 | No credential stored | `failed` (`no_credential`), with a warning at most once a minute per environment |
-| No worker for the provider yet (Xiaomi, OPPO, vivo, Honor) | `failed` (`no_provider`); nothing is queued for them |
+| No worker for the provider (one the running build or `--roles` does not send for) | `failed` (`no_provider`); nothing is queued for it |
 
 - **Message priority:** transactional notifications are sent with high priority (Android `HIGH`, APNs `10`, HMS `HIGH` where Huawei allows it); bulk ones with normal priority.
 - **Counts:** `GET /v1/environments/{env}/notifications/{id}` returns `deliveries {sent, invalid, failed}`.
@@ -161,6 +244,8 @@ Huawei phones sold since 2019 have no Google services, so FCM cannot reach them;
 
 ## Not yet
 
-- Xiaomi, OPPO, vivo, Honor and UnifiedPush.
+- UnifiedPush.
+- Xiaomi apps whose users span MiPush regions (one environment per region for now).
+- Images on the OEM services, which need images uploaded to them first.
 - A circuit breaker that pauses an environment's provider after a credential failure, instead of failing its deliveries (spec 5.5).
 - Per-credential rate limits in Redis.
