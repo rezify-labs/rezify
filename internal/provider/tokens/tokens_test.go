@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rezify-labs/rezify/internal/provider"
 )
 
 func TestMintsOnceAndReusesUntilAMinuteBeforeExpiry(t *testing.T) {
@@ -157,5 +159,37 @@ func TestCallerStopsAtItsOwnDeadline(t *testing.T) {
 	}
 	if time.Since(start) > time.Second {
 		t.Fatal("waited past its deadline")
+	}
+}
+
+func TestRefusedAnswer(t *testing.T) {
+	now := time.Now()
+	mk := func() *Cache {
+		n := 0
+		return &Cache{Now: func() time.Time { return now }, Mint: func(context.Context) (string, time.Time, error) {
+			n++
+			return "tok" + string(rune('0'+n)), now.Add(time.Hour), nil
+		}}
+	}
+	fresh, old := now.Add(-10*time.Second), now.Add(-2*time.Minute)
+	for name, c := range map[string]struct {
+		minted        time.Time
+		trusted       bool
+		want          provider.Class
+		refused, kept bool
+	}{
+		"fresh, untrusted": {fresh, false, provider.Credential, true, false},
+		"old, untrusted":   {old, false, provider.Retryable, false, false},
+		"fresh, trusted":   {fresh, true, provider.Credential, false, true},
+		"old, trusted":     {old, true, provider.Retryable, false, false},
+	} {
+		cache := mk()
+		tok, _, _ := cache.Get(context.Background())
+		r := cache.Refused(tok, c.minted, c.trusted, "d")
+		next, _, err := cache.Get(context.Background())
+		kept := next == tok
+		if r.Class != c.want || errors.Is(err, ErrRefused) != c.refused || (!c.refused && kept != c.kept) {
+			t.Errorf("%s: class %v, refused %v, kept %v", name, r.Class, errors.Is(err, ErrRefused), kept)
+		}
 	}
 }

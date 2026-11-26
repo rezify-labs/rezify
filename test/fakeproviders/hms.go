@@ -81,6 +81,11 @@ func (f *HMS) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, t := range body.Message.Token {
+		if f.authRefused(t) {
+			f.stats.Rejected.Add(1)
+			hmsError(w, http.StatusUnauthorized, "80200001", "Oauth authentication error")
+			return
+		}
 		if f.unregistered(t) {
 			f.stats.Unregistered.Add(1)
 			hmsError(w, http.StatusBadRequest, "80300007", "All the tokens are invalid")

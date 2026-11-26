@@ -1,4 +1,4 @@
-// Package fakeproviders imitates FCM, APNs, Web Push and HMS for tests and load tests.
+// Package fakeproviders imitates FCM, APNs, Web Push, HMS, Xiaomi, OPPO, vivo and Honor for tests and load tests.
 // Rezify's own tests never call real providers.
 package fakeproviders
 
@@ -44,12 +44,13 @@ type core struct {
 	limiter *rate.Limiter
 	mu      sync.RWMutex
 	invalid map[string]bool
+	noAuth  map[string]bool
 	stats   Stats
 	nextID  atomic.Int64
 }
 
 func newCore(b Behavior) *core {
-	c := &core{b: b, invalid: map[string]bool{}}
+	c := &core{b: b, invalid: map[string]bool{}, noAuth: map[string]bool{}}
 	if b.RatePerSec > 0 {
 		c.limiter = rate.NewLimiter(rate.Limit(b.RatePerSec), max(b.Burst, 1))
 	}
@@ -63,6 +64,22 @@ func (c *core) MarkUnregistered(tokens ...string) {
 	for _, t := range tokens {
 		c.invalid[t] = true
 	}
+}
+
+// MarkAuthRefused makes the fake answer sends to these device tokens with its
+// authentication error, as if the request's credential were refused.
+func (c *core) MarkAuthRefused(tokens ...string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range tokens {
+		c.noAuth[t] = true
+	}
+}
+
+func (c *core) authRefused(token string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.noAuth[token]
 }
 
 // Stats returns the live counters.
