@@ -30,6 +30,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/provider"
 	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
+	"github.com/rezify-labs/rezify/internal/provider/hms"
 	"github.com/rezify-labs/rezify/internal/provider/webpush"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
@@ -158,6 +159,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			"fcm":     fcm.New(fcm.Options{}),
 			"apns":    apns.New(apns.Options{}),
 			"webpush": webpush.New(webpush.Options{}),
+			"hms":     hms.New(hms.Options{}),
 		}
 		dedupe, closeDedupe, err := newDeduper(cfg)
 		if err != nil {

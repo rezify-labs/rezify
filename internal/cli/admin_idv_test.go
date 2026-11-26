@@ -147,6 +147,34 @@ func TestAdminSetAPNsCredential(t *testing.T) {
 	}
 }
 
+func TestAdminSetHMSCredential(t *testing.T) {
+	st := storetest.Get(t)
+	key := secrets.GenerateKey()
+	t.Setenv("REZIFY_QUEUE_DRIVER", "memory")
+	t.Setenv("REZIFY_DATABASE_URL", storetest.URL(t))
+	t.Setenv("REZIFY_MASTER_KEYS", "1:"+key)
+	dev, _ := storetest.NewEnvs(t, st)
+	dir := t.TempDir()
+	file, bad := filepath.Join(dir, "hms.json"), filepath.Join(dir, "bad.json")
+	raw := []byte(`{"app_id":"10001","client_id":"20002","client_secret":"hms-client-secret-value"}`)
+	_ = os.WriteFile(file, raw, 0o600)
+	_ = os.WriteFile(bad, []byte(`{"client_id":"x"}`), 0o600)
+	var out bytes.Buffer
+	if err := Run(context.Background(), []string{"admin", "set-credential", dev.String(), "hms", file}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "app 10001, client 20002") || strings.Contains(out.String(), "hms-client-secret-value") {
+		t.Fatalf("output: %q", out.String())
+	}
+	ring, _ := secrets.ParseKeyRing("1:" + key)
+	if got, err := credentials.New(st, ring).Load(context.Background(), dev, "hms"); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("stored credential differs: %v", err)
+	}
+	if err := Run(context.Background(), []string{"admin", "set-credential", dev.String(), "hms", bad}, io.Discard, io.Discard); err == nil {
+		t.Fatal("a bad HMS credential was accepted")
+	}
+}
+
 func TestAdminGenerateAndSetVAPID(t *testing.T) {
 	st := storetest.Get(t)
 	key := secrets.GenerateKey()

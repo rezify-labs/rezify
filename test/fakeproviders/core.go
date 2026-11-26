@@ -1,4 +1,4 @@
-// Package fakeproviders imitates FCM, APNs and Web Push for tests and load tests.
+// Package fakeproviders imitates FCM, APNs, Web Push and HMS for tests and load tests.
 // Rezify's own tests never call real providers.
 package fakeproviders
 
