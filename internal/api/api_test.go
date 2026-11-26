@@ -89,6 +89,7 @@ func (f fixture) subURL(env uuid.UUID, ext string) string {
 func TestEveryProcedureDeclaresAScope(t *testing.T) {
 	_ = rezifyv1.File_rezify_v1_subscribers_proto // registers the package's files
 	_ = rezifyv1.File_rezify_v1_client_proto
+	_ = rezifyv1.File_rezify_v1_dashboard_proto
 	checked := 0
 	protoregistry.GlobalFiles.RangeFilesByPackage("rezify.v1", func(fd protoreflect.FileDescriptor) bool {
 		services := fd.Services()
@@ -99,8 +100,14 @@ func TestEveryProcedureDeclaresAScope(t *testing.T) {
 				checked++
 				proc := "/" + string(s.FullName()) + "/" + string(methods.Get(j).Name())
 				_, scoped := api.ScopeFor(proc)
-				if scoped == api.IsClientProcedure(proc) {
-					t.Errorf("%s must be either a server method with a scope or a client method, not both or neither", proc)
+				n := 0
+				for _, is := range []bool{scoped, api.IsClientProcedure(proc), api.IsDashboardProcedure(proc)} {
+					if is {
+						n++
+					}
+				}
+				if n != 1 {
+					t.Errorf("%s must be exactly one of: a server method with a scope, a client method, a dashboard method with a permission", proc)
 				}
 			}
 		}

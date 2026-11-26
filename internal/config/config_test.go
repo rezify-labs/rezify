@@ -186,7 +186,8 @@ func TestRateLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !c.RateLimits.PerIP.Valid() || !c.RateLimits.AuthFailures.Valid() || !c.RateLimits.PerKey.Valid() || !c.RateLimits.PerDevice.Valid() ||
-		!c.RateLimits.ClientPerIP.Valid() || !c.RateLimits.ClientAuthFailures.Valid() || !c.RateLimits.ClientPerEnv.Valid() {
+		!c.RateLimits.ClientPerIP.Valid() || !c.RateLimits.ClientAuthFailures.Valid() || !c.RateLimits.ClientPerEnv.Valid() ||
+		!c.RateLimits.DashboardPerIP.Valid() || !c.RateLimits.DashboardLoginFailures.Valid() || !c.RateLimits.DashboardMemberFailures.Valid() {
 		t.Fatalf("defaults leave a limit off: %+v", c.RateLimits)
 	}
 	c, err = Load(env(map[string]string{

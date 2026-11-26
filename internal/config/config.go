@@ -58,6 +58,11 @@ type RateLimits struct {
 	ClientPerIP        ratelimit.Limit
 	ClientAuthFailures ratelimit.Limit
 	ClientPerEnv       ratelimit.Limit // one app's client calls from every address
+
+	// Dashboard limits. Failed sign-ins are counted per address and per account.
+	DashboardPerIP          ratelimit.Limit
+	DashboardLoginFailures  ratelimit.Limit
+	DashboardMemberFailures ratelimit.Limit
 }
 
 // TLS modes.
@@ -96,6 +101,10 @@ func Load(getenv func(string) string) (Config, error) {
 			ClientPerIP:        ratelimit.Limit{Rate: 10, Burst: 100},
 			ClientAuthFailures: ratelimit.Limit{Rate: 10, Burst: 100},
 			ClientPerEnv:       ratelimit.Limit{Rate: 1000, Burst: 10_000},
+
+			DashboardPerIP:          ratelimit.Limit{Rate: 20, Burst: 200},
+			DashboardLoginFailures:  ratelimit.Limit{Rate: 0.1, Burst: 10}, // 6 a minute after 10
+			DashboardMemberFailures: ratelimit.Limit{Rate: 0.02, Burst: 5}, // about 1 a minute after 5
 		},
 	}
 	var errs []error
@@ -266,6 +275,10 @@ func loadProxiesAndLimits(getenv func(string) string, c *Config, errs []error) [
 		"REZIFY_RATE_LIMIT_CLIENT_PER_IP":        &c.RateLimits.ClientPerIP,
 		"REZIFY_RATE_LIMIT_CLIENT_AUTH_FAILURES": &c.RateLimits.ClientAuthFailures,
 		"REZIFY_RATE_LIMIT_CLIENT_PER_ENV":       &c.RateLimits.ClientPerEnv,
+
+		"REZIFY_RATE_LIMIT_DASHBOARD_PER_IP":          &c.RateLimits.DashboardPerIP,
+		"REZIFY_RATE_LIMIT_DASHBOARD_LOGIN_FAILURES":  &c.RateLimits.DashboardLoginFailures,
+		"REZIFY_RATE_LIMIT_DASHBOARD_MEMBER_FAILURES": &c.RateLimits.DashboardMemberFailures,
 	} {
 		v := getenv(name)
 		if v == "" {

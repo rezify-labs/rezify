@@ -136,6 +136,11 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			PerDevice:          cfg.RateLimits.PerDevice,
 			DeviceLimiter:      deviceLimiter(limiter),
 			PushServers:        pushServers.Hosts,
+
+			DashboardPerIP:          cfg.RateLimits.DashboardPerIP,
+			DashboardLoginFailures:  cfg.RateLimits.DashboardLoginFailures,
+			DashboardMemberFailures: cfg.RateLimits.DashboardMemberFailures,
+			MemberKeys:              cfg.MasterKeys,
 		})
 		if err != nil {
 			return err

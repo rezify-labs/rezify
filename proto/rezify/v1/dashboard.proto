@@ -1,0 +1,250 @@
+syntax = "proto3";
+
+package rezify.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1";
+
+// DashboardAuthService signs members in and out of the dashboard. It takes no service
+// key. Login sets the session cookie (__Host-rezify_session, HttpOnly, Secure,
+// SameSite=Lax) and returns a CSRF token; every other call sends the cookie and the
+// token in the X-Rezify-CSRF header. Errors never reveal whether an email is a member.
+service DashboardAuthService {
+  // Login checks the email, the password and, when the member has TOTP, its code.
+  rpc Login(LoginRequest) returns (LoginResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/login"
+      body: "*"
+    };
+  }
+
+  // Logout revokes the calling session.
+  rpc Logout(LogoutRequest) returns (LogoutResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/logout"
+      body: "*"
+    };
+  }
+
+  // GetMe returns the signed-in member and their roles.
+  rpc GetMe(GetMeRequest) returns (GetMeResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/me"};
+  }
+
+  // ListSessions returns the member's live sessions.
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/sessions"};
+  }
+
+  // RevokeSession ends one of the member's own sessions.
+  rpc RevokeSession(RevokeSessionRequest) returns (RevokeSessionResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/sessions/{session_id}:revoke"
+      body: "*"
+    };
+  }
+
+  // EnrollTotp starts TOTP enrolment and returns the secret once, as an otpauth:// URI.
+  // It is refused once TOTP is enabled.
+  rpc EnrollTotp(EnrollTotpRequest) returns (EnrollTotpResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/totp:enroll"
+      body: "*"
+    };
+  }
+
+  // ConfirmTotp enables TOTP with a first code from the enrolled secret.
+  rpc ConfirmTotp(ConfirmTotpRequest) returns (ConfirmTotpResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/totp:confirm"
+      body: "*"
+    };
+  }
+}
+
+// MemberService manages members and their roles. Owners manage everyone; an app's
+// admins manage roles on that app only.
+service MemberService {
+  // CreateMember adds a member with a first password (owner only).
+  rpc CreateMember(CreateMemberRequest) returns (CreateMemberResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/members"
+      body: "*"
+    };
+  }
+
+  // ListMembers pages through members in id order (owner only).
+  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/members"};
+  }
+
+  // SetRole gives a member a role on an app (owner, or that app's admin).
+  rpc SetRole(SetRoleRequest) returns (SetRoleResponse) {
+    option (google.api.http) = {
+      put: "/v1/dashboard/apps/{app_id}/members/{member_id}"
+      body: "*"
+    };
+  }
+
+  // RemoveRole takes a member's role on an app away (owner, or that app's admin).
+  rpc RemoveRole(RemoveRoleRequest) returns (RemoveRoleResponse) {
+    option (google.api.http) = {delete: "/v1/dashboard/apps/{app_id}/members/{member_id}"};
+  }
+
+  // DisableMember stops a member from signing in and ends their sessions (owner only).
+  // The last active owner cannot be disabled.
+  rpc DisableMember(DisableMemberRequest) returns (DisableMemberResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/members/{member_id}:disable"
+      body: "*"
+    };
+  }
+
+  // SetRequireTotp switches the install-wide TOTP requirement (owner only).
+  rpc SetRequireTotp(SetRequireTotpRequest) returns (SetRequireTotpResponse) {
+    option (google.api.http) = {
+      put: "/v1/dashboard/settings/require-totp"
+      body: "*"
+    };
+  }
+}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_ADMIN = 1;
+  ROLE_EDITOR = 2;
+  ROLE_VIEWER = 3;
+}
+
+message LoginRequest {
+  string email = 1;
+  // Never logged or stored.
+  string password = 2;
+  // Required when the member has TOTP enabled.
+  string totp_code = 3;
+}
+
+message LoginResponse {
+  // Send it back in the X-Rezify-CSRF header.
+  string csrf_token = 1;
+  // True while the install requires TOTP and this member has none: only TOTP
+  // enrolment, GetMe and Logout are allowed until it is confirmed.
+  bool totp_enrollment_required = 2;
+}
+
+message LogoutRequest {}
+
+message LogoutResponse {}
+
+message GetMeRequest {}
+
+message AppRole {
+  string app_id = 1;
+  Role role = 2;
+}
+
+message GetMeResponse {
+  string member_id = 1;
+  string email = 2;
+  bool owner = 3;
+  bool totp_enabled = 4;
+  repeated AppRole roles = 5;
+}
+
+message ListSessionsRequest {}
+
+message Session {
+  string id = 1;
+  string ip = 2;
+  string user_agent = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp last_seen_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  bool current = 7;
+}
+
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+}
+
+message RevokeSessionRequest {
+  string session_id = 1;
+}
+
+message RevokeSessionResponse {}
+
+message EnrollTotpRequest {}
+
+message EnrollTotpResponse {
+  // Shown once. Open it in an authenticator app, or render it as a QR code.
+  string provisioning_uri = 1;
+}
+
+message ConfirmTotpRequest {
+  string code = 1;
+}
+
+message ConfirmTotpResponse {}
+
+message CreateMemberRequest {
+  string email = 1;
+  // At least 12 bytes. Never logged or stored.
+  string password = 2;
+  bool owner = 3;
+}
+
+message CreateMemberResponse {
+  string member_id = 1;
+}
+
+message ListMembersRequest {
+  // Members after this id; empty for the first page.
+  string after_id = 1;
+  // 1 to 500; 0 means 100.
+  int32 page_size = 2;
+}
+
+message Member {
+  string id = 1;
+  string email = 2;
+  bool owner = 3;
+  bool disabled = 4;
+  bool totp_enabled = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp last_login_at = 7;
+}
+
+message ListMembersResponse {
+  repeated Member members = 1;
+  // Pass as after_id for the next page; empty on the last page.
+  string next_after_id = 2;
+}
+
+message SetRoleRequest {
+  string app_id = 1;
+  string member_id = 2;
+  Role role = 3;
+}
+
+message SetRoleResponse {}
+
+message RemoveRoleRequest {
+  string app_id = 1;
+  string member_id = 2;
+}
+
+message RemoveRoleResponse {}
+
+message DisableMemberRequest {
+  string member_id = 1;
+}
+
+message DisableMemberResponse {}
+
+message SetRequireTotpRequest {
+  bool require_totp = 1;
+}
+
+message SetRequireTotpResponse {}

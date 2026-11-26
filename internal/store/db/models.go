@@ -94,10 +94,48 @@ type IdvSecret struct {
 	ExpiresAt  *time.Time
 }
 
+type InstallSetting struct {
+	ID          bool
+	RequireTotp bool
+}
+
 type LeaderLease struct {
 	Name      string
 	Holder    uuid.UUID
 	ExpiresAt time.Time
+}
+
+type Member struct {
+	ID             uuid.UUID
+	Email          string
+	PasswordHash   string
+	Owner          bool
+	Status         string
+	TotpSealed     []byte
+	TotpKeyVersion *int32
+	TotpEnabledAt  *time.Time
+	TotpLastStep   int64
+	CreatedAt      time.Time
+	LastLoginAt    *time.Time
+}
+
+type MemberRole struct {
+	MemberID uuid.UUID
+	AppID    uuid.UUID
+	Role     string
+}
+
+type MemberSession struct {
+	ID         uuid.UUID
+	MemberID   uuid.UUID
+	TokenHash  []byte
+	CsrfHash   []byte
+	Ip         *netip.Addr
+	UserAgent  *string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
+	RevokedAt  *time.Time
 }
 
 type Notification struct {
