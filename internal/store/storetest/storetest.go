@@ -24,6 +24,7 @@ var (
 	once       sync.Once
 	shared     *store.Store
 	runtimeURL string
+	ownerURL   string
 	startErr   error
 )
 
@@ -71,7 +72,8 @@ func start(ctx context.Context) (*store.Store, error) {
 	dbURL := func(cred string) string {
 		return strings.Replace(strings.Replace(superURL, "postgres:postgres@", cred+"@", 1), "/postgres?", "/rezify?", 1)
 	}
-	owner, err := store.OpenMigrator(ctx, dbURL("rezify_owner:owner"))
+	ownerURL = dbURL("rezify_owner:owner")
+	owner, err := store.OpenMigrator(ctx, ownerURL)
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +90,14 @@ func URL(t testing.TB) string {
 	t.Helper()
 	Get(t)
 	return runtimeURL
+}
+
+// OwnerURL returns the owner role's connection URL, for tests that need DDL the runtime
+// role cannot run (an old partition, for instance).
+func OwnerURL(t testing.TB) string {
+	t.Helper()
+	Get(t)
+	return ownerURL
 }
 
 // PublicKey returns an environment's public key.

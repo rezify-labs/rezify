@@ -497,6 +497,17 @@ func (q *Queries) DropOldDeliveryPartitions(ctx context.Context, keepDays int32)
 	return dropped, err
 }
 
+const dropOldNotificationPartitions = `-- name: DropOldNotificationPartitions :one
+SELECT rezify_drop_old_notification_partitions($1::integer)::integer AS dropped
+`
+
+func (q *Queries) DropOldNotificationPartitions(ctx context.Context, keepMonths int32) (int32, error) {
+	row := q.db.QueryRow(ctx, dropOldNotificationPartitions, keepMonths)
+	var dropped int32
+	err := row.Scan(&dropped)
+	return dropped, err
+}
+
 const ensureDeliveryPartitions = `-- name: EnsureDeliveryPartitions :one
 SELECT rezify_ensure_delivery_partitions($1::integer)::integer AS created
 `
