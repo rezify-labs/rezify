@@ -271,7 +271,11 @@ func (w *worker) handle(ctx context.Context, job queue.Job) error {
 		}
 		j.Owner = owner // retries inherit it
 		var sent []Outcome
-		sent, retry, deferred, wait, handedKeys = w.send(ctx, log, j, n, content, s, owner, devices, targets)
+		msg, err := w.messages(ctx, log, j.EnvID, content, devices)
+		if err != nil {
+			return err
+		}
+		sent, retry, deferred, wait, handedKeys = w.send(ctx, log, j, n, msg, s, owner, devices, targets)
 		outcomes = append(outcomes, sent...)
 	}
 	// Deferred devices were never sent to: they keep their attempt, up to a bound, so a
@@ -373,7 +377,7 @@ const maxDeferrals = 10
 // send sends to every device, at most SendConcurrency at once. Devices it cannot start
 // before the job's deadline, or cannot claim while the deduper is unavailable, are
 // returned as deferred, unclaimed: they were never sent to.
-func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.DeliveryJob, n db.Notification, content pipeline.Content,
+func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.DeliveryJob, n db.Notification, msg func(pipeline.DeliveryDevice) (pipeline.Message, error),
 	s provider.Sender, owner string, devices []pipeline.DeliveryDevice, targets map[uuid.UUID]db.ListDeliveryTargetsRow,
 ) ([]Outcome, []pipeline.DeliveryDevice, []pipeline.DeliveryDevice, time.Duration, []string) {
 	var mu sync.Mutex
@@ -383,6 +387,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 	var handedKeys []string
 	credentialRefused, refusals := "", 0
 	badRequests, badDetail := 0, "" // a provider refusing most of a job's messages is a setup problem
+	renderFailed, renderDetail := 0, ""
 	sem := make(chan struct{}, w.o.SendConcurrency)
 	var wg sync.WaitGroup
 	bg := context.WithoutCancel(ctx) // dedupe updates must land even after the job's deadline
@@ -407,6 +412,25 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 		if !claimed {
 			continue // sent already, or being sent by another job
 		}
+		// Rendered before taking a send slot, so template work never holds the provider's
+		// bulkhead. A message that does not render never will: the phone is not handed
+		// on to its other identities, which would fail the same way.
+		m, merr := msg(d)
+		if merr != nil {
+			renderFailed++
+			if renderDetail == "" {
+				renderDetail = merr.Error()
+			}
+			nd := d
+			nd.Fallback = nil
+			cctx, cancel := short()
+			_ = w.o.Dedupe.Confirm(cctx, key, w.o.DedupeFor)
+			cancel()
+			mu.Lock()
+			outcomes = append(outcomes, Outcome{Device: nd, Status: "failed", Class: "bad_request"})
+			mu.Unlock()
+			continue
+		}
 		sem <- struct{}{}
 		providerSends := w.sends[j.Provider]
 		providerSends <- struct{}{} // every send ends within the client's timeout
@@ -414,7 +438,7 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 		go func() {
 			defer func() { <-providerSends; <-sem; wg.Done() }()
 			o := Outcome{Device: d}
-			r, panicked := sendOne(ctx, s, targets[d.ID], n.Lane == "transactional", j.NotificationID.String(), content.For(d.Message))
+			r, panicked := sendOne(ctx, s, targets[d.ID], n.Lane == "transactional", j.NotificationID.String(), m)
 			switch {
 			case panicked:
 				o.Status, o.Class = "failed", "internal"
@@ -466,6 +490,12 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 		}()
 	}
 	wg.Wait()
+	if renderFailed > 0 {
+		var content pipeline.Content
+		_ = json.Unmarshal(n.Content, &content)
+		log.Warn("deliver: the notification's template did not render for some subscribers; they were not sent to",
+			"failed", renderFailed, "devices", len(devices), "workflow", content.Workflow, "template_version", content.TemplateVersion, "detail", renderDetail)
+	}
 	// A web push subscription made with another key is refused alone, and anyone can
 	// register one: only most of a job refused points at the environment's credential.
 	if refusals > 0 && refusals*2 >= len(devices) {
@@ -478,6 +508,58 @@ func (w *worker) send(ctx context.Context, log *slog.Logger, j pipeline.Delivery
 			"refused", badRequests, "devices", len(devices), "detail", badDetail)
 	}
 	return outcomes, retry, deferred, wait, handedKeys
+}
+
+// messages returns each device's message. Templated content (it reads the subscriber)
+// is rendered here, for each subscriber, after reading the job's subscribers in one
+// query; anything else is resolved by locale, as stored.
+func (w *worker) messages(ctx context.Context, log *slog.Logger, env uuid.UUID, c pipeline.Content, devices []pipeline.DeliveryDevice) (func(pipeline.DeliveryDevice) (pipeline.Message, error), error) {
+	r, err := pipeline.NewRenderer(c)
+	if err != nil {
+		log.Warn("deliver: a notification's template does not parse", "err", err)
+		return func(pipeline.DeliveryDevice) (pipeline.Message, error) { return pipeline.Message{}, err }, nil
+	}
+	if !c.Templated {
+		return func(d pipeline.DeliveryDevice) (pipeline.Message, error) { return r.Message(d.Message, nil) }, nil
+	}
+	ids := make([]uuid.UUID, 0, len(devices))
+	seen := make(map[uuid.UUID]bool, len(devices))
+	for _, d := range devices {
+		if !seen[d.SubscriberID] {
+			seen[d.SubscriberID] = true
+			ids = append(ids, d.SubscriberID)
+		}
+	}
+	var rows []db.ListSubscribersForRenderRow
+	if err := w.o.Store.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListSubscribersForRender(ctx, db.ListSubscribersForRenderParams{EnvID: env, Ids: ids})
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	subs := make(map[uuid.UUID]map[string]any, len(rows))
+	for _, row := range rows {
+		attrs := map[string]any{}
+		_ = json.Unmarshal(row.Attributes, &attrs) // stored as a JSON object by the subscriber API
+		attrs["external_id"] = row.ExternalID
+		subs[row.ID] = attrs
+	}
+	// A subscriber's phones share one render. Called from one goroutine only.
+	type rendered struct {
+		m   pipeline.Message
+		err error
+	}
+	cache := map[string]rendered{}
+	return func(d pipeline.DeliveryDevice) (pipeline.Message, error) {
+		k := d.SubscriberID.String() + "/" + d.Message
+		if c, ok := cache[k]; ok {
+			return c.m, c.err
+		}
+		m, err := r.Message(d.Message, subs[d.SubscriberID])
+		cache[k] = rendered{m, err}
+		return m, err
+	}, nil
 }
 
 // sendOne sends one message, turning a panic in a sender into a failed outcome rather

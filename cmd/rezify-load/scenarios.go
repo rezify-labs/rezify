@@ -21,7 +21,11 @@ import (
 )
 
 func (e *env) post(ctx context.Context, path, body string) (int, []byte, error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, e.apiURL+path, strings.NewReader(body))
+	return e.request(ctx, http.MethodPost, path, body)
+}
+
+func (e *env) request(ctx context.Context, method, path, body string) (int, []byte, error) {
+	req, _ := http.NewRequestWithContext(ctx, method, e.apiURL+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+e.key)
 	resp, err := http.DefaultClient.Do(req)
@@ -95,9 +99,25 @@ func (e *env) broadcast(ctx context.Context) error {
 }
 
 func (e *env) sendAll(ctx context.Context) (uuid.UUID, time.Time, error) {
+	send := `{"audience":{"all":true},"content":{"title":"Load test","body":"Hello from rezify-load"},"lane":"LANE_BULK"}`
+	if e.o.template != "" {
+		title := map[string]string{"payload": "Load test {{run}}", "subscriber": "Hi {{subscriber.external_id}}"}[e.o.template]
+		if title == "" {
+			return uuid.Nil, time.Time{}, fmt.Errorf("-template must be payload or subscriber")
+		}
+		base := "/v1/environments/" + e.envID.String()
+		for _, r := range [][2]string{
+			{base + "/templates/load", `{"content":{"title":"` + title + `","body":"Hello from {{who | default \"rezify-load\"}}"}}`},
+			{base + "/workflows/load", `{"workflow":{"category":"load","templateKey":"load"}}`},
+		} {
+			if code, body, err := e.request(ctx, http.MethodPut, r[0], r[1]); err != nil || code != http.StatusOK {
+				return uuid.Nil, time.Time{}, fmt.Errorf("set up %s: %d %s: %w", r[0], code, body, err)
+			}
+		}
+		send = `{"audience":{"all":true},"workflow":"load","payload":{"run":1}}`
+	}
 	sent := time.Now()
-	code, body, err := e.post(ctx, "/v1/environments/"+e.envID.String()+"/notifications",
-		`{"audience":{"all":true},"content":{"title":"Load test","body":"Hello from rezify-load"},"lane":"LANE_BULK"}`)
+	code, body, err := e.post(ctx, "/v1/environments/"+e.envID.String()+"/notifications", send)
 	if err != nil || code != http.StatusOK {
 		return uuid.Nil, sent, fmt.Errorf("send: %d %s: %w", code, body, err)
 	}

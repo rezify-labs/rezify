@@ -56,6 +56,7 @@ type options struct {
 	latency  time.Duration
 	out      string
 	sample   float64
+	template string
 }
 
 func main() {
@@ -71,6 +72,7 @@ func main() {
 	flag.DurationVar(&o.latency, "latency", 0, "latency the fake providers add to every send")
 	flag.StringVar(&o.out, "out", "", "directory for logs and the report (default bin/load-SCENARIO-TIME)")
 	flag.Float64Var(&o.sample, "explain-sample", 0.02, "share of Rezify's queries whose plans are logged (explain)")
+	flag.StringVar(&o.template, "template", "", "broadcast through a workflow: payload (rendered once per locale) or subscriber (per subscriber); empty sends inline content")
 	flag.Parse()
 	if o.out == "" {
 		o.out = filepath.Join("bin", "load-"+o.scenario+"-"+time.Now().Format("20060102-150405"))
@@ -257,7 +259,7 @@ func (e *env) tenant(ctx context.Context) error {
 		return err
 	}
 	if e.key, _, err = auth.New(e.st).CreateKey(ctx, auth.CreateKeyRequest{
-		ServiceID: svc, EnvIDs: []uuid.UUID{e.envID}, Scopes: []string{auth.ScopeSend, auth.ScopeSubscribersWrite, auth.ScopeSubscribersRead}, Actor: "load",
+		ServiceID: svc, EnvIDs: []uuid.UUID{e.envID}, Scopes: []string{auth.ScopeSend, auth.ScopeSubscribersWrite, auth.ScopeSubscribersRead, auth.ScopeTemplatesWrite}, Actor: "load",
 	}); err != nil {
 		return err
 	}

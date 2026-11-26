@@ -1,0 +1,107 @@
+syntax = "proto3";
+
+package rezify.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "rezify/v1/notifications.proto";
+
+option go_package = "github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1";
+
+// TemplateService stores message templates. Every save makes a new version; versions
+// never change. Needs the templates:write scope.
+//
+// Fields may use {{tags}}: {{name}} or {{payload.name}} reads the send's payload,
+// {{subscriber.first_name}} the subscriber's attributes (and {{subscriber.external_id}}),
+// {{#x}}…{{/x}} repeats or shows a part, {{^x}}…{{/x}} shows it when x is empty, and
+// filters | upper, | lower and | default "text" change a value.
+service TemplateService {
+  rpc SaveTemplate(SaveTemplateRequest) returns (SaveTemplateResponse) {
+    option (google.api.http) = {
+      put: "/v1/environments/{environment_id}/templates/{key}"
+      body: "*"
+    };
+  }
+
+  // GetTemplate returns a version; version 0 is the latest.
+  rpc GetTemplate(GetTemplateRequest) returns (GetTemplateResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/templates/{key}"};
+  }
+}
+
+// WorkflowService stores workflows: what a notification sent by key does. Needs the
+// templates:write scope.
+service WorkflowService {
+  rpc SaveWorkflow(SaveWorkflowRequest) returns (SaveWorkflowResponse) {
+    option (google.api.http) = {
+      put: "/v1/environments/{environment_id}/workflows/{key}"
+      body: "*"
+    };
+  }
+
+  rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/workflows/{key}"};
+  }
+}
+
+message SaveTemplateRequest {
+  string environment_id = 1;
+  // 1 to 64 characters: lowercase letters, digits, _ and -.
+  string key = 2;
+  // The same shape as a notification's inline content, with {{tags}} in any text.
+  Content content = 3;
+}
+
+message SaveTemplateResponse {
+  int32 version = 1;
+}
+
+message GetTemplateRequest {
+  string environment_id = 1;
+  string key = 2;
+  int32 version = 3;
+}
+
+message Template {
+  string key = 1;
+  int32 version = 2;
+  Content content = 3;
+  // True when a field reads {{subscriber.…}}: the template is then rendered for each
+  // subscriber, which costs more for large sends than one render per locale.
+  bool uses_subscriber = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+message GetTemplateResponse {
+  Template template = 1;
+}
+
+message Workflow {
+  string key = 1;
+  // What subscribers' preferences, frequency caps and quiet hours apply to, such as
+  // "orders" or "marketing". Same character rules as a key.
+  string category = 2;
+  // LANE_UNSPECIFIED means bulk.
+  Lane lane = 3;
+  // Sent whatever the subscriber's preferences, caps and quiet hours: an OTP or a
+  // security alert. Must be transactional.
+  bool critical = 4;
+  string template_key = 5;
+}
+
+message SaveWorkflowRequest {
+  string environment_id = 1;
+  string key = 2;
+  Workflow workflow = 3;
+}
+
+message SaveWorkflowResponse {}
+
+message GetWorkflowRequest {
+  string environment_id = 1;
+  string key = 2;
+}
+
+message GetWorkflowResponse {
+  Workflow workflow = 1;
+}

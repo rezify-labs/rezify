@@ -304,14 +304,23 @@ func (c Content) MessageKey(locale string) string {
 	return ""
 }
 
-// Content is a notification's message as stored (spec 5.1). Workflows and templates
-// will add another source of content; inline content stays.
+// Content is a notification's message as stored (spec 5.1): inline, or from a workflow,
+// whose details are copied in when the notification is accepted.
 type Content struct {
 	Title     string             `json:"title,omitempty"`
 	Body      string             `json:"body,omitempty"`
 	Data      map[string]string  `json:"data,omitempty"`
 	ImageURL  string             `json:"image_url,omitempty"`
 	Localized map[string]Variant `json:"localized,omitempty"`
+
+	Workflow        string `json:"workflow,omitempty"`
+	Category        string `json:"category,omitempty"`
+	Critical        bool   `json:"critical,omitempty"`
+	TemplateVersion int    `json:"template_version,omitempty"`
+	// Templated: the text fields are template source that reads the subscriber, so the
+	// provider worker renders them per subscriber with Payload (see Renderer).
+	Templated bool            `json:"templated,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
 // Variant is a locale's version of the title, body and image.

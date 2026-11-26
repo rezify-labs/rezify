@@ -205,7 +205,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 ### 2.5 Sending notifications ✅ (trigger, planning, batch worker and every v1 provider)
 - **Endpoint:** `POST /v1/environments/{env}/notifications` (`NotificationService.SendNotification`, scope `notifications:send`).
   - **Audience:** `{"subscribers":{"externalIds":[…]}}` (1–1,000, duplicates dropped, unknown ids skipped later), or `{"all":true}`.
-- **Content:** inline, until workflows and templates arrive with the dashboard.
+- **Content:** inline (below), or a workflow and its payload instead (2.8).
   - Fields: `title`, `body`, `data`, `imageUrl` (https), and `localized` variants by BCP 47 locale.
   - Locale resolution: the exact locale (bn-BD), then its language (bn), then the defaults. Empty variant fields fall back to the defaults.
   - **Limits:**
@@ -242,6 +242,22 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
   - Guide: `docs/operations/providers.md`.
 - **Upgrade note:** migrations 00009 (`subscribers_by_env_id`) and 00014 (`devices_page`, replacing `devices_by_subscriber`) build their indexes `CONCURRENTLY`, outside a transaction. If one is interrupted, drop the invalid index and run `rezify migrate` again.
 - **Device page index** (00014): `devices_page (env_id, subscriber_id, id) INCLUDE (provider, installation_id, last_seen_at) WHERE active` makes the batch worker's device page an index-only scan without a sort. Trade-off: `last_seen_at` is in the index, so re-registering a device is no longer a HOT update.
+
+### 2.8 Templates and workflows ✅ (Phase 2.1a)
+- **API:** `TemplateService` (`PUT/GET /v1/environments/{env}/templates/{key}`, `?version=N`) and `WorkflowService` (`PUT/GET …/workflows/{key}`), scope `templates:write`. OpenAPI: `openapi/gen/rezify/v1/templates.openapi.yaml`.
+- **Templates:** the shape of inline content (title, body, image, data, localized variants) with `{{tags}}`. Every save is a new, immutable version; keys are 1 to 64 of `a-z 0-9 _ -`.
+- **Tags:** `{{name}}` and `{{payload.a.b}}` read the send's payload; `{{subscriber.attr}}` and `{{subscriber.external_id}}` the subscriber; `{{#x}}…{{/x}}` shows a part when x is true or repeats it for each item of a list; `{{^x}}…{{/x}}` when x is empty; `{{! comment }}`; filters `| upper`, `| lower`, `| default "text"`. No escaping (push is text). Values are data: a value that looks like a tag is printed, never rendered.
+- **Limits:** 8 KB of source per field, 8 nested sections, 100 items per list. Work is counted in steps (a node, a section item, 64 bytes a filter changes): 20,000 for a whole message, 100,000 for every locale of a notification rendered at accept time. The rendered message must fit the 3.5 KB variant limit and keep an https image.
+- **Numbers** in the payload pass through JSON doubles: integers above 2^53 lose precision. Send large ids as strings.
+- **Workflows:** a key, a `category` (what 2.1b–d's preferences, caps and quiet hours key on), a lane, `critical` (must be transactional) and a template key. One push step for now.
+- **Sending:** `SendNotification` with `workflow` and `payload` (a JSON object, at most 16 KB) instead of `content`. The lane is the workflow's (a different `lane` is refused; a key limited to the other lane gets 403). The workflow and the template's latest version are copied into the notification when it is accepted, so later edits never change it; the stored content names the workflow, category and template version.
+- **Where it renders:** a template without `{{subscriber.…}}` is rendered in the API, once per locale, and stored as plain content: a broadcast costs what inline content costs. One with subscriber tags is stored as source with the payload, and each provider job reads its subscribers in one query and renders each one; a subscriber whose message does not render is recorded `failed` / `bad_request`, not sent and not handed on to the phone's other identities, and the job logs one warning with the workflow and template version. Rendering happens before a send slot is taken, and a subscriber's phones share one render. `GetTemplate` reports `usesSubscriber`.
+- **Idempotency:** a retry with the same key returns the first notification before the workflow is read, so later template or workflow edits cannot turn a retry into an error.
+- **Concurrent saves** of one template are serialised by an advisory lock; each gets the next version.
+- **Audit:** `template.saved` (with the version) and `workflow.saved`, actor the service.
+- **Tables:** `templates`, `workflows` (migration 00017), forced RLS.
+- **Not yet (📋):** delay, digest and fallback steps; promotion from development to production; template editing in the dashboard.
+- **Guide:** `docs/operations/templates.md`. **Code:** `internal/template`, `internal/pipeline/render.go`, `internal/api/templates.go`, `internal/deliver` (`messages`), `proto/rezify/v1/templates.proto`.
 
 ### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋
 Design: spec section 4.1.
@@ -293,6 +309,7 @@ Design: spec section 4.1.
 | Access-token cache shared by providers with OAuth-style tokens (one mint for all callers, refusals remembered for a minute, the refusal policy before and after a delivery) | ✅ | `internal/provider/tokens` (HMS, OPPO, vivo, Honor) |
 | UnifiedPush allowlist cache (read every 30 s outside the lock, last list kept on failure, empty before any read) and the public-address dialer | ✅ | `internal/pushservers`, `internal/provider/unifiedpush` |
 | Provider contract suite: sends, gone tokens trusted after a delivery, per-device auth errors, multi-device tokens, retries, deadlines, concurrency, no secrets in results | ✅ | `internal/provider/providertest` (HMS, Xiaomi, OPPO, vivo, Honor) |
+| Template engine: logic-less, parsed when saved, bounded renders, values never treated as source; fuzzed | ✅ | `internal/template` |
 | Code generation: buf + plugins in pinned tool modules | ✅ | `tools/`, `make proto-generate` |
 | Fake providers for tests and load tests; every HTTP fake on one address (`fakeproviders.NewAll`) | ✅ | `test/fakeproviders`, `rezify-fakes` |
 | Load harness: containers, seeding, Rezify as real processes, k6 scenarios, exact-count checks, `pg_stat_statements` and `auto_explain` reports | ✅ | `cmd/rezify-load`, `test/load`, `docs/plans/2026-11-26-phase-1.8-load-tests.md` |
