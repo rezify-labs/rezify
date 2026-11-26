@@ -703,3 +703,34 @@ func TestDeliveryPartitionFunctionsCannotBeSteered(t *testing.T) {
 		t.Fatal("retention dropped today's partition")
 	}
 }
+
+func TestPoolSize(t *testing.T) {
+	ctx := context.Background()
+	for url, want := range map[string]int32{
+		appURL:                       DefaultMaxConns,
+		appURL + "&pool_max_conns=5": 5,
+	} {
+		st, err := Open(ctx, url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.pool.Config().MaxConns; got != want {
+			t.Errorf("max conns %d, want %d", got, want)
+		}
+		st.Close()
+	}
+}
+
+func TestSetsPoolMax(t *testing.T) {
+	for in, want := range map[string]bool{
+		"postgres://u:p@h/db?sslmode=disable&pool_max_conns=5":            true,
+		"postgres://u:pool_max_conns@h/db?application_name=x":             false,
+		"postgres://u:p@h/pool_max_conns?application_name=pool_max_conns": false,
+		"host=h user=u pool_max_conns=5":                                  true,
+		"host=h user=u application_name=pool_max_conns":                   false,
+	} {
+		if got := setsPoolMax(in); got != want {
+			t.Errorf("setsPoolMax(%q) = %v, want %v", in, got, want)
+		}
+	}
+}

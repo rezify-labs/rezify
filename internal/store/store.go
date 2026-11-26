@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	neturl "net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +41,11 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+// DefaultMaxConns is the connection pool size when the URL does not set pool_max_conns.
+// Each process opens up to this many: keep processes × DefaultMaxConns under
+// PostgreSQL's max_connections (100 by default), or put PgBouncer in front.
+const DefaultMaxConns = 32
+
 // Open connects as the runtime role. It refuses superusers, BYPASSRLS roles and any
 // role that owns (or inherits ownership of) Rezify's tables.
 func Open(ctx context.Context, url string) (*Store, error) {
@@ -54,6 +61,12 @@ func open(ctx context.Context, url string, runtime bool) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("store: REZIFY_DATABASE_URL is not a valid PostgreSQL URL") // the URL may hold a password
+	}
+	// pgx's default (the larger of 4 and the CPU count) left the 1.8 load tests waiting
+	// for connections: every role's jobs and the API share one pool. pool_max_conns in
+	// the URL still wins; behind PgBouncer, size the two together.
+	if !setsPoolMax(url) {
+		cfg.MaxConns = max(cfg.MaxConns, DefaultMaxConns)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -188,4 +201,18 @@ func (l *Lease) Release(ctx context.Context) error {
 	return l.st.Admin(ctx, func(q *db.Queries) error {
 		return q.ReleaseLease(ctx, db.ReleaseLeaseParams{Name: l.name, Holder: l.holder})
 	})
+}
+
+// setsPoolMax reports whether a URL (postgres://...?pool_max_conns=N) or a key=value
+// connection string sets pool_max_conns itself.
+func setsPoolMax(s string) bool {
+	if u, err := neturl.Parse(s); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		return u.Query().Has("pool_max_conns")
+	}
+	for _, f := range strings.Fields(s) {
+		if k, _, ok := strings.Cut(f, "="); ok && k == "pool_max_conns" {
+			return true
+		}
+	}
+	return false
 }

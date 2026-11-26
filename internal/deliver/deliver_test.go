@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -856,5 +857,92 @@ func TestDeliversThroughEveryOEM(t *testing.T) {
 				t.Fatalf("recorded %v", c)
 			}
 		})
+	}
+}
+
+// peakSender records the most sends in flight at once.
+type peakSender struct {
+	mu        sync.Mutex
+	now, peak int
+}
+
+func (p *peakSender) Send(context.Context, provider.Target, pipeline.Message) provider.Result {
+	p.mu.Lock()
+	p.now++
+	p.peak = max(p.peak, p.now)
+	p.mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	p.mu.Lock()
+	p.now--
+	p.mu.Unlock()
+	return provider.Result{Class: provider.Sent, MessageID: "m"}
+}
+
+// Jobs run many at once, for transactional sends of one device each, but the sends of a
+// provider across every job are bounded, so a broadcast's jobs cannot multiply them.
+func TestSendsAcrossJobsAreBoundedPerProvider(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	p := &peakSender{}
+	f.o.Factories["fcm"] = func([]byte) (provider.Sender, error) { return p, nil }
+	f.o.SendConcurrency, f.o.ProviderSends = 8, 5
+	h := Handler(f.o)
+	var wg sync.WaitGroup
+	for range 4 {
+		ds := f.devices(t, 8)
+		id, at := f.notification(t, "")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := h(context.Background(), job(t, id, at, f.env, ds, 0)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if p.peak > 5 || p.peak < 2 {
+		t.Fatalf("peak %d sends in flight, want at most ProviderSends (5) and several", p.peak)
+	}
+}
+
+func TestDefaultsSuitTransactionalSends(t *testing.T) {
+	o := Options{}
+	o.defaults()
+	if o.Concurrency < 64 || o.ProviderSends != 8*o.SendConcurrency {
+		t.Fatalf("concurrency %d, provider sends %d", o.Concurrency, o.ProviderSends)
+	}
+}
+
+// Devices not started before the job's deadline were never sent to: their job keeps
+// its attempt, so a slow provider cannot spend a device's attempts on deferrals alone.
+// Deferrals are bounded; past the bound they count as attempts again.
+func TestDeferredDevicesKeepTheirAttempt(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	ds := f.devices(t, 2)
+	id, at := f.notification(t, "")
+	o := f.o
+	o.SendMargin = time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := Handler(o)(ctx, job(t, id, at, f.env, ds, 3)); err != nil {
+		t.Fatal(err)
+	}
+	j, err := pipeline.DecodeDelivery(consumeOne(t, f.q).Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Attempt != 3 || j.Deferrals != 1 || len(j.Devices) != 2 {
+		t.Fatalf("deferred job: attempt %d, deferrals %d, %d devices; want 3, 1, 2", j.Attempt, j.Deferrals, len(j.Devices))
+	}
+	j.Deferrals = maxDeferrals
+	b, _ := json.Marshal(j)
+	if err := Handler(o)(ctx, queue.Job{Queue: pipeline.DeliveryQueue("fcm"), Lane: queue.LaneBulk, Payload: b}); err != nil {
+		t.Fatal(err)
+	}
+	j2, err := pipeline.DecodeDelivery(consumeOne(t, f.q).Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j2.Attempt != 4 {
+		t.Fatalf("past the deferral bound: attempt %d, want 4", j2.Attempt)
 	}
 }

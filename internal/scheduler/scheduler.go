@@ -1,6 +1,6 @@
 // Package scheduler runs the scheduler role (spec 4, 5.1, 8): background work that must
 // happen once per install, on whichever instance holds leadership:
-//   - the outbox sweeper queues plan jobs the API could not;
+//   - the outbox sweeper queues the jobs the API could not: plan jobs, and lists' batches;
 //   - the stalled-plan sweeper re-queues notifications nobody is planning (a planner
 //     paused for backpressure, died, or its job was dead-lettered), and gives up on
 //     those it could not plan for a week;
@@ -134,12 +134,12 @@ func leadUntilLost(ctx context.Context, o Options, lease *store.Lease) {
 
 const sweepBatch = 500
 
-// Sweep queues the plan job of every outbox row older than the grace and removes the
-// row, returning how many it queued. It stops at the first queue error and leaves the
+// Sweep queues the job of every outbox row older than the grace (a plan job, or a list's
+// batch) and removes the row, returning how many it queued. It stops at the first queue error and leaves the
 // remaining rows for the next sweep. No transaction stays open while the queue is
 // called: rows are read, queued, then deleted one by one. A row queued twice (two
-// sweepers during a leader change, or a delete that failed) is harmless, because the
-// planner claims each notification once.
+// sweepers during a leader change, or a delete that failed) is harmless: the planner
+// claims each notification once, and the provider workers send each device once.
 func Sweep(ctx context.Context, o Options) (int, error) {
 	o.defaults()
 	total := 0
@@ -164,12 +164,12 @@ func sweepOnce(ctx context.Context, o Options) (int, bool, error) {
 	n := 0
 	defer func() {
 		if n > 0 {
-			o.Log.Info("scheduler: queued plan jobs from the outbox", "count", n)
+			o.Log.Info("scheduler: queued jobs from the outbox", "count", n)
 		}
 	}()
 	for _, r := range rows {
-		job := pipeline.PlanJob{NotificationID: r.NotificationID, EnvID: r.EnvID, CreatedAt: r.NotificationCreatedAt}
-		if err := pipeline.EnqueuePlan(ctx, o.Queue, job, queue.Lane(r.Lane)); err != nil {
+		job := pipeline.OutboxJob(r.NotificationID, r.EnvID, r.NotificationCreatedAt, r.Kind)
+		if err := job.Enqueue(ctx, o.Queue, queue.Lane(r.Lane)); err != nil {
 			return n, false, err // the rest wait for the next sweep
 		}
 		if err := o.Store.Admin(ctx, func(q *db.Queries) error { return q.DeleteOutbox(ctx, r.NotificationID) }); err != nil {

@@ -78,6 +78,38 @@ type BatchJob struct {
 	Through        uuid.UUID `json:"through"`
 }
 
+// Outboxed is the job an outbox row stands for: a plan job, or a list's single batch.
+type Outboxed struct {
+	plan  *PlanJob
+	batch *BatchJob
+}
+
+// OutboxJob is the job of an outbox row of kind "plan" or "batch".
+func OutboxJob(id, env uuid.UUID, createdAt time.Time, kind string) Outboxed {
+	if kind == "batch" {
+		return Outboxed{batch: &BatchJob{NotificationID: id, EnvID: env, CreatedAt: createdAt, Seq: 0, List: true}}
+	}
+	return Outboxed{plan: &PlanJob{NotificationID: id, EnvID: env, CreatedAt: createdAt}}
+}
+
+// NotificationID is the notification the job is for.
+func (o Outboxed) NotificationID() uuid.UUID {
+	if o.batch != nil {
+		return o.batch.NotificationID
+	}
+	return o.plan.NotificationID
+}
+
+// Enqueue queues the job. A list's batch carries the key the planner would have given
+// it, so queueing it twice (the API, then the sweeper) is absorbed like any batch
+// delivered twice: by the provider workers' per-device dedupe.
+func (o Outboxed) Enqueue(ctx context.Context, q queue.Driver, lane queue.Lane) error {
+	if o.batch != nil {
+		return EnqueueBatch(ctx, q, *o.batch, lane)
+	}
+	return EnqueuePlan(ctx, q, *o.plan, lane)
+}
+
 // EnqueueBatch queues j. A batch already pending under the same number counts as
 // success: a planner that resumes after a crash may queue its last batch again.
 func EnqueueBatch(ctx context.Context, q queue.Driver, j BatchJob, lane queue.Lane) error {
@@ -150,6 +182,9 @@ type DeliveryJob struct {
 	// Attempt counts sends of these devices: 0 for the batch's job, then 1, 2, ... for
 	// the jobs the provider worker queues for devices whose send must be retried.
 	Attempt int `json:"attempt,omitempty"`
+	// Deferrals counts how often these devices were put off without being sent to (the
+	// job's deadline came first); they keep their attempt meanwhile.
+	Deferrals int `json:"deferrals,omitempty"`
 	// Owner is the queue job that first claimed these devices; retries inherit it, so a
 	// retry can take back a claim its predecessor could not release.
 	Owner string `json:"owner,omitempty"`
@@ -200,7 +235,15 @@ func deliveryKey(j DeliveryJob) string {
 	// The attempt is part of the key: a retry of every device of a job must not be
 	// mistaken for that job, which is still pending while it queues the retry.
 	return "deliver:" + j.NotificationID.String() + ":" + strconv.Itoa(j.Seq) + ":" + j.Provider + ":" +
-		strconv.Itoa(j.Attempt) + ":" + hex.EncodeToString(sum[:16])
+		strconv.Itoa(j.Attempt) + deferrals(j.Deferrals) + ":" + hex.EncodeToString(sum[:16])
+}
+
+// deferrals keeps the keys of jobs never deferred as they were.
+func deferrals(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return "d" + strconv.Itoa(n)
 }
 
 // EnqueueDelivery queues j. A job already pending with the same devices counts as

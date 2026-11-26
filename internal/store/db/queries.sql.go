@@ -979,7 +979,7 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 }
 
 const insertOutbox = `-- name: InsertOutbox :exec
-INSERT INTO outbox (notification_id, env_id, lane, notification_created_at) VALUES ($1, $2, $3, $4)
+INSERT INTO outbox (notification_id, env_id, lane, notification_created_at, kind) VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertOutboxParams struct {
@@ -987,14 +987,52 @@ type InsertOutboxParams struct {
 	EnvID                 uuid.UUID
 	Lane                  string
 	NotificationCreatedAt time.Time
+	Kind                  string
 }
 
+// kind: plan (the planner pages through the audience) or batch (a list: one batch, the
+// API planned it).
 func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) error {
 	_, err := q.db.Exec(ctx, insertOutbox,
 		arg.NotificationID,
 		arg.EnvID,
 		arg.Lane,
 		arg.NotificationCreatedAt,
+		arg.Kind,
+	)
+	return err
+}
+
+const insertPlannedNotification = `-- name: InsertPlannedNotification :exec
+INSERT INTO notifications (id, env_id, service_id, api_key_id, lane, audience, content, idempotency_key, created_at,
+                           status, planned_at, plan_seq)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'planned', now(), 1)
+`
+
+type InsertPlannedNotificationParams struct {
+	ID             uuid.UUID
+	EnvID          uuid.UUID
+	ServiceID      *uuid.UUID
+	ApiKeyID       *uuid.UUID
+	Lane           string
+	Audience       json.RawMessage
+	Content        json.RawMessage
+	IdempotencyKey *string
+	CreatedAt      time.Time
+}
+
+// A list audience is one batch: stored planned, with that batch numbered 0.
+func (q *Queries) InsertPlannedNotification(ctx context.Context, arg InsertPlannedNotificationParams) error {
+	_, err := q.db.Exec(ctx, insertPlannedNotification,
+		arg.ID,
+		arg.EnvID,
+		arg.ServiceID,
+		arg.ApiKeyID,
+		arg.Lane,
+		arg.Audience,
+		arg.Content,
+		arg.IdempotencyKey,
+		arg.CreatedAt,
 	)
 	return err
 }
@@ -1332,7 +1370,7 @@ func (q *Queries) ListPushServers(ctx context.Context) ([]PushServer, error) {
 }
 
 const listStaleOutbox = `-- name: ListStaleOutbox :many
-SELECT notification_id, env_id, lane, notification_created_at, created_at FROM outbox
+SELECT notification_id, env_id, lane, notification_created_at, created_at, kind FROM outbox
 WHERE created_at < now() - make_interval(secs => $2::double precision)
 ORDER BY created_at
 LIMIT $1
@@ -1343,9 +1381,10 @@ type ListStaleOutboxParams struct {
 	OlderThanSeconds float64
 }
 
-// Rows whose plan job may never have been queued: older than the grace the API gets
-// to queue it itself. Not locked: the sweeper calls the queue outside any transaction,
-// and a plan job queued twice is harmless (the planner claims a notification once).
+// Rows whose job may never have been queued: older than the grace the API gets to
+// queue it itself. Not locked: the sweeper calls the queue outside any transaction,
+// and a job queued twice is harmless (the planner claims a notification once; the
+// provider workers send each device once).
 func (q *Queries) ListStaleOutbox(ctx context.Context, arg ListStaleOutboxParams) ([]Outbox, error) {
 	rows, err := q.db.Query(ctx, listStaleOutbox, arg.Limit, arg.OlderThanSeconds)
 	if err != nil {
@@ -1361,6 +1400,7 @@ func (q *Queries) ListStaleOutbox(ctx context.Context, arg ListStaleOutboxParams
 			&i.Lane,
 			&i.NotificationCreatedAt,
 			&i.CreatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}

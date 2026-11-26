@@ -134,6 +134,7 @@ type Outbox struct {
 	Lane                  string
 	NotificationCreatedAt time.Time
 	CreatedAt             time.Time
+	Kind                  string
 }
 
 type ProviderCredential struct {

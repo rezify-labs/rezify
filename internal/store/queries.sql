@@ -220,6 +220,12 @@ SELECT rezify_ensure_notification_partitions(@months_ahead::integer)::integer AS
 INSERT INTO notifications (id, env_id, service_id, api_key_id, lane, audience, content, idempotency_key, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
+-- name: InsertPlannedNotification :exec
+-- A list audience is one batch: stored planned, with that batch numbered 0.
+INSERT INTO notifications (id, env_id, service_id, api_key_id, lane, audience, content, idempotency_key, created_at,
+                           status, planned_at, plan_seq)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'planned', now(), 1);
+
 -- name: ClaimIdempotencyKey :execrows
 -- 1 when this request owns the key; 0 when an earlier request already holds it.
 INSERT INTO notification_idempotency (env_id, service_id, idempotency_key, notification_id)
@@ -236,15 +242,18 @@ DELETE FROM notification_idempotency WHERE env_id = $1 AND created_at < @before:
 SELECT * FROM notifications WHERE env_id = $1 AND id = $2 AND created_at = $3;
 
 -- name: InsertOutbox :exec
-INSERT INTO outbox (notification_id, env_id, lane, notification_created_at) VALUES ($1, $2, $3, $4);
+-- kind: plan (the planner pages through the audience) or batch (a list: one batch, the
+-- API planned it).
+INSERT INTO outbox (notification_id, env_id, lane, notification_created_at, kind) VALUES ($1, $2, $3, $4, $5);
 
 -- name: DeleteOutbox :exec
 DELETE FROM outbox WHERE notification_id = $1;
 
 -- name: ListStaleOutbox :many
--- Rows whose plan job may never have been queued: older than the grace the API gets
--- to queue it itself. Not locked: the sweeper calls the queue outside any transaction,
--- and a plan job queued twice is harmless (the planner claims a notification once).
+-- Rows whose job may never have been queued: older than the grace the API gets to
+-- queue it itself. Not locked: the sweeper calls the queue outside any transaction,
+-- and a job queued twice is harmless (the planner claims a notification once; the
+-- provider workers send each device once).
 SELECT * FROM outbox
 WHERE created_at < now() - make_interval(secs => @older_than_seconds::double precision)
 ORDER BY created_at
