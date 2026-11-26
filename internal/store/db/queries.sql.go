@@ -37,6 +37,22 @@ func (q *Queries) AcquireLease(ctx context.Context, arg AcquireLeaseParams) (int
 	return result.RowsAffected(), nil
 }
 
+const allowPushServer = `-- name: AllowPushServer :exec
+INSERT INTO push_servers (host, note, added_by) VALUES ($1, $2, $3)
+ON CONFLICT (host) DO UPDATE SET note = EXCLUDED.note, added_by = EXCLUDED.added_by, added_at = now()
+`
+
+type AllowPushServerParams struct {
+	Host    string
+	Note    string
+	AddedBy string
+}
+
+func (q *Queries) AllowPushServer(ctx context.Context, arg AllowPushServerParams) error {
+	_, err := q.db.Exec(ctx, allowPushServer, arg.Host, arg.Note, arg.AddedBy)
+	return err
+}
+
 const appendAudit = `-- name: AppendAudit :exec
 INSERT INTO audit_log (id, actor_type, actor_id, action, target, env_id, ip, meta)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -199,6 +215,17 @@ func (q *Queries) CountDeliveries(ctx context.Context, arg CountDeliveriesParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const countPushServers = `-- name: CountPushServers :one
+SELECT count(*) FROM push_servers
+`
+
+func (q *Queries) CountPushServers(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countPushServers)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createAPIKey = `-- name: CreateAPIKey :one
@@ -1274,6 +1301,36 @@ func (q *Queries) ListIDVSecretsNeedingRewrap(ctx context.Context, arg ListIDVSe
 	return items, nil
 }
 
+const listPushServers = `-- name: ListPushServers :many
+SELECT host, note, added_by, added_at FROM push_servers ORDER BY host LIMIT 1000
+`
+
+// Bounded: the CLI refuses to allow more than a few hundred push servers.
+func (q *Queries) ListPushServers(ctx context.Context) ([]PushServer, error) {
+	rows, err := q.db.Query(ctx, listPushServers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PushServer
+	for rows.Next() {
+		var i PushServer
+		if err := rows.Scan(
+			&i.Host,
+			&i.Note,
+			&i.AddedBy,
+			&i.AddedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStaleOutbox = `-- name: ListStaleOutbox :many
 SELECT notification_id, env_id, lane, notification_created_at, created_at FROM outbox
 WHERE created_at < now() - make_interval(secs => $2::double precision)
@@ -1541,6 +1598,17 @@ func (q *Queries) PruneIdempotencyKeys(ctx context.Context, arg PruneIdempotency
 	return result.RowsAffected(), nil
 }
 
+const pushServerListed = `-- name: PushServerListed :one
+SELECT EXISTS (SELECT 1 FROM push_servers WHERE host = $1)
+`
+
+func (q *Queries) PushServerListed(ctx context.Context, host string) (bool, error) {
+	row := q.db.QueryRow(ctx, pushServerListed, host)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const putTLSCache = `-- name: PutTLSCache :exec
 INSERT INTO tls_cache (name, sealed, key_version) VALUES ($1, $2, $3)
 ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, key_version = EXCLUDED.key_version, updated_at = now()
@@ -1577,6 +1645,18 @@ UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
 
 func (q *Queries) RevokeAPIKey(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, revokeAPIKey, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokePushServer = `-- name: RevokePushServer :execrows
+DELETE FROM push_servers WHERE host = $1
+`
+
+func (q *Queries) RevokePushServer(ctx context.Context, host string) (int64, error) {
+	result, err := q.db.Exec(ctx, revokePushServer, host)
 	if err != nil {
 		return 0, err
 	}
