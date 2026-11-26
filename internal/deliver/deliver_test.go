@@ -26,6 +26,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/provider"
 	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
+	"github.com/rezify-labs/rezify/internal/provider/hms"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/secrets"
@@ -749,6 +750,44 @@ func TestDeliversThroughAPNs(t *testing.T) {
 	}
 	if n := fakeAPNs.Stats().Accepted.Load(); n != 1 {
 		t.Fatalf("APNs accepted %d", n)
+	}
+	if c := f.counts(t, id); c["sent"] != 1 {
+		t.Fatalf("recorded %v", c)
+	}
+}
+
+// A Huawei phone is sent to through HMS, end to end in the provider worker.
+func TestDeliversThroughHMS(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	fakeHMS := fakeproviders.NewHMS("10001", "10001", "hms-secret", fakeproviders.Behavior{})
+	srv := httptest.NewServer(fakeHMS.Handler())
+	defer srv.Close()
+	f.o.Factories["hms"] = hms.New(hms.Options{Endpoint: srv.URL, TokenURL: srv.URL + "/oauth2/v3/token"})
+	ctx := context.Background()
+	cred := []byte(`{"client_id":"10001","client_secret":"hms-secret"}`)
+	if err := credentials.New(f.st, keys).Save(ctx, f.env, "hms", cred, "test", "test"); err != nil {
+		t.Fatal(err)
+	}
+	var d device
+	if err := f.st.InEnv(ctx, f.env, func(q *db.Queries) error {
+		s, err := q.UpsertSubscriber(ctx, db.UpsertSubscriberParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, ExternalID: uuid.NewString(), Attributes: []byte(`{}`)})
+		if err != nil {
+			return err
+		}
+		row, err := q.UpsertDevice(ctx, db.UpsertDeviceParams{ID: uuid.Must(uuid.NewV7()), EnvID: f.env, SubscriberID: &s.ID, Platform: "android", Provider: "hms", Token: "hms-token-1"})
+		d = device{sub: s.ID, id: row.ID, token: "hms-token-1"}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id, at := f.notification(t, "")
+	j := pipeline.DeliveryJob{NotificationID: id, EnvID: f.env, CreatedAt: at, Provider: "hms", Devices: []pipeline.DeliveryDevice{{ID: d.id, SubscriberID: d.sub}}}
+	b, _ := json.Marshal(j)
+	if err := Handler(f.o)(ctx, queue.Job{ID: "a", Queue: pipeline.DeliveryQueue("hms"), Lane: queue.LaneBulk, Payload: b}); err != nil {
+		t.Fatal(err)
+	}
+	if n := fakeHMS.Stats().Accepted.Load(); n != 1 {
+		t.Fatalf("HMS accepted %d", n)
 	}
 	if c := f.counts(t, id); c["sent"] != 1 {
 		t.Fatalf("recorded %v", c)

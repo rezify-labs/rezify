@@ -20,6 +20,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/idv"
 	"github.com/rezify-labs/rezify/internal/provider/apns"
 	"github.com/rezify-labs/rezify/internal/provider/fcm"
+	"github.com/rezify-labs/rezify/internal/provider/hms"
 	"github.com/rezify-labs/rezify/internal/provider/webpush"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -36,6 +37,7 @@ const adminUsage = `usage:
   rezify admin set-credential ENVIRONMENT_ID apns APNS_KEY_JSON_FILE   ({"key_id","team_id","bundle_id","private_key","sandbox"})
   rezify admin generate-vapid SUBJECT FILE   (SUBJECT: mailto:you@example.com or https://example.com; FILE: new, 0600)
   rezify admin set-credential ENVIRONMENT_ID webpush VAPID_JSON_FILE
+  rezify admin set-credential ENVIRONMENT_ID hms HMS_CLIENT_JSON_FILE   ({"app_id","client_id","client_secret"})
 
 Scopes: ` + auth.ScopeSend + ", " + auth.ScopeSubscribersWrite + ", " + auth.ScopeSubscribersRead + ", " +
 	auth.ScopeTemplatesWrite + ", " + auth.ScopeAnalyticsRead
@@ -177,7 +179,7 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		parse, ok := credentialParsers[args[2]]
 		if !ok {
-			return errors.New("only fcm, apns and webpush credentials can be set in this build")
+			return errors.New("only fcm, apns, webpush and hms credentials can be set in this build")
 		}
 		if cfg.MasterKeys == nil {
 			return errors.New("set-credential seals the credential: it needs REZIFY_MASTER_KEYS (or REZIFY_MASTER_KEYS_FILE)")
@@ -224,6 +226,10 @@ var credentialParsers = map[string]func([]byte) (string, error){
 	"webpush": func(b []byte) (string, error) {
 		c, _, err := webpush.ParseCredential(b)
 		return webpush.Fingerprint(c), err
+	},
+	"hms": func(b []byte) (string, error) {
+		c, err := hms.Parse(b)
+		return hms.Fingerprint(c), err
 	},
 }
 

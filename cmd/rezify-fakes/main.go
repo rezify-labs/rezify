@@ -1,4 +1,4 @@
-// Command rezify-fakes runs fake FCM, APNs and Web Push servers for local and load tests.
+// Command rezify-fakes runs fake FCM, APNs, Web Push and HMS servers for local and load tests.
 // Never point a production Rezify at it.
 package main
 
@@ -22,6 +22,9 @@ func main() {
 	fcmAddr := flag.String("fcm-addr", "127.0.0.1:9001", "fake FCM listen address (HTTP)")
 	apnsAddr := flag.String("apns-addr", "127.0.0.1:9002", "fake APNs listen address (HTTPS, HTTP/2, self-signed)")
 	wpAddr := flag.String("webpush-addr", "127.0.0.1:9003", "fake Web Push listen address (HTTP)")
+	hmsAddr := flag.String("hms-addr", "127.0.0.1:9004", "fake HMS listen address (HTTP; token endpoint /oauth2/v3/token)")
+	hmsApp := flag.String("hms-app", "10001", "HMS app and client id the fake accepts")
+	hmsSecret := flag.String("hms-secret", "rezify-load", "HMS client secret the fake accepts")
 	project := flag.String("fcm-project", "rezify-load", "Firebase project id the fake FCM accepts")
 	latency := flag.Duration("latency", 0, "latency added to every request")
 	failRate := flag.Float64("failure-rate", 0, "share of requests answered with 503 (0..1)")
@@ -54,6 +57,7 @@ func main() {
 	}
 	fcm := plain(*fcmAddr, fakeproviders.NewFCM(*project, b).Handler())
 	wp := plain(*wpAddr, fakeproviders.NewWebPush(b).Handler())
+	hmsSrv := plain(*hmsAddr, fakeproviders.NewHMS(*hmsApp, *hmsApp, *hmsSecret, b).Handler())
 
 	// APNs needs TLS + HTTP/2; httptest's built-in self-signed certificate is enough for a fake.
 	apns := httptest.NewUnstartedServer(fakeproviders.NewAPNs(b).Handler())
@@ -69,11 +73,13 @@ func main() {
 	fmt.Printf("fake FCM      http://%s (project %q, token endpoint /token)\n", *fcmAddr, *project)
 	fmt.Printf("fake APNs     %s (self-signed TLS, HTTP/2)\n", apns.URL)
 	fmt.Printf("fake WebPush  http://%s/push/{subscription}\n", *wpAddr)
+	fmt.Printf("fake HMS      http://%s (app and client %q)\n", *hmsAddr, *hmsApp)
 
 	<-ctx.Done()
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = fcm.Shutdown(sctx)
 	_ = wp.Shutdown(sctx)
+	_ = hmsSrv.Shutdown(sctx)
 	apns.Close()
 }
