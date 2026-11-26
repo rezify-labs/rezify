@@ -96,11 +96,7 @@ func New(o Options) provider.Factory {
 		o.TokenURL = DefaultTokenURL
 	}
 	if o.Client == nil {
-		// Never follow a redirect: on a 307 the token request's body, with the client
-		// secret, would go to the new host.
-		o.Client = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}}
+		o.Client = provider.Client() // no redirects: the token request carries the secret
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -121,8 +117,8 @@ type sender struct {
 	c      Credential
 	tokens *tokens.Cache
 
-	delivered   atomic.Bool  // this credential has delivered: 80300007 now means a gone token
-	normalUntil atomic.Int64 // unix seconds: Huawei refused high priority, send normal until then
+	trust       provider.Trust // 80300007 is a gone token only once the credential has delivered
+	normalUntil atomic.Int64   // unix seconds: Huawei refused high priority, send normal until then
 }
 
 // normalFor is how long normal priority is used after Huawei refuses high priority; then
@@ -204,6 +200,9 @@ func (s *sender) body(t provider.Target, m pipeline.Message, high bool) []byte {
 
 // Send implements provider.Sender.
 func (s *sender) Send(ctx context.Context, t provider.Target, m pipeline.Message) provider.Result {
+	if !provider.SingleToken(t.Token) {
+		return provider.Result{Class: provider.Invalid, Detail: "hms: not a single token"}
+	}
 	access, minted, err := s.tokens.Get(ctx)
 	if errors.Is(err, tokens.ErrRefused) {
 		return provider.Result{Class: provider.Credential, Detail: "the OAuth client was refused"}
@@ -250,50 +249,25 @@ func names(msg, token string) bool {
 }
 
 func (s *sender) classify(resp *http.Response, code, requestID, access string, minted time.Time, named bool) provider.Result {
-	detail := strconv.Itoa(resp.StatusCode) + " " + truncate(code, 16)
+	detail := strconv.Itoa(resp.StatusCode) + " " + provider.Code(code)
 	switch {
 	case code == codeSuccess && resp.StatusCode == http.StatusOK:
-		s.delivered.Store(true)
+		s.trust.Delivered()
 		return provider.Result{Class: provider.Sent, MessageID: requestID}
 	case code == codeTokensInvalid || named:
-		if s.delivered.Load() {
-			return provider.Result{Class: provider.Invalid, Detail: detail}
-		}
-		// Not yet trusted: it may be another app's credential answering for every device.
-		return provider.Result{Class: provider.BadRequest, Detail: detail + " (not deactivated: this credential has not delivered yet)"}
+		return s.trust.Gone(detail)
 	case code == codeOAuth || code == codeOAuthExpired || resp.StatusCode == http.StatusUnauthorized:
 		// A token revoked or expired early is worth one fresh try; a fresh token refused
 		// means the client itself may not send.
-		if s.o.Now().Sub(minted) < time.Minute {
-			s.tokens.Refuse(access)
-			return provider.Result{Class: provider.Credential, Detail: detail}
-		}
-		s.tokens.Forget(access)
-		return provider.Result{Class: provider.Retryable, Detail: detail}
+		return s.tokens.Refused(access, minted, s.trust.Trusted(), detail)
 	case code == codeNoPermission || resp.StatusCode == http.StatusForbidden:
 		// Huawei also answers 80300002 for a token the app may not send to (another app's,
 		// a region without rights), and anyone can register a token: it fails only this
 		// send. The worker logs a credential error when most of a job gets it.
 		return provider.Result{Class: provider.Credential, Detail: detail}
 	case code == codeInternal || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		return provider.Result{Class: provider.Retryable, RetryAfter: retryAfter(resp.Header.Get("Retry-After")), Detail: detail}
+		return provider.Result{Class: provider.Retryable, RetryAfter: provider.RetryAfter(resp.Header.Get("Retry-After")), Detail: detail}
 	default:
 		return provider.Result{Class: provider.BadRequest, Detail: detail}
 	}
-}
-
-func truncate(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
-}
-
-// retryAfter reads Retry-After in seconds, bounded to an hour.
-func retryAfter(v string) time.Duration {
-	n, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil || n <= 0 {
-		return 0
-	}
-	return min(time.Duration(n)*time.Second, time.Hour)
 }
