@@ -13,6 +13,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/rezify-labs/rezify/internal/provider/apns"
+	"github.com/rezify-labs/rezify/internal/provider/fcm"
+	"github.com/rezify-labs/rezify/internal/provider/hms"
+	"github.com/rezify-labs/rezify/internal/provider/honor"
+	"github.com/rezify-labs/rezify/internal/provider/oppo"
+	"github.com/rezify-labs/rezify/internal/provider/vivo"
+	"github.com/rezify-labs/rezify/internal/provider/webpush"
+	"github.com/rezify-labs/rezify/internal/provider/xiaomi"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -167,3 +175,55 @@ func (s *Service) Rotate(ctx context.Context, actor string) (int, error) {
 	}
 	return total, nil
 }
+
+// credentialParsers check an uploaded credential and name it for people, without
+// revealing it.
+var parsers = map[string]func([]byte) (string, error){
+	"fcm": func(b []byte) (string, error) {
+		c, _, err := fcm.Parse(b)
+		return fcm.Fingerprint(c), err
+	},
+	"apns": func(b []byte) (string, error) {
+		c, _, err := apns.Parse(b)
+		return apns.Fingerprint(c), err
+	},
+	"webpush": func(b []byte) (string, error) {
+		c, _, err := webpush.ParseCredential(b)
+		return webpush.Fingerprint(c), err
+	},
+	"hms": func(b []byte) (string, error) {
+		c, err := hms.Parse(b)
+		return hms.Fingerprint(c), err
+	},
+	"xiaomi": func(b []byte) (string, error) {
+		c, err := xiaomi.Parse(b)
+		return xiaomi.Fingerprint(c), err
+	},
+	"oppo": func(b []byte) (string, error) {
+		c, err := oppo.Parse(b)
+		return oppo.Fingerprint(c), err
+	},
+	"vivo": func(b []byte) (string, error) {
+		c, err := vivo.Parse(b)
+		return vivo.Fingerprint(c), err
+	},
+	"honor": func(b []byte) (string, error) {
+		c, err := honor.Parse(b)
+		return honor.Fingerprint(c), err
+	},
+	"unifiedpush": func(b []byte) (string, error) { // a VAPID key, as for Web Push
+		c, _, err := webpush.ParseCredential(b)
+		return webpush.Fingerprint(c), err
+	},
+}
+
+
+// Parser returns the check for a provider's uploaded credential: it validates the file
+// and names it for people (the fingerprint) without revealing it.
+func Parser(provider string) (func([]byte) (string, error), bool) {
+	p, ok := parsers[provider]
+	return p, ok
+}
+
+// Providers lists the providers a credential can be stored for.
+func Providers() []string { return slices.Clone(providers) }

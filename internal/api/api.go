@@ -118,6 +118,11 @@ type Options struct {
 	WebhookKeys *secrets.KeyRing
 	// WebhookGuard checks endpoint URLs (spec 9.7). nil means the default guard.
 	WebhookGuard *egress.Guard
+	// CredentialKeys seals provider credentials uploaded from the dashboard. nil refuses
+	// uploads.
+	CredentialKeys *secrets.KeyRing
+	// TestSend sends the dashboard's test notifications. nil makes them unavailable.
+	TestSend TestSender
 }
 
 // New builds the API handler.
@@ -163,6 +168,8 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	rezifyv1connect.RegisterDashboardAuthServiceHandler(dashServer, dash)
 	rezifyv1connect.RegisterMemberServiceHandler(dashServer, dash)
 	rezifyv1connect.RegisterWorkspaceServiceHandler(dashServer, dash)
+	rezifyv1connect.RegisterKeyServiceHandler(dashServer, &keyAPI{st: st, log: log})
+	rezifyv1connect.RegisterCredentialServiceHandler(dashServer, &credentialAPI{st: st, keys: o.CredentialKeys, test: o.TestSend, log: log})
 	// The same handlers serve members; the dashboard interceptor decides who may call.
 	rezifyv1connect.RegisterSubscriberServiceHandler(dashServer, subs)
 	rezifyv1connect.RegisterNotificationServiceHandler(dashServer, notifs)

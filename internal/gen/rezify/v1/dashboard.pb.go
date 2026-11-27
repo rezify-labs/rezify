@@ -1790,6 +1790,912 @@ func (x *CreateAppResponse) GetApp() *App {
 	return nil
 }
 
+type Credential struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// fcm, apns, webpush, hms, xiaomi, oppo, vivo, honor or unifiedpush.
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	// What identifies it without revealing it, such as "project demo" or "key ABC team XYZ".
+	Fingerprint   string                 `protobuf:"bytes,2,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Credential) Reset() {
+	*x = Credential{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Credential) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Credential) ProtoMessage() {}
+
+func (x *Credential) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Credential.ProtoReflect.Descriptor instead.
+func (*Credential) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *Credential) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *Credential) GetFingerprint() string {
+	if x != nil {
+		return x.Fingerprint
+	}
+	return ""
+}
+
+func (x *Credential) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+type ListCredentialsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCredentialsRequest) Reset() {
+	*x = ListCredentialsRequest{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCredentialsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCredentialsRequest) ProtoMessage() {}
+
+func (x *ListCredentialsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCredentialsRequest.ProtoReflect.Descriptor instead.
+func (*ListCredentialsRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *ListCredentialsRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+type ListCredentialsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Credentials   []*Credential          `protobuf:"bytes,1,rep,name=credentials,proto3" json:"credentials,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCredentialsResponse) Reset() {
+	*x = ListCredentialsResponse{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCredentialsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCredentialsResponse) ProtoMessage() {}
+
+func (x *ListCredentialsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCredentialsResponse.ProtoReflect.Descriptor instead.
+func (*ListCredentialsResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ListCredentialsResponse) GetCredentials() []*Credential {
+	if x != nil {
+		return x.Credentials
+	}
+	return nil
+}
+
+type SetCredentialRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Provider      string                 `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	// The file as the provider issued it (a service account JSON, a .p8 key with its ids,
+	// a VAPID key...), at most 64 KiB. Never returned.
+	Secret        string `protobuf:"bytes,3,opt,name=secret,proto3" json:"secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetCredentialRequest) Reset() {
+	*x = SetCredentialRequest{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetCredentialRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetCredentialRequest) ProtoMessage() {}
+
+func (x *SetCredentialRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetCredentialRequest.ProtoReflect.Descriptor instead.
+func (*SetCredentialRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *SetCredentialRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *SetCredentialRequest) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *SetCredentialRequest) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
+type SetCredentialResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Credential    *Credential            `protobuf:"bytes,1,opt,name=credential,proto3" json:"credential,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetCredentialResponse) Reset() {
+	*x = SetCredentialResponse{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetCredentialResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetCredentialResponse) ProtoMessage() {}
+
+func (x *SetCredentialResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetCredentialResponse.ProtoReflect.Descriptor instead.
+func (*SetCredentialResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *SetCredentialResponse) GetCredential() *Credential {
+	if x != nil {
+		return x.Credential
+	}
+	return nil
+}
+
+type DeleteCredentialRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Provider      string                 `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteCredentialRequest) Reset() {
+	*x = DeleteCredentialRequest{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteCredentialRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteCredentialRequest) ProtoMessage() {}
+
+func (x *DeleteCredentialRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteCredentialRequest.ProtoReflect.Descriptor instead.
+func (*DeleteCredentialRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *DeleteCredentialRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *DeleteCredentialRequest) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+type DeleteCredentialResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteCredentialResponse) Reset() {
+	*x = DeleteCredentialResponse{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteCredentialResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteCredentialResponse) ProtoMessage() {}
+
+func (x *DeleteCredentialResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteCredentialResponse.ProtoReflect.Descriptor instead.
+func (*DeleteCredentialResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{41}
+}
+
+type TestSendRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Provider      string                 `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	// A device token (or a Web Push subscription as JSON). Not stored.
+	Token         string `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestSendRequest) Reset() {
+	*x = TestSendRequest{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestSendRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestSendRequest) ProtoMessage() {}
+
+func (x *TestSendRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestSendRequest.ProtoReflect.Descriptor instead.
+func (*TestSendRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *TestSendRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *TestSendRequest) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *TestSendRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type TestSendResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "sent", "invalid" (the token is gone), "bad_request", "credential" (refused) or
+	// "retryable".
+	Outcome string `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// The provider's message id, when sent.
+	MessageId string `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	// A short reason the provider gave, without the token.
+	Detail        string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestSendResponse) Reset() {
+	*x = TestSendResponse{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestSendResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestSendResponse) ProtoMessage() {}
+
+func (x *TestSendResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestSendResponse.ProtoReflect.Descriptor instead.
+func (*TestSendResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *TestSendResponse) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *TestSendResponse) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+func (x *TestSendResponse) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+type ApiKey struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Service string                 `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	// The start of the key, for recognising it (rzf_live_abcd…).
+	Prefix string   `protobuf:"bytes,3,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	Live   bool     `protobuf:"varint,4,opt,name=live,proto3" json:"live,omitempty"`
+	Scopes []string `protobuf:"bytes,5,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	// "any", "transactional" or "bulk".
+	Lane       string                 `protobuf:"bytes,6,opt,name=lane,proto3" json:"lane,omitempty"`
+	ExpiresAt  *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	RevokedAt  *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
+	LastUsedAt *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
+	CreatedAt  *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// How many environments the key reaches (more than 1 only for keys made by the CLI).
+	Environments  int32 `protobuf:"varint,11,opt,name=environments,proto3" json:"environments,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApiKey) Reset() {
+	*x = ApiKey{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApiKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApiKey) ProtoMessage() {}
+
+func (x *ApiKey) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApiKey.ProtoReflect.Descriptor instead.
+func (*ApiKey) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ApiKey) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ApiKey) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *ApiKey) GetPrefix() string {
+	if x != nil {
+		return x.Prefix
+	}
+	return ""
+}
+
+func (x *ApiKey) GetLive() bool {
+	if x != nil {
+		return x.Live
+	}
+	return false
+}
+
+func (x *ApiKey) GetScopes() []string {
+	if x != nil {
+		return x.Scopes
+	}
+	return nil
+}
+
+func (x *ApiKey) GetLane() string {
+	if x != nil {
+		return x.Lane
+	}
+	return ""
+}
+
+func (x *ApiKey) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *ApiKey) GetRevokedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RevokedAt
+	}
+	return nil
+}
+
+func (x *ApiKey) GetLastUsedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastUsedAt
+	}
+	return nil
+}
+
+func (x *ApiKey) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *ApiKey) GetEnvironments() int32 {
+	if x != nil {
+		return x.Environments
+	}
+	return 0
+}
+
+type ListKeysRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListKeysRequest) Reset() {
+	*x = ListKeysRequest{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListKeysRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListKeysRequest) ProtoMessage() {}
+
+func (x *ListKeysRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListKeysRequest.ProtoReflect.Descriptor instead.
+func (*ListKeysRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ListKeysRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+type ListKeysResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keys          []*ApiKey              `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListKeysResponse) Reset() {
+	*x = ListKeysResponse{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListKeysResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListKeysResponse) ProtoMessage() {}
+
+func (x *ListKeysResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListKeysResponse.ProtoReflect.Descriptor instead.
+func (*ListKeysResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *ListKeysResponse) GetKeys() []*ApiKey {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+type CreateKeyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	// The backend that will use it, such as "orders-api"; 1 to 100 characters.
+	Service string `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	// notifications:send, subscribers:write, subscribers:read, templates:write,
+	// analytics:read, workflows:critical, webhooks:write.
+	Scopes []string `protobuf:"bytes,3,rep,name=scopes,proto3" json:"scopes,omitempty"`
+	// "any" (default), "transactional" or "bulk".
+	Lane string `protobuf:"bytes,4,opt,name=lane,proto3" json:"lane,omitempty"`
+	// 0 means no expiry; otherwise 1 to 3650.
+	ExpiresInDays int32 `protobuf:"varint,5,opt,name=expires_in_days,json=expiresInDays,proto3" json:"expires_in_days,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateKeyRequest) Reset() {
+	*x = CreateKeyRequest{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateKeyRequest) ProtoMessage() {}
+
+func (x *CreateKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateKeyRequest.ProtoReflect.Descriptor instead.
+func (*CreateKeyRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *CreateKeyRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *CreateKeyRequest) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *CreateKeyRequest) GetScopes() []string {
+	if x != nil {
+		return x.Scopes
+	}
+	return nil
+}
+
+func (x *CreateKeyRequest) GetLane() string {
+	if x != nil {
+		return x.Lane
+	}
+	return ""
+}
+
+func (x *CreateKeyRequest) GetExpiresInDays() int32 {
+	if x != nil {
+		return x.ExpiresInDays
+	}
+	return 0
+}
+
+type CreateKeyResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   *ApiKey                `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The key itself, shown only now.
+	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateKeyResponse) Reset() {
+	*x = CreateKeyResponse{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateKeyResponse) ProtoMessage() {}
+
+func (x *CreateKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateKeyResponse.ProtoReflect.Descriptor instead.
+func (*CreateKeyResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *CreateKeyResponse) GetKey() *ApiKey {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *CreateKeyResponse) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
+type RevokeKeyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	KeyId         string                 `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeKeyRequest) Reset() {
+	*x = RevokeKeyRequest{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeKeyRequest) ProtoMessage() {}
+
+func (x *RevokeKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeKeyRequest.ProtoReflect.Descriptor instead.
+func (*RevokeKeyRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *RevokeKeyRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *RevokeKeyRequest) GetKeyId() string {
+	if x != nil {
+		return x.KeyId
+	}
+	return ""
+}
+
+type RevokeKeyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeKeyResponse) Reset() {
+	*x = RevokeKeyResponse{}
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeKeyResponse) ProtoMessage() {}
+
+func (x *RevokeKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_dashboard_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeKeyResponse.ProtoReflect.Descriptor instead.
+func (*RevokeKeyResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_dashboard_proto_rawDescGZIP(), []int{50}
+}
+
 var File_rezify_v1_dashboard_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_dashboard_proto_rawDesc = "" +
@@ -1892,7 +2798,72 @@ const file_rezify_v1_dashboard_proto_rawDesc = "" +
 	"\x10CreateAppRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"5\n" +
 	"\x11CreateAppResponse\x12 \n" +
-	"\x03app\x18\x01 \x01(\v2\x0e.rezify.v1.AppR\x03app*N\n" +
+	"\x03app\x18\x01 \x01(\v2\x0e.rezify.v1.AppR\x03app\"\x85\x01\n" +
+	"\n" +
+	"Credential\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12 \n" +
+	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x129\n" +
+	"\n" +
+	"updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"?\n" +
+	"\x16ListCredentialsRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\"R\n" +
+	"\x17ListCredentialsResponse\x127\n" +
+	"\vcredentials\x18\x01 \x03(\v2\x15.rezify.v1.CredentialR\vcredentials\"q\n" +
+	"\x14SetCredentialRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1a\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x16\n" +
+	"\x06secret\x18\x03 \x01(\tR\x06secret\"N\n" +
+	"\x15SetCredentialResponse\x125\n" +
+	"\n" +
+	"credential\x18\x01 \x01(\v2\x15.rezify.v1.CredentialR\n" +
+	"credential\"\\\n" +
+	"\x17DeleteCredentialRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1a\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\"\x1a\n" +
+	"\x18DeleteCredentialResponse\"j\n" +
+	"\x0fTestSendRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1a\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\"c\n" +
+	"\x10TestSendResponse\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\x9d\x03\n" +
+	"\x06ApiKey\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aservice\x18\x02 \x01(\tR\aservice\x12\x16\n" +
+	"\x06prefix\x18\x03 \x01(\tR\x06prefix\x12\x12\n" +
+	"\x04live\x18\x04 \x01(\bR\x04live\x12\x16\n" +
+	"\x06scopes\x18\x05 \x03(\tR\x06scopes\x12\x12\n" +
+	"\x04lane\x18\x06 \x01(\tR\x04lane\x129\n" +
+	"\n" +
+	"expires_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x129\n" +
+	"\n" +
+	"revoked_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\trevokedAt\x12<\n" +
+	"\flast_used_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastUsedAt\x129\n" +
+	"\n" +
+	"created_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\"\n" +
+	"\fenvironments\x18\v \x01(\x05R\fenvironments\"8\n" +
+	"\x0fListKeysRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\"9\n" +
+	"\x10ListKeysResponse\x12%\n" +
+	"\x04keys\x18\x01 \x03(\v2\x11.rezify.v1.ApiKeyR\x04keys\"\xa7\x01\n" +
+	"\x10CreateKeyRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x18\n" +
+	"\aservice\x18\x02 \x01(\tR\aservice\x12\x16\n" +
+	"\x06scopes\x18\x03 \x03(\tR\x06scopes\x12\x12\n" +
+	"\x04lane\x18\x04 \x01(\tR\x04lane\x12&\n" +
+	"\x0fexpires_in_days\x18\x05 \x01(\x05R\rexpiresInDays\"P\n" +
+	"\x11CreateKeyResponse\x12#\n" +
+	"\x03key\x18\x01 \x01(\v2\x11.rezify.v1.ApiKeyR\x03key\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\"P\n" +
+	"\x10RevokeKeyRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x15\n" +
+	"\x06key_id\x18\x02 \x01(\tR\x05keyId\"\x13\n" +
+	"\x11RevokeKeyResponse*N\n" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -1918,7 +2889,17 @@ const file_rezify_v1_dashboard_proto_rawDesc = "" +
 	"\x0eSetRequireTotp\x12 .rezify.v1.SetRequireTotpRequest\x1a!.rezify.v1.SetRequireTotpResponse\".\x82\xd3\xe4\x93\x02(:\x01*\x1a#/v1/dashboard/settings/require-totp2\xda\x01\n" +
 	"\x10WorkspaceService\x12_\n" +
 	"\bListApps\x12\x1a.rezify.v1.ListAppsRequest\x1a\x1b.rezify.v1.ListAppsResponse\"\x1a\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/dashboard/apps\x12e\n" +
-	"\tCreateApp\x12\x1b.rezify.v1.CreateAppRequest\x1a\x1c.rezify.v1.CreateAppResponse\"\x1d\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/dashboard/appsB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
+	"\tCreateApp\x12\x1b.rezify.v1.CreateAppRequest\x1a\x1c.rezify.v1.CreateAppResponse\"\x1d\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/dashboard/apps2\x97\x05\n" +
+	"\x11CredentialService\x12\x99\x01\n" +
+	"\x0fListCredentials\x12!.rezify.v1.ListCredentialsRequest\x1a\".rezify.v1.ListCredentialsResponse\"?\x82\xd3\xe4\x93\x029\x127/v1/dashboard/environments/{environment_id}/credentials\x12\xa1\x01\n" +
+	"\rSetCredential\x12\x1f.rezify.v1.SetCredentialRequest\x1a .rezify.v1.SetCredentialResponse\"M\x82\xd3\xe4\x93\x02G:\x01*\x1aB/v1/dashboard/environments/{environment_id}/credentials/{provider}\x12\xa7\x01\n" +
+	"\x10DeleteCredential\x12\".rezify.v1.DeleteCredentialRequest\x1a#.rezify.v1.DeleteCredentialResponse\"J\x82\xd3\xe4\x93\x02D*B/v1/dashboard/environments/{environment_id}/credentials/{provider}\x12\x97\x01\n" +
+	"\bTestSend\x12\x1a.rezify.v1.TestSendRequest\x1a\x1b.rezify.v1.TestSendResponse\"R\x82\xd3\xe4\x93\x02L:\x01*\"G/v1/dashboard/environments/{environment_id}/credentials/{provider}/test2\xa7\x03\n" +
+	"\n" +
+	"KeyService\x12}\n" +
+	"\bListKeys\x12\x1a.rezify.v1.ListKeysRequest\x1a\x1b.rezify.v1.ListKeysResponse\"8\x82\xd3\xe4\x93\x022\x120/v1/dashboard/environments/{environment_id}/keys\x12\x83\x01\n" +
+	"\tCreateKey\x12\x1b.rezify.v1.CreateKeyRequest\x1a\x1c.rezify.v1.CreateKeyResponse\";\x82\xd3\xe4\x93\x025:\x01*\"0/v1/dashboard/environments/{environment_id}/keys\x12\x93\x01\n" +
+	"\tRevokeKey\x12\x1b.rezify.v1.RevokeKeyRequest\x1a\x1c.rezify.v1.RevokeKeyResponse\"K\x82\xd3\xe4\x93\x02E:\x01*\"@/v1/dashboard/environments/{environment_id}/keys/{key_id}/revokeB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
 
 var (
 	file_rezify_v1_dashboard_proto_rawDescOnce sync.Once
@@ -1933,96 +2914,135 @@ func file_rezify_v1_dashboard_proto_rawDescGZIP() []byte {
 }
 
 var file_rezify_v1_dashboard_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_rezify_v1_dashboard_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
+var file_rezify_v1_dashboard_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_rezify_v1_dashboard_proto_goTypes = []any{
-	(Role)(0),                      // 0: rezify.v1.Role
-	(*LoginRequest)(nil),           // 1: rezify.v1.LoginRequest
-	(*LoginResponse)(nil),          // 2: rezify.v1.LoginResponse
-	(*LogoutRequest)(nil),          // 3: rezify.v1.LogoutRequest
-	(*LogoutResponse)(nil),         // 4: rezify.v1.LogoutResponse
-	(*GetMeRequest)(nil),           // 5: rezify.v1.GetMeRequest
-	(*AppRole)(nil),                // 6: rezify.v1.AppRole
-	(*GetMeResponse)(nil),          // 7: rezify.v1.GetMeResponse
-	(*ListSessionsRequest)(nil),    // 8: rezify.v1.ListSessionsRequest
-	(*Session)(nil),                // 9: rezify.v1.Session
-	(*ListSessionsResponse)(nil),   // 10: rezify.v1.ListSessionsResponse
-	(*RevokeSessionRequest)(nil),   // 11: rezify.v1.RevokeSessionRequest
-	(*RevokeSessionResponse)(nil),  // 12: rezify.v1.RevokeSessionResponse
-	(*EnrollTotpRequest)(nil),      // 13: rezify.v1.EnrollTotpRequest
-	(*EnrollTotpResponse)(nil),     // 14: rezify.v1.EnrollTotpResponse
-	(*ConfirmTotpRequest)(nil),     // 15: rezify.v1.ConfirmTotpRequest
-	(*ConfirmTotpResponse)(nil),    // 16: rezify.v1.ConfirmTotpResponse
-	(*CreateMemberRequest)(nil),    // 17: rezify.v1.CreateMemberRequest
-	(*CreateMemberResponse)(nil),   // 18: rezify.v1.CreateMemberResponse
-	(*ListMembersRequest)(nil),     // 19: rezify.v1.ListMembersRequest
-	(*Member)(nil),                 // 20: rezify.v1.Member
-	(*ListMembersResponse)(nil),    // 21: rezify.v1.ListMembersResponse
-	(*SetRoleRequest)(nil),         // 22: rezify.v1.SetRoleRequest
-	(*SetRoleResponse)(nil),        // 23: rezify.v1.SetRoleResponse
-	(*RemoveRoleRequest)(nil),      // 24: rezify.v1.RemoveRoleRequest
-	(*RemoveRoleResponse)(nil),     // 25: rezify.v1.RemoveRoleResponse
-	(*DisableMemberRequest)(nil),   // 26: rezify.v1.DisableMemberRequest
-	(*DisableMemberResponse)(nil),  // 27: rezify.v1.DisableMemberResponse
-	(*SetRequireTotpRequest)(nil),  // 28: rezify.v1.SetRequireTotpRequest
-	(*SetRequireTotpResponse)(nil), // 29: rezify.v1.SetRequireTotpResponse
-	(*Environment)(nil),            // 30: rezify.v1.Environment
-	(*App)(nil),                    // 31: rezify.v1.App
-	(*ListAppsRequest)(nil),        // 32: rezify.v1.ListAppsRequest
-	(*ListAppsResponse)(nil),       // 33: rezify.v1.ListAppsResponse
-	(*CreateAppRequest)(nil),       // 34: rezify.v1.CreateAppRequest
-	(*CreateAppResponse)(nil),      // 35: rezify.v1.CreateAppResponse
-	(*timestamppb.Timestamp)(nil),  // 36: google.protobuf.Timestamp
+	(Role)(0),                        // 0: rezify.v1.Role
+	(*LoginRequest)(nil),             // 1: rezify.v1.LoginRequest
+	(*LoginResponse)(nil),            // 2: rezify.v1.LoginResponse
+	(*LogoutRequest)(nil),            // 3: rezify.v1.LogoutRequest
+	(*LogoutResponse)(nil),           // 4: rezify.v1.LogoutResponse
+	(*GetMeRequest)(nil),             // 5: rezify.v1.GetMeRequest
+	(*AppRole)(nil),                  // 6: rezify.v1.AppRole
+	(*GetMeResponse)(nil),            // 7: rezify.v1.GetMeResponse
+	(*ListSessionsRequest)(nil),      // 8: rezify.v1.ListSessionsRequest
+	(*Session)(nil),                  // 9: rezify.v1.Session
+	(*ListSessionsResponse)(nil),     // 10: rezify.v1.ListSessionsResponse
+	(*RevokeSessionRequest)(nil),     // 11: rezify.v1.RevokeSessionRequest
+	(*RevokeSessionResponse)(nil),    // 12: rezify.v1.RevokeSessionResponse
+	(*EnrollTotpRequest)(nil),        // 13: rezify.v1.EnrollTotpRequest
+	(*EnrollTotpResponse)(nil),       // 14: rezify.v1.EnrollTotpResponse
+	(*ConfirmTotpRequest)(nil),       // 15: rezify.v1.ConfirmTotpRequest
+	(*ConfirmTotpResponse)(nil),      // 16: rezify.v1.ConfirmTotpResponse
+	(*CreateMemberRequest)(nil),      // 17: rezify.v1.CreateMemberRequest
+	(*CreateMemberResponse)(nil),     // 18: rezify.v1.CreateMemberResponse
+	(*ListMembersRequest)(nil),       // 19: rezify.v1.ListMembersRequest
+	(*Member)(nil),                   // 20: rezify.v1.Member
+	(*ListMembersResponse)(nil),      // 21: rezify.v1.ListMembersResponse
+	(*SetRoleRequest)(nil),           // 22: rezify.v1.SetRoleRequest
+	(*SetRoleResponse)(nil),          // 23: rezify.v1.SetRoleResponse
+	(*RemoveRoleRequest)(nil),        // 24: rezify.v1.RemoveRoleRequest
+	(*RemoveRoleResponse)(nil),       // 25: rezify.v1.RemoveRoleResponse
+	(*DisableMemberRequest)(nil),     // 26: rezify.v1.DisableMemberRequest
+	(*DisableMemberResponse)(nil),    // 27: rezify.v1.DisableMemberResponse
+	(*SetRequireTotpRequest)(nil),    // 28: rezify.v1.SetRequireTotpRequest
+	(*SetRequireTotpResponse)(nil),   // 29: rezify.v1.SetRequireTotpResponse
+	(*Environment)(nil),              // 30: rezify.v1.Environment
+	(*App)(nil),                      // 31: rezify.v1.App
+	(*ListAppsRequest)(nil),          // 32: rezify.v1.ListAppsRequest
+	(*ListAppsResponse)(nil),         // 33: rezify.v1.ListAppsResponse
+	(*CreateAppRequest)(nil),         // 34: rezify.v1.CreateAppRequest
+	(*CreateAppResponse)(nil),        // 35: rezify.v1.CreateAppResponse
+	(*Credential)(nil),               // 36: rezify.v1.Credential
+	(*ListCredentialsRequest)(nil),   // 37: rezify.v1.ListCredentialsRequest
+	(*ListCredentialsResponse)(nil),  // 38: rezify.v1.ListCredentialsResponse
+	(*SetCredentialRequest)(nil),     // 39: rezify.v1.SetCredentialRequest
+	(*SetCredentialResponse)(nil),    // 40: rezify.v1.SetCredentialResponse
+	(*DeleteCredentialRequest)(nil),  // 41: rezify.v1.DeleteCredentialRequest
+	(*DeleteCredentialResponse)(nil), // 42: rezify.v1.DeleteCredentialResponse
+	(*TestSendRequest)(nil),          // 43: rezify.v1.TestSendRequest
+	(*TestSendResponse)(nil),         // 44: rezify.v1.TestSendResponse
+	(*ApiKey)(nil),                   // 45: rezify.v1.ApiKey
+	(*ListKeysRequest)(nil),          // 46: rezify.v1.ListKeysRequest
+	(*ListKeysResponse)(nil),         // 47: rezify.v1.ListKeysResponse
+	(*CreateKeyRequest)(nil),         // 48: rezify.v1.CreateKeyRequest
+	(*CreateKeyResponse)(nil),        // 49: rezify.v1.CreateKeyResponse
+	(*RevokeKeyRequest)(nil),         // 50: rezify.v1.RevokeKeyRequest
+	(*RevokeKeyResponse)(nil),        // 51: rezify.v1.RevokeKeyResponse
+	(*timestamppb.Timestamp)(nil),    // 52: google.protobuf.Timestamp
 }
 var file_rezify_v1_dashboard_proto_depIdxs = []int32{
 	0,  // 0: rezify.v1.AppRole.role:type_name -> rezify.v1.Role
 	6,  // 1: rezify.v1.GetMeResponse.roles:type_name -> rezify.v1.AppRole
-	36, // 2: rezify.v1.Session.created_at:type_name -> google.protobuf.Timestamp
-	36, // 3: rezify.v1.Session.last_seen_at:type_name -> google.protobuf.Timestamp
-	36, // 4: rezify.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
+	52, // 2: rezify.v1.Session.created_at:type_name -> google.protobuf.Timestamp
+	52, // 3: rezify.v1.Session.last_seen_at:type_name -> google.protobuf.Timestamp
+	52, // 4: rezify.v1.Session.expires_at:type_name -> google.protobuf.Timestamp
 	9,  // 5: rezify.v1.ListSessionsResponse.sessions:type_name -> rezify.v1.Session
-	36, // 6: rezify.v1.Member.created_at:type_name -> google.protobuf.Timestamp
-	36, // 7: rezify.v1.Member.last_login_at:type_name -> google.protobuf.Timestamp
+	52, // 6: rezify.v1.Member.created_at:type_name -> google.protobuf.Timestamp
+	52, // 7: rezify.v1.Member.last_login_at:type_name -> google.protobuf.Timestamp
 	20, // 8: rezify.v1.ListMembersResponse.members:type_name -> rezify.v1.Member
 	0,  // 9: rezify.v1.SetRoleRequest.role:type_name -> rezify.v1.Role
 	0,  // 10: rezify.v1.App.role:type_name -> rezify.v1.Role
 	30, // 11: rezify.v1.App.environments:type_name -> rezify.v1.Environment
 	31, // 12: rezify.v1.ListAppsResponse.apps:type_name -> rezify.v1.App
 	31, // 13: rezify.v1.CreateAppResponse.app:type_name -> rezify.v1.App
-	1,  // 14: rezify.v1.DashboardAuthService.Login:input_type -> rezify.v1.LoginRequest
-	3,  // 15: rezify.v1.DashboardAuthService.Logout:input_type -> rezify.v1.LogoutRequest
-	5,  // 16: rezify.v1.DashboardAuthService.GetMe:input_type -> rezify.v1.GetMeRequest
-	8,  // 17: rezify.v1.DashboardAuthService.ListSessions:input_type -> rezify.v1.ListSessionsRequest
-	11, // 18: rezify.v1.DashboardAuthService.RevokeSession:input_type -> rezify.v1.RevokeSessionRequest
-	13, // 19: rezify.v1.DashboardAuthService.EnrollTotp:input_type -> rezify.v1.EnrollTotpRequest
-	15, // 20: rezify.v1.DashboardAuthService.ConfirmTotp:input_type -> rezify.v1.ConfirmTotpRequest
-	17, // 21: rezify.v1.MemberService.CreateMember:input_type -> rezify.v1.CreateMemberRequest
-	19, // 22: rezify.v1.MemberService.ListMembers:input_type -> rezify.v1.ListMembersRequest
-	22, // 23: rezify.v1.MemberService.SetRole:input_type -> rezify.v1.SetRoleRequest
-	24, // 24: rezify.v1.MemberService.RemoveRole:input_type -> rezify.v1.RemoveRoleRequest
-	26, // 25: rezify.v1.MemberService.DisableMember:input_type -> rezify.v1.DisableMemberRequest
-	28, // 26: rezify.v1.MemberService.SetRequireTotp:input_type -> rezify.v1.SetRequireTotpRequest
-	32, // 27: rezify.v1.WorkspaceService.ListApps:input_type -> rezify.v1.ListAppsRequest
-	34, // 28: rezify.v1.WorkspaceService.CreateApp:input_type -> rezify.v1.CreateAppRequest
-	2,  // 29: rezify.v1.DashboardAuthService.Login:output_type -> rezify.v1.LoginResponse
-	4,  // 30: rezify.v1.DashboardAuthService.Logout:output_type -> rezify.v1.LogoutResponse
-	7,  // 31: rezify.v1.DashboardAuthService.GetMe:output_type -> rezify.v1.GetMeResponse
-	10, // 32: rezify.v1.DashboardAuthService.ListSessions:output_type -> rezify.v1.ListSessionsResponse
-	12, // 33: rezify.v1.DashboardAuthService.RevokeSession:output_type -> rezify.v1.RevokeSessionResponse
-	14, // 34: rezify.v1.DashboardAuthService.EnrollTotp:output_type -> rezify.v1.EnrollTotpResponse
-	16, // 35: rezify.v1.DashboardAuthService.ConfirmTotp:output_type -> rezify.v1.ConfirmTotpResponse
-	18, // 36: rezify.v1.MemberService.CreateMember:output_type -> rezify.v1.CreateMemberResponse
-	21, // 37: rezify.v1.MemberService.ListMembers:output_type -> rezify.v1.ListMembersResponse
-	23, // 38: rezify.v1.MemberService.SetRole:output_type -> rezify.v1.SetRoleResponse
-	25, // 39: rezify.v1.MemberService.RemoveRole:output_type -> rezify.v1.RemoveRoleResponse
-	27, // 40: rezify.v1.MemberService.DisableMember:output_type -> rezify.v1.DisableMemberResponse
-	29, // 41: rezify.v1.MemberService.SetRequireTotp:output_type -> rezify.v1.SetRequireTotpResponse
-	33, // 42: rezify.v1.WorkspaceService.ListApps:output_type -> rezify.v1.ListAppsResponse
-	35, // 43: rezify.v1.WorkspaceService.CreateApp:output_type -> rezify.v1.CreateAppResponse
-	29, // [29:44] is the sub-list for method output_type
-	14, // [14:29] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	52, // 14: rezify.v1.Credential.updated_at:type_name -> google.protobuf.Timestamp
+	36, // 15: rezify.v1.ListCredentialsResponse.credentials:type_name -> rezify.v1.Credential
+	36, // 16: rezify.v1.SetCredentialResponse.credential:type_name -> rezify.v1.Credential
+	52, // 17: rezify.v1.ApiKey.expires_at:type_name -> google.protobuf.Timestamp
+	52, // 18: rezify.v1.ApiKey.revoked_at:type_name -> google.protobuf.Timestamp
+	52, // 19: rezify.v1.ApiKey.last_used_at:type_name -> google.protobuf.Timestamp
+	52, // 20: rezify.v1.ApiKey.created_at:type_name -> google.protobuf.Timestamp
+	45, // 21: rezify.v1.ListKeysResponse.keys:type_name -> rezify.v1.ApiKey
+	45, // 22: rezify.v1.CreateKeyResponse.key:type_name -> rezify.v1.ApiKey
+	1,  // 23: rezify.v1.DashboardAuthService.Login:input_type -> rezify.v1.LoginRequest
+	3,  // 24: rezify.v1.DashboardAuthService.Logout:input_type -> rezify.v1.LogoutRequest
+	5,  // 25: rezify.v1.DashboardAuthService.GetMe:input_type -> rezify.v1.GetMeRequest
+	8,  // 26: rezify.v1.DashboardAuthService.ListSessions:input_type -> rezify.v1.ListSessionsRequest
+	11, // 27: rezify.v1.DashboardAuthService.RevokeSession:input_type -> rezify.v1.RevokeSessionRequest
+	13, // 28: rezify.v1.DashboardAuthService.EnrollTotp:input_type -> rezify.v1.EnrollTotpRequest
+	15, // 29: rezify.v1.DashboardAuthService.ConfirmTotp:input_type -> rezify.v1.ConfirmTotpRequest
+	17, // 30: rezify.v1.MemberService.CreateMember:input_type -> rezify.v1.CreateMemberRequest
+	19, // 31: rezify.v1.MemberService.ListMembers:input_type -> rezify.v1.ListMembersRequest
+	22, // 32: rezify.v1.MemberService.SetRole:input_type -> rezify.v1.SetRoleRequest
+	24, // 33: rezify.v1.MemberService.RemoveRole:input_type -> rezify.v1.RemoveRoleRequest
+	26, // 34: rezify.v1.MemberService.DisableMember:input_type -> rezify.v1.DisableMemberRequest
+	28, // 35: rezify.v1.MemberService.SetRequireTotp:input_type -> rezify.v1.SetRequireTotpRequest
+	32, // 36: rezify.v1.WorkspaceService.ListApps:input_type -> rezify.v1.ListAppsRequest
+	34, // 37: rezify.v1.WorkspaceService.CreateApp:input_type -> rezify.v1.CreateAppRequest
+	37, // 38: rezify.v1.CredentialService.ListCredentials:input_type -> rezify.v1.ListCredentialsRequest
+	39, // 39: rezify.v1.CredentialService.SetCredential:input_type -> rezify.v1.SetCredentialRequest
+	41, // 40: rezify.v1.CredentialService.DeleteCredential:input_type -> rezify.v1.DeleteCredentialRequest
+	43, // 41: rezify.v1.CredentialService.TestSend:input_type -> rezify.v1.TestSendRequest
+	46, // 42: rezify.v1.KeyService.ListKeys:input_type -> rezify.v1.ListKeysRequest
+	48, // 43: rezify.v1.KeyService.CreateKey:input_type -> rezify.v1.CreateKeyRequest
+	50, // 44: rezify.v1.KeyService.RevokeKey:input_type -> rezify.v1.RevokeKeyRequest
+	2,  // 45: rezify.v1.DashboardAuthService.Login:output_type -> rezify.v1.LoginResponse
+	4,  // 46: rezify.v1.DashboardAuthService.Logout:output_type -> rezify.v1.LogoutResponse
+	7,  // 47: rezify.v1.DashboardAuthService.GetMe:output_type -> rezify.v1.GetMeResponse
+	10, // 48: rezify.v1.DashboardAuthService.ListSessions:output_type -> rezify.v1.ListSessionsResponse
+	12, // 49: rezify.v1.DashboardAuthService.RevokeSession:output_type -> rezify.v1.RevokeSessionResponse
+	14, // 50: rezify.v1.DashboardAuthService.EnrollTotp:output_type -> rezify.v1.EnrollTotpResponse
+	16, // 51: rezify.v1.DashboardAuthService.ConfirmTotp:output_type -> rezify.v1.ConfirmTotpResponse
+	18, // 52: rezify.v1.MemberService.CreateMember:output_type -> rezify.v1.CreateMemberResponse
+	21, // 53: rezify.v1.MemberService.ListMembers:output_type -> rezify.v1.ListMembersResponse
+	23, // 54: rezify.v1.MemberService.SetRole:output_type -> rezify.v1.SetRoleResponse
+	25, // 55: rezify.v1.MemberService.RemoveRole:output_type -> rezify.v1.RemoveRoleResponse
+	27, // 56: rezify.v1.MemberService.DisableMember:output_type -> rezify.v1.DisableMemberResponse
+	29, // 57: rezify.v1.MemberService.SetRequireTotp:output_type -> rezify.v1.SetRequireTotpResponse
+	33, // 58: rezify.v1.WorkspaceService.ListApps:output_type -> rezify.v1.ListAppsResponse
+	35, // 59: rezify.v1.WorkspaceService.CreateApp:output_type -> rezify.v1.CreateAppResponse
+	38, // 60: rezify.v1.CredentialService.ListCredentials:output_type -> rezify.v1.ListCredentialsResponse
+	40, // 61: rezify.v1.CredentialService.SetCredential:output_type -> rezify.v1.SetCredentialResponse
+	42, // 62: rezify.v1.CredentialService.DeleteCredential:output_type -> rezify.v1.DeleteCredentialResponse
+	44, // 63: rezify.v1.CredentialService.TestSend:output_type -> rezify.v1.TestSendResponse
+	47, // 64: rezify.v1.KeyService.ListKeys:output_type -> rezify.v1.ListKeysResponse
+	49, // 65: rezify.v1.KeyService.CreateKey:output_type -> rezify.v1.CreateKeyResponse
+	51, // 66: rezify.v1.KeyService.RevokeKey:output_type -> rezify.v1.RevokeKeyResponse
+	45, // [45:67] is the sub-list for method output_type
+	23, // [23:45] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_dashboard_proto_init() }
@@ -2036,9 +3056,9 @@ func file_rezify_v1_dashboard_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_dashboard_proto_rawDesc), len(file_rezify_v1_dashboard_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   35,
+			NumMessages:   51,
 			NumExtensions: 0,
-			NumServices:   3,
+			NumServices:   5,
 		},
 		GoTypes:           file_rezify_v1_dashboard_proto_goTypes,
 		DependencyIndexes: file_rezify_v1_dashboard_proto_depIdxs,

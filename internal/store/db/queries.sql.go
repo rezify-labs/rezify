@@ -660,6 +660,17 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash []byte) (ApiKey, 
 	return i, err
 }
 
+const getAPIKeyEnvironments = `-- name: GetAPIKeyEnvironments :one
+SELECT env_ids FROM api_keys WHERE id = $1
+`
+
+func (q *Queries) GetAPIKeyEnvironments(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getAPIKeyEnvironments, id)
+	var env_ids []uuid.UUID
+	err := row.Scan(&env_ids)
+	return env_ids, err
+}
+
 const getDeviceByToken = `-- name: GetDeviceByToken :one
 SELECT id, env_id, subscriber_id, platform, provider, token, app_version, manufacturer, active, last_seen_at, created_at, installation_id FROM devices WHERE env_id = $1 AND provider = $2 AND token = $3
 `
@@ -832,6 +843,17 @@ func (q *Queries) GetProviderCredential(ctx context.Context, arg GetProviderCred
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getServiceByName = `-- name: GetServiceByName :one
+SELECT id, name, created_at FROM services WHERE name = $1
+`
+
+func (q *Queries) GetServiceByName(ctx context.Context, name string) (Service, error) {
+	row := q.db.QueryRow(ctx, getServiceByName, name)
+	var i Service
+	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
 	return i, err
 }
 
@@ -1344,6 +1366,99 @@ func (q *Queries) ListIDVSecretsNeedingRewrap(ctx context.Context, arg ListIDVSe
 	for rows.Next() {
 		var i ListIDVSecretsNeedingRewrapRow
 		if err := rows.Scan(&i.ID, &i.Sealed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeysForEnvironment = `-- name: ListKeysForEnvironment :many
+SELECT k.id, s.name AS service_name, k.display_prefix, k.live, k.env_ids, k.scopes, k.lane,
+       k.expires_at, k.revoked_at, k.last_used_at, k.created_at
+FROM api_keys k JOIN services s ON s.id = k.service_id
+WHERE $1::uuid = ANY(k.env_ids)
+ORDER BY k.created_at DESC LIMIT 200
+`
+
+type ListKeysForEnvironmentRow struct {
+	ID            uuid.UUID
+	ServiceName   string
+	DisplayPrefix string
+	Live          bool
+	EnvIds        []uuid.UUID
+	Scopes        []string
+	Lane          string
+	ExpiresAt     *time.Time
+	RevokedAt     *time.Time
+	LastUsedAt    *time.Time
+	CreatedAt     time.Time
+}
+
+// The keys that can use an environment, newest first (keys are few; capped).
+func (q *Queries) ListKeysForEnvironment(ctx context.Context, envID uuid.UUID) ([]ListKeysForEnvironmentRow, error) {
+	rows, err := q.db.Query(ctx, listKeysForEnvironment, envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListKeysForEnvironmentRow
+	for rows.Next() {
+		var i ListKeysForEnvironmentRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ServiceName,
+			&i.DisplayPrefix,
+			&i.Live,
+			&i.EnvIds,
+			&i.Scopes,
+			&i.Lane,
+			&i.ExpiresAt,
+			&i.RevokedAt,
+			&i.LastUsedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProviderCredentials = `-- name: ListProviderCredentials :many
+SELECT provider, fingerprint, status, updated_at FROM provider_credentials
+WHERE env_id = $1::uuid ORDER BY provider
+`
+
+type ListProviderCredentialsRow struct {
+	Provider    string
+	Fingerprint string
+	Status      string
+	UpdatedAt   time.Time
+}
+
+// An environment's credentials as the dashboard shows them: never the sealed secret.
+func (q *Queries) ListProviderCredentials(ctx context.Context, envID uuid.UUID) ([]ListProviderCredentialsRow, error) {
+	rows, err := q.db.Query(ctx, listProviderCredentials, envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProviderCredentialsRow
+	for rows.Next() {
+		var i ListProviderCredentialsRow
+		if err := rows.Scan(
+			&i.Provider,
+			&i.Fingerprint,
+			&i.Status,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

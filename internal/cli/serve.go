@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"log/slog"
 	"net"
@@ -145,8 +146,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			DashboardMemberFailures: cfg.RateLimits.DashboardMemberFailures,
 			MemberKeys:              cfg.MasterKeys,
 
-			WebhookKeys:  cfg.MasterKeys,
-			WebhookGuard: &egress.Guard{AllowPrivate: cfg.WebhookAllowPrivate},
+			WebhookKeys:    cfg.MasterKeys,
+			WebhookGuard:   &egress.Guard{AllowPrivate: cfg.WebhookAllowPrivate},
+			CredentialKeys: cfg.MasterKeys,
+			TestSend:       testSender(cfg, st, pushServers.Hosts),
 		})
 		if err != nil {
 			return err
@@ -424,5 +427,17 @@ func tlsConfig(cfg config.Config, st *store.Store, log *slog.Logger) (*tls.Confi
 		})
 	default:
 		return nil, nil
+	}
+}
+
+// testSender sends the dashboard's test notifications with the same providers the
+// workers use. Without master keys no credential can be opened, so there is none.
+func testSender(cfg config.Config, st *store.Store, hosts func() ([]string, bool)) api.TestSender {
+	if cfg.MasterKeys == nil {
+		return nil
+	}
+	factories := providerFactories(cfg, hosts)
+	return func(ctx context.Context, env uuid.UUID, name, token string) (provider.Result, error) {
+		return deliver.TestSend(ctx, st, cfg.MasterKeys, factories, env, name, token)
 	}
 }

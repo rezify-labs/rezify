@@ -18,14 +18,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/idv"
-	"github.com/rezify-labs/rezify/internal/provider/apns"
-	"github.com/rezify-labs/rezify/internal/provider/fcm"
-	"github.com/rezify-labs/rezify/internal/provider/hms"
-	"github.com/rezify-labs/rezify/internal/provider/honor"
-	"github.com/rezify-labs/rezify/internal/provider/oppo"
-	"github.com/rezify-labs/rezify/internal/provider/vivo"
 	"github.com/rezify-labs/rezify/internal/provider/webpush"
-	"github.com/rezify-labs/rezify/internal/provider/xiaomi"
 	"github.com/rezify-labs/rezify/internal/pushservers"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -226,7 +219,7 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return errors.New("ENVIRONMENT_ID must be a UUID")
 		}
-		parse, ok := credentialParsers[args[2]]
+		parse, ok := credentials.Parser(args[2])
 		if !ok {
 			return errors.New("only fcm, apns, webpush, hms, xiaomi, oppo, vivo, honor and unifiedpush credentials can be set")
 		}
@@ -260,47 +253,6 @@ func admin(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 var errNoEnvironment = errors.New("no such environment")
-
-// credentialParsers check an uploaded credential and name it for people, without
-// revealing it.
-var credentialParsers = map[string]func([]byte) (string, error){
-	"fcm": func(b []byte) (string, error) {
-		c, _, err := fcm.Parse(b)
-		return fcm.Fingerprint(c), err
-	},
-	"apns": func(b []byte) (string, error) {
-		c, _, err := apns.Parse(b)
-		return apns.Fingerprint(c), err
-	},
-	"webpush": func(b []byte) (string, error) {
-		c, _, err := webpush.ParseCredential(b)
-		return webpush.Fingerprint(c), err
-	},
-	"hms": func(b []byte) (string, error) {
-		c, err := hms.Parse(b)
-		return hms.Fingerprint(c), err
-	},
-	"xiaomi": func(b []byte) (string, error) {
-		c, err := xiaomi.Parse(b)
-		return xiaomi.Fingerprint(c), err
-	},
-	"oppo": func(b []byte) (string, error) {
-		c, err := oppo.Parse(b)
-		return oppo.Fingerprint(c), err
-	},
-	"vivo": func(b []byte) (string, error) {
-		c, err := vivo.Parse(b)
-		return vivo.Fingerprint(c), err
-	},
-	"honor": func(b []byte) (string, error) {
-		c, err := honor.Parse(b)
-		return honor.Fingerprint(c), err
-	},
-	"unifiedpush": func(b []byte) (string, error) { // a VAPID key, as for Web Push
-		c, _, err := webpush.ParseCredential(b)
-		return webpush.Fingerprint(c), err
-	},
-}
 
 // generateVAPID writes a new VAPID key pair to a new file, readable only by its owner,
 // and prints the public key: the private key never reaches the terminal.

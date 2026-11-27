@@ -59,6 +59,50 @@ components:
             $ref: '#/components/schemas/google.protobuf.Any'
           description: A list of messages that carry the error details.
       description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.ApiKey:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        service:
+          type: string
+          title: service
+        prefix:
+          type: string
+          title: prefix
+          description: The start of the key, for recognising it (rzf_live_abcd…).
+        live:
+          type: boolean
+          title: live
+        scopes:
+          type: array
+          items:
+            type: string
+          title: scopes
+        lane:
+          type: string
+          title: lane
+          description: '"any", "transactional" or "bulk".'
+        expiresAt:
+          title: expires_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        revokedAt:
+          title: revoked_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        lastUsedAt:
+          title: last_used_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        environments:
+          type: integer
+          title: environments
+          format: int32
+          description: How many environments the key reaches (more than 1 only for keys made by the CLI).
+      title: ApiKey
+      additionalProperties: false
     rezify.v1.App:
       type: object
       properties:
@@ -121,6 +165,47 @@ components:
           $ref: '#/components/schemas/rezify.v1.App'
       title: CreateAppResponse
       additionalProperties: false
+    rezify.v1.CreateKeyRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        service:
+          type: string
+          title: service
+          description: The backend that will use it, such as "orders-api"; 1 to 100 characters.
+        scopes:
+          type: array
+          items:
+            type: string
+          title: scopes
+          description: |-
+            notifications:send, subscribers:write, subscribers:read, templates:write,
+             analytics:read, workflows:critical, webhooks:write.
+        lane:
+          type: string
+          title: lane
+          description: '"any" (default), "transactional" or "bulk".'
+        expiresInDays:
+          type: integer
+          title: expires_in_days
+          format: int32
+          description: 0 means no expiry; otherwise 1 to 3650.
+      title: CreateKeyRequest
+      additionalProperties: false
+    rezify.v1.CreateKeyResponse:
+      type: object
+      properties:
+        key:
+          title: key
+          $ref: '#/components/schemas/rezify.v1.ApiKey'
+        secret:
+          type: string
+          title: secret
+          description: The key itself, shown only now.
+      title: CreateKeyResponse
+      additionalProperties: false
     rezify.v1.CreateMemberRequest:
       type: object
       properties:
@@ -143,6 +228,37 @@ components:
           type: string
           title: member_id
       title: CreateMemberResponse
+      additionalProperties: false
+    rezify.v1.Credential:
+      type: object
+      properties:
+        provider:
+          type: string
+          title: provider
+          description: fcm, apns, webpush, hms, xiaomi, oppo, vivo, honor or unifiedpush.
+        fingerprint:
+          type: string
+          title: fingerprint
+          description: What identifies it without revealing it, such as "project demo" or "key ABC team XYZ".
+        updatedAt:
+          title: updated_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Credential
+      additionalProperties: false
+    rezify.v1.DeleteCredentialRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        provider:
+          type: string
+          title: provider
+      title: DeleteCredentialRequest
+      additionalProperties: false
+    rezify.v1.DeleteCredentialResponse:
+      type: object
+      title: DeleteCredentialResponse
       additionalProperties: false
     rezify.v1.DisableMemberRequest:
       type: object
@@ -224,6 +340,42 @@ components:
             $ref: '#/components/schemas/rezify.v1.App'
           title: apps
       title: ListAppsResponse
+      additionalProperties: false
+    rezify.v1.ListCredentialsRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+      title: ListCredentialsRequest
+      additionalProperties: false
+    rezify.v1.ListCredentialsResponse:
+      type: object
+      properties:
+        credentials:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Credential'
+          title: credentials
+      title: ListCredentialsResponse
+      additionalProperties: false
+    rezify.v1.ListKeysRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+      title: ListKeysRequest
+      additionalProperties: false
+    rezify.v1.ListKeysResponse:
+      type: object
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.ApiKey'
+          title: keys
+      title: ListKeysResponse
       additionalProperties: false
     rezify.v1.ListMembersRequest:
       type: object
@@ -347,6 +499,21 @@ components:
       type: object
       title: RemoveRoleResponse
       additionalProperties: false
+    rezify.v1.RevokeKeyRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        keyId:
+          type: string
+          title: key_id
+      title: RevokeKeyRequest
+      additionalProperties: false
+    rezify.v1.RevokeKeyResponse:
+      type: object
+      title: RevokeKeyResponse
+      additionalProperties: false
     rezify.v1.RevokeSessionRequest:
       type: object
       properties:
@@ -393,6 +560,31 @@ components:
           title: current
       title: Session
       additionalProperties: false
+    rezify.v1.SetCredentialRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        provider:
+          type: string
+          title: provider
+        secret:
+          type: string
+          title: secret
+          description: |-
+            The file as the provider issued it (a service account JSON, a .p8 key with its ids,
+             a VAPID key...), at most 64 KiB. Never returned.
+      title: SetCredentialRequest
+      additionalProperties: false
+    rezify.v1.SetCredentialResponse:
+      type: object
+      properties:
+        credential:
+          title: credential
+          $ref: '#/components/schemas/rezify.v1.Credential'
+      title: SetCredentialResponse
+      additionalProperties: false
     rezify.v1.SetRequireTotpRequest:
       type: object
       properties:
@@ -422,6 +614,40 @@ components:
     rezify.v1.SetRoleResponse:
       type: object
       title: SetRoleResponse
+      additionalProperties: false
+    rezify.v1.TestSendRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        provider:
+          type: string
+          title: provider
+        token:
+          type: string
+          title: token
+          description: A device token (or a Web Push subscription as JSON). Not stored.
+      title: TestSendRequest
+      additionalProperties: false
+    rezify.v1.TestSendResponse:
+      type: object
+      properties:
+        outcome:
+          type: string
+          title: outcome
+          description: |-
+            "sent", "invalid" (the token is gone), "bad_request", "credential" (refused) or
+             "retryable".
+        messageId:
+          type: string
+          title: message_id
+          description: The provider's message id, when sent.
+        detail:
+          type: string
+          title: detail
+          description: A short reason the provider gave, without the token.
+      title: TestSendResponse
       additionalProperties: false
 paths:
   /v1/dashboard/apps:
@@ -548,6 +774,276 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.RemoveRoleResponse'
+  /v1/dashboard/environments/{environmentId}/credentials:
+    get:
+      tags:
+        - rezify.v1.CredentialService
+      summary: ListCredentials
+      operationId: rezify.v1.CredentialService.ListCredentials
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListCredentialsResponse'
+  /v1/dashboard/environments/{environmentId}/credentials/{provider}:
+    put:
+      tags:
+        - rezify.v1.CredentialService
+      summary: SetCredential
+      description: SetCredential checks and stores a provider's credential, replacing any earlier one.
+      operationId: rezify.v1.CredentialService.SetCredential
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            title: provider
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                secret:
+                  type: string
+                  title: secret
+                  description: |-
+                    The file as the provider issued it (a service account JSON, a .p8 key with its ids,
+                     a VAPID key...), at most 64 KiB. Never returned.
+              title: SetCredentialRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.SetCredentialResponse'
+    delete:
+      tags:
+        - rezify.v1.CredentialService
+      summary: DeleteCredential
+      operationId: rezify.v1.CredentialService.DeleteCredential
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            title: provider
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.DeleteCredentialResponse'
+  /v1/dashboard/environments/{environmentId}/credentials/{provider}/test:
+    post:
+      tags:
+        - rezify.v1.CredentialService
+      summary: TestSend
+      description: TestSend sends one test notification to a device token with the stored credential.
+      operationId: rezify.v1.CredentialService.TestSend
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            title: provider
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                  title: token
+                  description: A device token (or a Web Push subscription as JSON). Not stored.
+              title: TestSendRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.TestSendResponse'
+  /v1/dashboard/environments/{environmentId}/keys:
+    get:
+      tags:
+        - rezify.v1.KeyService
+      summary: ListKeys
+      operationId: rezify.v1.KeyService.ListKeys
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListKeysResponse'
+    post:
+      tags:
+        - rezify.v1.KeyService
+      summary: CreateKey
+      description: |-
+        CreateKey makes a key for one environment: live for production, test for
+         development. The service is found by name, or made.
+      operationId: rezify.v1.KeyService.CreateKey
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                service:
+                  type: string
+                  title: service
+                  description: The backend that will use it, such as "orders-api"; 1 to 100 characters.
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                  title: scopes
+                  description: |-
+                    notifications:send, subscribers:write, subscribers:read, templates:write,
+                     analytics:read, workflows:critical, webhooks:write.
+                lane:
+                  type: string
+                  title: lane
+                  description: '"any" (default), "transactional" or "bulk".'
+                expiresInDays:
+                  type: integer
+                  title: expires_in_days
+                  format: int32
+                  description: 0 means no expiry; otherwise 1 to 3650.
+              title: CreateKeyRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.CreateKeyResponse'
+  /v1/dashboard/environments/{environmentId}/keys/{keyId}/revoke:
+    post:
+      tags:
+        - rezify.v1.KeyService
+      summary: RevokeKey
+      description: |-
+        RevokeKey stops a key at once. A key that also reaches other environments can only
+         be revoked by an owner.
+      operationId: rezify.v1.KeyService.RevokeKey
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: keyId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: key_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.RevokeKeyResponse'
   /v1/dashboard/login:
     post:
       tags:
@@ -850,3 +1346,12 @@ tags:
     description: |-
       WorkspaceService lists the apps a member can see, for the dashboard's switcher, and
        lets an owner add apps.
+  - name: rezify.v1.CredentialService
+    description: |-
+      CredentialService manages an environment's push provider credentials from the
+       dashboard (admins of the app). A credential is write-only: after upload only its
+       fingerprint is shown (spec 9.2).
+  - name: rezify.v1.KeyService
+    description: |-
+      KeyService manages the API keys backends use, from the dashboard (admins of the
+       app). A key is shown once, when made; only its prefix is kept for display.

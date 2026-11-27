@@ -68,3 +68,35 @@ export type App = { id: string; name: string; role?: string; environments?: Envi
 
 export const listApps = () => api<{ apps?: App[] }>("GET", "/v1/dashboard/apps").then((r) => r.apps ?? []);
 export const createApp = (name: string) => api<{ app: App }>("POST", "/v1/dashboard/apps", { name }).then((r) => r.app);
+
+export type Credential = { provider: string; fingerprint: string; updatedAt?: string };
+export type TestResult = { outcome: string; messageId?: string; detail?: string };
+
+const credBase = (env: string) => `/v1/dashboard/environments/${env}/credentials`;
+export const listCredentials = (env: string) =>
+  api<{ credentials?: Credential[] }>("GET", credBase(env)).then((r) => r.credentials ?? []);
+export const setCredential = (env: string, provider: string, secret: string) =>
+  api<{ credential: Credential }>("PUT", `${credBase(env)}/${provider}`, { secret }).then((r) => r.credential);
+export const deleteCredential = (env: string, provider: string) => api("DELETE", `${credBase(env)}/${provider}`);
+export const testSend = (env: string, provider: string, token: string) =>
+  api<TestResult>("POST", `${credBase(env)}/${provider}/test`, { token });
+
+export type ApiKey = {
+  id: string;
+  service: string;
+  prefix: string;
+  live: boolean;
+  scopes: string[];
+  lane: string;
+  expiresAt?: string;
+  revokedAt?: string;
+  lastUsedAt?: string;
+  createdAt: string;
+  environments: number;
+};
+
+const keyBase = (env: string) => `/v1/dashboard/environments/${env}/keys`;
+export const listKeys = (env: string) => api<{ keys?: ApiKey[] }>("GET", keyBase(env)).then((r) => r.keys ?? []);
+export const createKey = (env: string, body: { service: string; scopes: string[]; lane: string; expiresInDays: number }) =>
+  api<{ key: ApiKey; secret: string }>("POST", keyBase(env), body);
+export const revokeKey = (env: string, id: string) => api("POST", `${keyBase(env)}/${id}/revoke`, {});

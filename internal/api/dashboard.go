@@ -42,7 +42,8 @@ const (
 
 var dashboardPrefixes = []string{
 	"/v1/dashboard/", "/" + rezifyv1connect.DashboardAuthServiceName + "/", "/" + rezifyv1connect.MemberServiceName + "/",
-	"/" + rezifyv1connect.WorkspaceServiceName + "/",
+	"/" + rezifyv1connect.WorkspaceServiceName + "/", "/" + rezifyv1connect.CredentialServiceName + "/",
+	"/" + rezifyv1connect.KeyServiceName + "/",
 }
 
 // permission is who may call a dashboard procedure.
@@ -84,6 +85,13 @@ var procedurePermissions = map[string]permission{
 	rezifyv1connect.MemberServiceSetRequireTotpProcedure:       permOwner,
 	rezifyv1connect.WorkspaceServiceListAppsProcedure:          permMember,
 	rezifyv1connect.WorkspaceServiceCreateAppProcedure:         permOwner,
+	rezifyv1connect.CredentialServiceListCredentialsProcedure:  permEnvAdmin,
+	rezifyv1connect.CredentialServiceSetCredentialProcedure:    permEnvAdmin,
+	rezifyv1connect.CredentialServiceDeleteCredentialProcedure: permEnvAdmin,
+	rezifyv1connect.CredentialServiceTestSendProcedure:         permEnvAdmin,
+	rezifyv1connect.KeyServiceListKeysProcedure:                permEnvAdmin,
+	rezifyv1connect.KeyServiceCreateKeyProcedure:               permEnvAdmin,
+	rezifyv1connect.KeyServiceRevokeKeyProcedure:               permEnvAdmin,
 
 	// The services keys use, served to members by role on the environment's app.
 	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:          permEnvViewer,
