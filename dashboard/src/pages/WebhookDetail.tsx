@@ -62,7 +62,9 @@ function Settings({ env, e, admin }: { env: string; e: WebhookEndpoint; admin: b
   const [rotating, setRotating] = useState(false);
   const refresh = () => Promise.all([queries.invalidateQueries({ queryKey: ["webhook", env, e.id] }), queries.invalidateQueries({ queryKey: ["webhooks", env] })]);
   const save = useMutation({
-    mutationFn: (enabled?: boolean) => updateWebhook(env, e.id, { url, events, description, enabled }),
+    // Turning it on or off sends the saved fields, so unsaved edits are not saved with it.
+    mutationFn: (enabled?: boolean) =>
+      updateWebhook(env, e.id, enabled === undefined ? { url, events, description } : { url: e.url, events: e.events ?? [], description: e.description ?? "", enabled }),
     onSuccess: () => {
       toast.success(t("hooks.savedToast"));
       return refresh();
