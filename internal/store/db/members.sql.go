@@ -236,6 +236,48 @@ func (q *Queries) GetSession(ctx context.Context, tokenHash []byte) (GetSessionR
 	return i, err
 }
 
+const listAppsWithEnvironments = `-- name: ListAppsWithEnvironments :many
+SELECT a.id AS app_id, a.name AS app_name, e.id AS env_id, e.kind, e.public_key
+FROM apps a JOIN environments e ON e.app_id = a.id
+ORDER BY a.name, a.id, e.kind
+LIMIT 2000
+`
+
+type ListAppsWithEnvironmentsRow struct {
+	AppID     uuid.UUID
+	AppName   string
+	EnvID     uuid.UUID
+	Kind      string
+	PublicKey string
+}
+
+// Every app and its environments, for the dashboard's switcher; apps are few.
+func (q *Queries) ListAppsWithEnvironments(ctx context.Context) ([]ListAppsWithEnvironmentsRow, error) {
+	rows, err := q.db.Query(ctx, listAppsWithEnvironments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAppsWithEnvironmentsRow
+	for rows.Next() {
+		var i ListAppsWithEnvironmentsRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.AppName,
+			&i.EnvID,
+			&i.Kind,
+			&i.PublicKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMemberRoles = `-- name: ListMemberRoles :many
 SELECT app_id, role FROM member_roles WHERE member_id = $1 ORDER BY app_id LIMIT 1000
 `

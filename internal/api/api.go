@@ -162,6 +162,7 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	dash := newDashboard(st, o.MemberKeys, lim, log)
 	rezifyv1connect.RegisterDashboardAuthServiceHandler(dashServer, dash)
 	rezifyv1connect.RegisterMemberServiceHandler(dashServer, dash)
+	rezifyv1connect.RegisterWorkspaceServiceHandler(dashServer, dash)
 	// The same handlers serve members; the dashboard interceptor decides who may call.
 	rezifyv1connect.RegisterSubscriberServiceHandler(dashServer, subs)
 	rezifyv1connect.RegisterNotificationServiceHandler(dashServer, notifs)

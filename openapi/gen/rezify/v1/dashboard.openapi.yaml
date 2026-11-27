@@ -59,6 +59,28 @@ components:
             $ref: '#/components/schemas/google.protobuf.Any'
           description: A list of messages that carry the error details.
       description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.App:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        name:
+          type: string
+          title: name
+        role:
+          title: role
+          description: |-
+            The member's role here; ROLE_UNSPECIFIED for an owner without one (owners may do
+             everything anyway).
+          $ref: '#/components/schemas/rezify.v1.Role'
+        environments:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Environment'
+          title: environments
+      title: App
+      additionalProperties: false
     rezify.v1.AppRole:
       type: object
       properties:
@@ -81,6 +103,23 @@ components:
     rezify.v1.ConfirmTotpResponse:
       type: object
       title: ConfirmTotpResponse
+      additionalProperties: false
+    rezify.v1.CreateAppRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          title: name
+          description: 1 to 100 characters.
+      title: CreateAppRequest
+      additionalProperties: false
+    rezify.v1.CreateAppResponse:
+      type: object
+      properties:
+        app:
+          title: app
+          $ref: '#/components/schemas/rezify.v1.App'
+      title: CreateAppResponse
       additionalProperties: false
     rezify.v1.CreateMemberRequest:
       type: object
@@ -130,6 +169,22 @@ components:
           description: Shown once. Open it in an authenticator app, or render it as a QR code.
       title: EnrollTotpResponse
       additionalProperties: false
+    rezify.v1.Environment:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        kind:
+          type: string
+          title: kind
+          description: '"development" or "production".'
+        publicKey:
+          type: string
+          title: public_key
+          description: The app SDKs' key for this environment (public by design).
+      title: Environment
+      additionalProperties: false
     rezify.v1.GetMeRequest:
       type: object
       title: GetMeRequest
@@ -155,6 +210,20 @@ components:
             $ref: '#/components/schemas/rezify.v1.AppRole'
           title: roles
       title: GetMeResponse
+      additionalProperties: false
+    rezify.v1.ListAppsRequest:
+      type: object
+      title: ListAppsRequest
+      additionalProperties: false
+    rezify.v1.ListAppsResponse:
+      type: object
+      properties:
+        apps:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.App'
+          title: apps
+      title: ListAppsResponse
       additionalProperties: false
     rezify.v1.ListMembersRequest:
       type: object
@@ -355,6 +424,53 @@ components:
       title: SetRoleResponse
       additionalProperties: false
 paths:
+  /v1/dashboard/apps:
+    get:
+      tags:
+        - rezify.v1.WorkspaceService
+      summary: ListApps
+      description: |-
+        ListApps returns the apps the member holds a role on (every app for an owner), each
+         with its development and production environments.
+      operationId: rezify.v1.WorkspaceService.ListApps
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListAppsResponse'
+    post:
+      tags:
+        - rezify.v1.WorkspaceService
+      summary: CreateApp
+      description: CreateApp adds an app with its two environments. Owners only.
+      operationId: rezify.v1.WorkspaceService.CreateApp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.CreateAppRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.CreateAppResponse'
   /v1/dashboard/apps/{appId}/members/{memberId}:
     put:
       tags:
@@ -730,3 +846,7 @@ tags:
     description: |-
       MemberService manages members and their roles. Owners manage everyone; an app's
        admins manage roles on that app only.
+  - name: rezify.v1.WorkspaceService
+    description: |-
+      WorkspaceService lists the apps a member can see, for the dashboard's switcher, and
+       lets an owner add apps.

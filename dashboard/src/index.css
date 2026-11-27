@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+/* Brand colors (brand/rezify-mark.svg). */
+@theme {
+  --color-ink: #082e27;
+  --color-pine: #0f5a4b;
+  --color-mist: #f2f7f5;
+  --color-ember: #ff6a3d;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  @apply bg-mist text-ink antialiased;
+}

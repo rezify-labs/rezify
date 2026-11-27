@@ -16,6 +16,8 @@ const (
 	DashboardAuthServiceName = "rezify.v1.DashboardAuthService"
 	// MemberServiceName is the fully-qualified name of the MemberService service.
 	MemberServiceName = "rezify.v1.MemberService"
+	// WorkspaceServiceName is the fully-qualified name of the WorkspaceService service.
+	WorkspaceServiceName = "rezify.v1.WorkspaceService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -59,6 +61,10 @@ const (
 	// MemberServiceSetRequireTotpProcedure is the procedure name of the MemberService's SetRequireTotp
 	// RPC.
 	MemberServiceSetRequireTotpProcedure = "/rezify.v1.MemberService/SetRequireTotp"
+	// WorkspaceServiceListAppsProcedure is the procedure name of the WorkspaceService's ListApps RPC.
+	WorkspaceServiceListAppsProcedure = "/rezify.v1.WorkspaceService/ListApps"
+	// WorkspaceServiceCreateAppProcedure is the procedure name of the WorkspaceService's CreateApp RPC.
+	WorkspaceServiceCreateAppProcedure = "/rezify.v1.WorkspaceService/CreateApp"
 )
 
 var (
@@ -595,6 +601,114 @@ func (h memberServiceHandler) setRequireTotp(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.SetRequireTotp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	workspaceServiceListAppsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("WorkspaceService").Methods().ByName("ListApps"),
+			Procedure:  WorkspaceServiceListAppsProcedure,
+		}
+	})
+	workspaceServiceCreateAppSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("WorkspaceService").Methods().ByName("CreateApp"),
+			Procedure:  WorkspaceServiceCreateAppProcedure,
+		}
+	})
+)
+
+// WorkspaceServiceClient is a client for the rezify.v1.WorkspaceService service.
+type WorkspaceServiceClient interface {
+	// ListApps returns the apps the member holds a role on (every app for an owner), each
+	// with its development and production environments.
+	ListApps(context.Context, *v1.ListAppsRequest) (*v1.ListAppsResponse, error)
+	// CreateApp adds an app with its two environments. Owners only.
+	CreateApp(context.Context, *v1.CreateAppRequest) (*v1.CreateAppResponse, error)
+}
+
+// NewWorkspaceServiceClient constructs a client for the rezify.v1.WorkspaceService service.
+// Multiple service clients may share a single connect.Client.
+func NewWorkspaceServiceClient(client *connect.Client) WorkspaceServiceClient {
+	return &workspaceServiceClient{client: client}
+}
+
+// WorkspaceServiceHandler is an implementation of the rezify.v1.WorkspaceService service.
+type WorkspaceServiceHandler interface {
+	// ListApps returns the apps the member holds a role on (every app for an owner), each
+	// with its development and production environments.
+	ListApps(context.Context, *v1.ListAppsRequest) (*v1.ListAppsResponse, error)
+	// CreateApp adds an app with its two environments. Owners only.
+	CreateApp(context.Context, *v1.CreateAppRequest) (*v1.CreateAppResponse, error)
+}
+
+// RegisterWorkspaceServiceHandler registers svc as the rezify.v1.WorkspaceService implementation on
+// server.
+func RegisterWorkspaceServiceHandler(server *connect.Server, svc WorkspaceServiceHandler) {
+	adapter := workspaceServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: workspaceServiceListAppsSpec(), Handler: adapter.listApps},
+		connect.Method{Spec: workspaceServiceCreateAppSpec(), Handler: adapter.createApp},
+	)
+}
+
+// UnimplementedWorkspaceServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedWorkspaceServiceHandler struct{}
+
+func (UnimplementedWorkspaceServiceHandler) ListApps(context.Context, *v1.ListAppsRequest) (*v1.ListAppsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WorkspaceService.ListApps is not implemented")
+}
+
+func (UnimplementedWorkspaceServiceHandler) CreateApp(context.Context, *v1.CreateAppRequest) (*v1.CreateAppResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WorkspaceService.CreateApp is not implemented")
+}
+
+type workspaceServiceClient struct {
+	client *connect.Client
+}
+
+func (c *workspaceServiceClient) ListApps(ctx context.Context, req *v1.ListAppsRequest) (*v1.ListAppsResponse, error) {
+	var res v1.ListAppsResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceListAppsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceServiceClient) CreateApp(ctx context.Context, req *v1.CreateAppRequest) (*v1.CreateAppResponse, error) {
+	var res v1.CreateAppResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceCreateAppSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type workspaceServiceHandler struct{ svc WorkspaceServiceHandler }
+
+func (h workspaceServiceHandler) listApps(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListAppsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListApps(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceServiceHandler) createApp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateAppRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateApp(ctx, &req)
 	if err != nil {
 		return err
 	}

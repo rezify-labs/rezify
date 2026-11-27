@@ -248,3 +248,53 @@ message SetRequireTotpRequest {
 }
 
 message SetRequireTotpResponse {}
+
+// WorkspaceService lists the apps a member can see, for the dashboard's switcher, and
+// lets an owner add apps.
+service WorkspaceService {
+  // ListApps returns the apps the member holds a role on (every app for an owner), each
+  // with its development and production environments.
+  rpc ListApps(ListAppsRequest) returns (ListAppsResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/apps"};
+  }
+
+  // CreateApp adds an app with its two environments. Owners only.
+  rpc CreateApp(CreateAppRequest) returns (CreateAppResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/apps"
+      body: "*"
+    };
+  }
+}
+
+message Environment {
+  string id = 1;
+  // "development" or "production".
+  string kind = 2;
+  // The app SDKs' key for this environment (public by design).
+  string public_key = 3;
+}
+
+message App {
+  string id = 1;
+  string name = 2;
+  // The member's role here; ROLE_UNSPECIFIED for an owner without one (owners may do
+  // everything anyway).
+  Role role = 3;
+  repeated Environment environments = 4;
+}
+
+message ListAppsRequest {}
+
+message ListAppsResponse {
+  repeated App apps = 1;
+}
+
+message CreateAppRequest {
+  // 1 to 100 characters.
+  string name = 1;
+}
+
+message CreateAppResponse {
+  App app = 1;
+}

@@ -105,3 +105,32 @@ func TestKeysAndSessionsStaySeparate(t *testing.T) {
 		t.Fatalf("no key and no session: %d %s", r.status, r.body)
 	}
 }
+
+// The switcher's list: an owner sees every app, a member only those they hold a role
+// on; only an owner adds apps, each with its two environments.
+func TestListAndCreateApps(t *testing.T) {
+	f := setup(t)
+	app := f.appOf(t, f.dev)
+	_, ownerEmail := f.newMember(t, true, nil)
+	_, editorEmail := f.newMember(t, false, map[uuid.UUID]string{app: "editor"})
+	owner, editor := f.mustLogin(t, ownerEmail), f.mustLogin(t, editorEmail)
+	r := dcall(t, http.MethodPost, f.url+"/v1/dashboard/apps", owner, `{"name":"Shop"}`)
+	if r.status != http.StatusOK || strings.Count(r.body, `"kind"`) != 2 || !strings.Contains(r.body, `"production"`) {
+		t.Fatalf("create: %d %s", r.status, r.body)
+	}
+	if r := dcall(t, http.MethodPost, f.url+"/v1/dashboard/apps", editor, `{"name":"Nope"}`); r.status != http.StatusForbidden {
+		t.Fatalf("an editor creating an app: %d", r.status)
+	}
+	for _, bad := range []string{`{"name":""}`, `{"name":"` + strings.Repeat("x", 101) + `"}`} {
+		if r := dcall(t, http.MethodPost, f.url+"/v1/dashboard/apps", owner, bad); r.status != http.StatusBadRequest {
+			t.Errorf("%.40s: %d", bad, r.status)
+		}
+	}
+	if r := dcall(t, http.MethodGet, f.url+"/v1/dashboard/apps", owner, ""); !strings.Contains(r.body, "Shop") || !strings.Contains(r.body, app.String()) {
+		t.Fatalf("owner's list: %s", r.body)
+	}
+	r = dcall(t, http.MethodGet, f.url+"/v1/dashboard/apps", editor, "")
+	if r.status != http.StatusOK || strings.Contains(r.body, "Shop") || !strings.Contains(r.body, app.String()) || !strings.Contains(r.body, "ROLE_EDITOR") {
+		t.Fatalf("editor's list: %d %s", r.status, r.body)
+	}
+}
