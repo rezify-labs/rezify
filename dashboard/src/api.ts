@@ -113,20 +113,33 @@ const envBase = (env: string) => `/v1/environments/${env}`;
 const qs = (p: Record<string, string | number | undefined>) =>
   "?" + Object.entries(p).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join("&");
 
+// allPages follows next tokens, up to a bound, for screens that show a whole list.
+export async function allPages<T>(get: (token?: string) => Promise<Page<T>>, maxPages = 20): Promise<Page<T>> {
+  const items: T[] = [];
+  let next: string | undefined;
+  for (let i = 0; i < maxPages; i++) {
+    const p = await get(next);
+    items.push(...p.items);
+    next = p.next || undefined;
+    if (!next) break;
+  }
+  return { items, next };
+}
+
 export const listTemplates = (env: string, pageToken?: string) =>
   api<{ templates?: TemplateSummary[]; nextPageToken?: string }>("GET", `${envBase(env)}/templates${qs({ pageSize: 100, pageToken })}`).then(
     (r): Page<TemplateSummary> => ({ items: r.templates ?? [], next: r.nextPageToken }),
   );
 export const listTemplateVersions = (env: string, key: string) =>
-  api<{ versions?: TemplateVersion[] }>("GET", `${envBase(env)}/templates/${key}/versions${qs({ pageSize: 100 })}`).then((r) => r.versions ?? []);
+  api<{ versions?: TemplateVersion[] }>("GET", `${envBase(env)}/templates/${encodeURIComponent(key)}/versions${qs({ pageSize: 100 })}`).then((r) => r.versions ?? []);
 export const getTemplate = (env: string, key: string, version = 0) =>
-  api<{ template: Template }>("GET", `${envBase(env)}/templates/${key}${qs({ version: version || undefined })}`).then((r) => r.template);
+  api<{ template: Template }>("GET", `${envBase(env)}/templates/${encodeURIComponent(key)}${qs({ version: version || undefined })}`).then((r) => r.template);
 export const saveTemplate = (env: string, key: string, content: Content) =>
-  api<{ version: number }>("PUT", `${envBase(env)}/templates/${key}`, { content }).then((r) => r.version);
+  api<{ version: number }>("PUT", `${envBase(env)}/templates/${encodeURIComponent(key)}`, { content }).then((r) => r.version);
 export const renderPreview = (env: string, body: { content: Content; payload?: unknown; subscriber?: unknown; locale?: string }) =>
   api<Preview>("POST", `${envBase(env)}/templates:preview`, body);
 export const listWorkflows = (env: string, pageToken?: string) =>
   api<{ workflows?: Workflow[]; nextPageToken?: string }>("GET", `${envBase(env)}/workflows${qs({ pageSize: 100, pageToken })}`).then(
     (r): Page<Workflow> => ({ items: r.workflows ?? [], next: r.nextPageToken }),
   );
-export const saveWorkflow = (env: string, w: Workflow) => api("PUT", `${envBase(env)}/workflows/${w.key}`, { workflow: w });
+export const saveWorkflow = (env: string, w: Workflow) => api("PUT", `${envBase(env)}/workflows/${encodeURIComponent(w.key)}`, { workflow: w });

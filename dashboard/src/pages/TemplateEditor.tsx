@@ -57,8 +57,14 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
   const [payload, setPayload] = useState('{\n  "order": { "id": 42 }\n}');
   const [subscriber, setSubscriber] = useState('{\n  "first_name": "Rina"\n}');
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const versions = useQuery({ queryKey: ["templateVersions", env, initialKey], queryFn: () => listTemplateVersions(env, initialKey), enabled: !isNew });
 
+  useEffect(() => setDirty(true), [c, data, key]);
+  useEffect(() => setDirty(false), []);
+  const choose = (v: number) => {
+    if (!dirty || window.confirm(t("tpl.discard"))) pick(v);
+  };
   const content: Content = useMemo(() => ({ ...c, data: data.length ? Object.fromEntries(data.filter(([k]) => k)) : undefined }), [c, data]);
   const p = parseObject(payload);
   const s = parseObject(subscriber);
@@ -78,8 +84,12 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
       toast.success(`${t("tpl.saved")} ${v}`);
       await queries.invalidateQueries({ queryKey: ["templates", env] });
       await queries.invalidateQueries({ queryKey: ["templateVersions", env, key] });
+      await queries.invalidateQueries({ queryKey: ["template", env, key] });
+      setDirty(false);
       if (isNew) navigate(`/templates/${key}`, { replace: true });
       else pick(0);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -199,7 +209,7 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
               <ul className="max-h-64 space-y-1 overflow-y-auto text-sm">
                 {versions.data?.map((v) => (
                   <li key={v.version}>
-                    <button onClick={() => pick(v.version)} className={`flex w-full justify-between rounded-lg px-2 py-1.5 font-semibold hover:bg-white/60 ${v.version === version ? "bg-white/70 text-pine" : ""}`}>
+                    <button onClick={() => choose(v.version)} className={`flex w-full justify-between rounded-lg px-2 py-1.5 font-semibold hover:bg-white/60 ${v.version === version ? "bg-white/70 text-pine" : ""}`}>
                       <span>v{v.version}</span>
                       <span className="text-xs text-ink/80">{new Date(v.createdAt).toLocaleString()}</span>
                     </button>
@@ -219,8 +229,9 @@ function usePreview(env: string, content: Content, payload: unknown, subscriber:
   const [state, setState] = useState<{ data?: Preview; error?: string }>({});
   const body = JSON.stringify({ content, payload: payload ?? undefined, subscriber: subscriber ?? undefined, locale: locale || undefined });
   useEffect(() => {
-    if (!content.title && !content.body && !locale) return setState({});
-    if (payload === null || subscriber === null) return;
+    const v = locale ? content.localized?.[locale] : content;
+    if (!v?.title && !v?.body && !v?.imageUrl) return setState({});
+    if (payload === null || subscriber === null) return setState({});
     let live = true;
     const id = setTimeout(() => {
       renderPreview(env, JSON.parse(body))

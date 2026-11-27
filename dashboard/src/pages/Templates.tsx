@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { listTemplates, listWorkflows, saveWorkflow, type Workflow } from "../api";
+import { allPages, listTemplates, listWorkflows, saveWorkflow, type Workflow } from "../api";
 import { t } from "../i18n";
 import { useWorkspace } from "../workspace";
 import { Badge, btn, GlassCard, input, Pill } from "../ui/Card";
@@ -38,7 +38,7 @@ export default function Templates() {
 
 function TemplateList({ env }: { env: string }) {
   const navigate = useNavigate();
-  const list = useQuery({ queryKey: ["templates", env], queryFn: () => listTemplates(env) });
+  const list = useQuery({ queryKey: ["templates", env], queryFn: () => allPages((tok) => listTemplates(env, tok)) });
   return (
     <>
       <div className="mb-4 flex justify-end">
@@ -83,7 +83,7 @@ function TemplateList({ env }: { env: string }) {
 }
 
 function WorkflowList({ env }: { env: string }) {
-  const list = useQuery({ queryKey: ["workflows", env], queryFn: () => listWorkflows(env) });
+  const list = useQuery({ queryKey: ["workflows", env], queryFn: () => allPages((tok) => listWorkflows(env, tok)) });
   const [editing, setEditing] = useState<Workflow | "new" | null>(null);
   return (
     <>
@@ -143,7 +143,7 @@ function WorkflowList({ env }: { env: string }) {
 
 function WorkflowForm({ env, initial, done }: { env: string; initial?: Workflow; done: () => void }) {
   const queries = useQueryClient();
-  const templates = useQuery({ queryKey: ["templates", env], queryFn: () => listTemplates(env) });
+  const templates = useQuery({ queryKey: ["templates", env], queryFn: () => allPages((tok) => listTemplates(env, tok)) });
   const [w, setW] = useState<Workflow>(initial ?? { key: "", category: "", lane: "LANE_BULK", critical: false, templateKey: "" });
   const [capped, setCapped] = useState(!!initial?.frequencyCap);
   const [cap, setCap] = useState({ count: initial?.frequencyCap?.count ?? 3, hours: Math.round((initial?.frequencyCap?.windowSeconds ?? 86400) / 3600) });
@@ -156,6 +156,8 @@ function WorkflowForm({ env, initial, done }: { env: string; initial?: Workflow;
       await queries.invalidateQueries({ queryKey: ["workflows", env] });
       toast.success(t("wf.saved"));
       done();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -192,7 +194,7 @@ function WorkflowForm({ env, initial, done }: { env: string; initial?: Workflow;
         </label>
       </div>
       <label className="flex items-start gap-2 text-sm font-medium">
-        <input type="checkbox" className="mt-1" checked={!!w.critical} onChange={(e) => setW({ ...w, critical: e.target.checked, lane: e.target.checked ? "LANE_TRANSACTIONAL" : w.lane })} />
+        <input type="checkbox" className="mt-1" checked={!!w.critical} onChange={(e) => setW({ ...w, critical: e.target.checked, lane: e.target.checked ? "LANE_TRANSACTIONAL" : (initial?.lane ?? "LANE_BULK") })} />
         {t("wf.critical")}
       </label>
       {!w.critical && (

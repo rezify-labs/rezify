@@ -127,6 +127,7 @@ const en = {
   "tpl.badJson": "This is not a JSON object.",
   "tpl.saved": "Saved as version",
   "tpl.versions": "Versions",
+  "tpl.discard": "Discard your unsaved changes and open this version?",
   "tpl.open": "Open",
   "tpl.back": "← Templates",
   "wf.new": "New workflow",
