@@ -1,8 +1,9 @@
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { logout, type Me } from "./api";
 import { t, type Key } from "./i18n";
 import Switcher from "./Switcher";
+import { ErrorBoundary } from "./ui/ErrorPage";
 import { WorkspaceProvider, useWorkspace } from "./workspace";
 
 const nav: { to: string; label: Key }[] = [
@@ -27,6 +28,7 @@ export default function Shell({ me }: { me: Me }) {
 
 function Frame({ me }: { me: Me }) {
   const ws = useWorkspace();
+  const location = useLocation();
   const prod = ws.env?.kind === "production";
   const queries = useQueryClient();
   async function signOut() {
@@ -80,7 +82,9 @@ function Frame({ me }: { me: Me }) {
           <Switcher me={me} />
         </header>
         <div className="relative z-10 p-8">
-          <Outlet />
+          <ErrorBoundary key={location.pathname} onReset={() => queries.resetQueries()}>
+            <Outlet />
+          </ErrorBoundary>
         </div>
       </main>
     </div>

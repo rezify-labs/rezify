@@ -283,6 +283,7 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 ### 2.9 Dashboard UI 🚧 (2.3b)
 - **App:** `dashboard/` (React 19, TypeScript, Vite, Tailwind CSS 4, Radix UI, TanStack Query, React Router). It is built into `internal/dashboardui/dist` (`make dashboard`) and embedded in the binary. The `api` role serves it for every path that is not the API (`/v1/` and each service's Connect path) or a health check. The app's own routes return `index.html`, and a missing asset is 404.
 - **Headers:**
+  - **Look and feedback:** one glass theme from shared components (`dashboard/src/ui/`): cards, dialogs for every form, skeletons while loading, toasts for action results, and an animated error page for any failure a screen does not handle (reads that fail with anything but 401/403/404 land there; a failed change raises a toast).
   - **CSP:** `default-src 'self'`, scripts and connections from this origin only, styles from this origin plus inline (Radix injects a `<style>` for scroll locking), `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`.
   - **Others:** `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin`.
   - **Caching:** hashed assets cached for a year, `index.html` never.

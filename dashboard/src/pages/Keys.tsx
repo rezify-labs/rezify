@@ -3,9 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, createKey, listKeys, revokeKey, type ApiKey } from "../api";
 import { t, type Key } from "../i18n";
 import { useWorkspace } from "../workspace";
+import { Badge, btn, GlassCard, input } from "../ui/Card";
+import { Modal } from "../ui/Modal";
+import { CardSkeleton } from "../ui/Skeleton";
+import { toast } from "../ui/toast";
 
 const scopes = ["notifications:send", "subscribers:write", "subscribers:read", "templates:write", "analytics:read", "workflows:critical", "webhooks:write"];
-const input = "mt-1 w-full rounded-lg border border-pine/20 bg-white px-3 py-2 text-sm outline-none focus:border-pine focus:ring-2 focus:ring-pine/20";
 
 export default function Keys() {
   const { env } = useWorkspace();
@@ -13,72 +16,97 @@ export default function Keys() {
   const [creating, setCreating] = useState(false);
   if (!env) return null;
   if (keys.error instanceof ApiError && keys.error.status === 403) {
-    return <p className="glass max-w-3xl p-4 text-sm text-ink/90">{t("keys.adminOnly")}</p>;
+    return <p className="glass max-w-xl p-4 text-sm text-ink/90">{t("keys.adminOnly")}</p>;
   }
   return (
-    <div className="max-w-4xl">
-      <div className="mb-6 flex items-start justify-between gap-4">
+    <div>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="mb-1 text-2xl font-bold">{t("keys.title")}</h1>
           <p className="text-ink/90">{t("keys.intro")}</p>
         </div>
-        {!creating && (
-          <button onClick={() => setCreating(true)} className="shrink-0 rounded-lg bg-pine px-4 py-2 text-sm font-medium text-white hover:bg-ink">
-            + {t("keys.new")}
-          </button>
+        <button onClick={() => setCreating(true)} className={btn.primary}>
+          + {t("keys.new")}
+        </button>
+      </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+        {keys.isPending ? (
+          [0, 1, 2].map((i) => <CardSkeleton key={i} />)
+        ) : keys.data?.length ? (
+          keys.data.map((k) => <KeyCard key={k.id} env={env.id} k={k} />)
+        ) : (
+          <GlassCard className="lg:col-span-2 2xl:col-span-3">
+            <p className="text-sm font-medium text-ink/90">{t("keys.none")}</p>
+          </GlassCard>
         )}
       </div>
-      {creating && <NewKey env={env.id} close={() => setCreating(false)} />}
-      <div className="glass overflow-hidden">
-        {keys.data?.length ? keys.data.map((k) => <Row key={k.id} env={env.id} k={k} />) : <p className="p-5 text-sm text-ink/90">{t("keys.none")}</p>}
-      </div>
+      <Modal open={creating} onClose={() => setCreating(false)} title={t("keys.new")} icon={<Badge text="KEY" tint="from-pine to-teal-500" small />}>
+        {creating && <NewKey env={env.id} close={() => setCreating(false)} />}
+      </Modal>
     </div>
   );
 }
 
-function Row({ env, k }: { env: string; k: ApiKey }) {
+function KeyCard({ env, k }: { env: string; k: ApiKey }) {
   const queries = useQueryClient();
   const [sure, setSure] = useState(false);
-  const revoke = useMutation({ mutationFn: () => revokeKey(env, k.id), onSuccess: () => queries.invalidateQueries({ queryKey: ["keys", env] }) });
+  const revoke = useMutation({
+    mutationFn: () => revokeKey(env, k.id),
+    onSuccess: () => {
+      toast.success(t("keys.revokedToast"));
+      return queries.invalidateQueries({ queryKey: ["keys", env] });
+    },
+    onError: (err) => toast.error(err.message),
+  });
   const expired = !!k.expiresAt && new Date(k.expiresAt) < new Date();
   const dead = !!k.revokedAt || expired;
   return (
-    <div className={`flex items-center gap-4 border-b border-pine/10 px-5 py-4 last:border-0 ${dead ? "opacity-50" : ""}`}>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="font-medium">{k.service}</span>
-          <code className="rounded bg-mist px-1.5 py-0.5 text-xs">{k.prefix}…</code>
-          {k.lane !== "any" && <span className="text-xs text-ink/90">{t(`keys.lane.${k.lane}` as Key)}</span>}
-        </div>
-        <div className="mt-1 flex flex-wrap gap-1">
-          {k.scopes.map((s) => (
-            <span key={s} className="rounded-full bg-pine/10 px-2 py-0.5 text-xs text-pine">
-              {s}
-            </span>
-          ))}
-        </div>
-        <div className="mt-1 text-xs text-ink/90">
-          {t("keys.lastUsed")}: {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : t("keys.never")}
+    <GlassCard glow={k.live ? "from-ember to-orange-500" : "from-pine to-teal-500"} active={!dead} className={dead ? "opacity-60" : ""}>
+      <div className="flex items-start gap-4">
+        <Badge text={k.live ? "LIVE" : "TEST"} tint={k.live ? "from-ember to-orange-600" : "from-pine to-teal-500"} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="truncate text-base font-bold tracking-tight">{k.service}</h2>
+            {k.revokedAt ? (
+              <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-bold text-ink/85">{t("keys.revoked")}</span>
+            ) : expired ? (
+              <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-bold text-ink/85">{t("keys.expired")}</span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-pine/10 px-2.5 py-0.5 text-xs font-bold text-pine">
+                <span className="h-1.5 w-1.5 rounded-full bg-pine" /> {t("keys.active")}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-pine">
+            {k.lane === "any" ? t("keys.allLanes") : t(`keys.lane.${k.lane}` as Key)}
+          </p>
         </div>
       </div>
-      {k.revokedAt ? (
-        <span className="text-sm text-ink/90">{t("keys.revoked")}</span>
-      ) : expired ? (
-        <span className="text-sm text-ink/90">{t("keys.expired")}</span>
-      ) : (
-        <div className="text-right">
+      <code className="mt-4 block truncate rounded-lg border border-white/40 bg-white/50 px-3 py-2 text-xs font-semibold text-ink">{k.prefix}…</code>
+      <div className="mt-3 flex flex-wrap gap-1">
+        {k.scopes.map((s) => (
+          <span key={s} className="rounded-full border border-pine/15 bg-white/50 px-2 py-0.5 text-xs font-semibold text-pine">
+            {s}
+          </span>
+        ))}
+      </div>
+      <p className="mb-4 mt-3 text-xs font-medium text-ink/80">
+        {t("keys.lastUsed")}: {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : t("keys.never")}
+        {k.expiresAt && <> · {t("keys.expiresOn")}: {new Date(k.expiresAt).toLocaleDateString()}</>}
+      </p>
+      {!dead && (
+        <div className="mt-auto flex border-t border-white/40 pt-4">
           <button
             onClick={() => (sure ? revoke.mutate() : setSure(true))}
             onBlur={() => setSure(false)}
             disabled={revoke.isPending}
-            className={`rounded-lg px-3 py-1.5 text-sm ${sure ? "bg-ember text-white" : "text-ember hover:bg-ember/10"}`}
+            className={`ml-auto ${sure ? "rounded-lg bg-ember px-3 py-2 text-sm font-semibold text-white" : btn.danger}`}
           >
             {sure ? t("keys.revokeConfirm") : t("keys.revoke")}
           </button>
-          {revoke.error && <p className="mt-1 max-w-56 text-xs text-ember">{revoke.error.message}</p>}
         </div>
       )}
-    </div>
+    </GlassCard>
   );
 }
 
@@ -97,6 +125,7 @@ function NewKey({ env, close }: { env: string; close: () => void }) {
     try {
       const r = await createKey(env, { service, scopes: picked, lane, expiresInDays: days });
       setSecret(r.secret);
+      toast.success(t("keys.createdToast"));
       await queries.invalidateQueries({ queryKey: ["keys", env] });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -104,29 +133,30 @@ function NewKey({ env, close }: { env: string; close: () => void }) {
   }
   if (secret) {
     return (
-      <section className="glass mb-6 border-2 !border-ember/40 p-5">
-        <h2 className="font-semibold">{t("keys.secretTitle")}</h2>
+      <section className="mt-4 rounded-xl border-2 border-ember/40 bg-white/60 p-4">
+        <h2 className="font-bold">{t("keys.secretTitle")}</h2>
         <p className="mb-3 text-sm text-ink/90">{t("keys.secretHint")}</p>
         <div className="flex gap-2">
-          <code className="flex-1 break-all rounded-lg bg-mist px-3 py-2 text-sm">{secret}</code>
+          <code className="flex-1 break-all rounded-lg bg-mist px-3 py-2 text-sm font-semibold">{secret}</code>
           <button
             onClick={async () => {
               await navigator.clipboard.writeText(secret);
               setCopied(true);
+              toast.success(t("keys.copiedToast"));
             }}
-            className="rounded-lg border border-pine/20 px-3 text-sm text-pine hover:bg-mist"
+            className={btn.secondary}
           >
             {copied ? t("keys.copied") : t("keys.copy")}
           </button>
         </div>
-        <button onClick={close} className="mt-4 rounded-lg bg-pine px-4 py-2 text-sm font-medium text-white hover:bg-ink">
+        <button onClick={close} className={`mt-4 ${btn.primary}`}>
           {t("keys.done")}
         </button>
       </section>
     );
   }
   return (
-    <form onSubmit={submit} className="glass mb-6 p-5">
+    <form onSubmit={submit} className="mt-4">
       <label className="mb-4 block text-sm font-medium">
         {t("keys.service")}
         <input className={input} required maxLength={100} autoFocus value={service} onChange={(e) => setService(e.target.value)} />
@@ -161,7 +191,7 @@ function NewKey({ env, close }: { env: string; close: () => void }) {
       </div>
       {error && <p className="mb-3 text-sm text-ember">{error}</p>}
       <div className="flex gap-2">
-        <button disabled={!picked.length} className="rounded-lg bg-pine px-4 py-2 text-sm font-medium text-white hover:bg-ink disabled:opacity-50">
+        <button disabled={!picked.length} className={btn.primary}>
           {t("keys.create")}
         </button>
         <button type="button" onClick={close} className="rounded-lg px-3 py-2 text-sm text-ink/90 hover:bg-mist">

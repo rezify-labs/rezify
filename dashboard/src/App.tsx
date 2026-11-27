@@ -7,15 +7,16 @@ import Overview from "./pages/Overview";
 import Soon from "./pages/Soon";
 import Setup from "./pages/Setup";
 import Keys from "./pages/Keys";
+import { PageSkeleton } from "./ui/Skeleton";
 
 export default function App() {
   const me = useQuery({ queryKey: ["me"], queryFn: getMe });
   if (me.isPending) {
-    return <div className="grid h-screen place-items-center text-pine">…</div>;
+    return <PageSkeleton />;
   }
   const user = me.isSuccess ? me.data : null;
   if (me.isError && !(me.error instanceof ApiError && me.error.status === 401)) {
-    return <div className="grid h-screen place-items-center text-ember">{me.error.message}</div>;
+    throw me.error; // the global error page
   }
   return (
     <Routes>
