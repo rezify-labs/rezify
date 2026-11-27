@@ -355,7 +355,7 @@ func (t *templates) ListTemplateVersions(ctx context.Context, req *rezifyv1.List
 	var rows []db.ListTemplateVersionsPageRow
 	if err := t.st.InEnv(ctx, env, func(q *db.Queries) error {
 		var err error
-		rows, err = q.ListTemplateVersionsPage(ctx, db.ListTemplateVersionsPageParams{EnvID: env, Key: req.GetKey(), Before: int32(before), N: n + 1})
+		rows, err = q.ListTemplateVersionsPage(ctx, db.ListTemplateVersionsPageParams{EnvID: env, Key: req.GetKey(), Before: int32(before), N: n + 1}) //nolint:gosec // parsed with bitSize 32
 		return err
 	}); err != nil {
 		return nil, t.dbError("list template versions", err)
