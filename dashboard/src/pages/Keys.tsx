@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, createKey, listKeys, revokeKey, type ApiKey } from "../api";
 import { t, type Key } from "../i18n";
 import { useWorkspace } from "../workspace";
+import { Code2, Plus } from "lucide-react";
+import { PageHeader } from "../ui/PageHeader";
 import { Badge, btn, GlassCard, input } from "../ui/Card";
 import { Modal } from "../ui/Modal";
 import { CardSkeleton } from "../ui/Skeleton";
@@ -20,15 +22,11 @@ export default function Keys() {
   }
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="mb-1 text-2xl font-bold">{t("keys.title")}</h1>
-          <p className="text-ink/90">{t("keys.intro")}</p>
-        </div>
+      <PageHeader icon={Code2} title={t("keys.title")} subtitle={t("keys.intro")}>
         <button onClick={() => setCreating(true)} className={btn.primary}>
-          + {t("keys.new")}
+          <Plus className="h-4 w-4" /> {t("keys.new")}
         </button>
-      </div>
+      </PageHeader>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         {keys.isPending ? (
           [0, 1, 2].map((i) => <CardSkeleton key={i} />)

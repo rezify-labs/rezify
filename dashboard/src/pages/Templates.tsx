@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { allPages, listTemplates, listWorkflows, saveWorkflow, type Workflow } from "../api";
 import { t } from "../i18n";
 import { useWorkspace } from "../workspace";
+import { LayoutGrid } from "lucide-react";
+import { PageHeader } from "../ui/PageHeader";
 import { Badge, btn, GlassCard, input, Pill } from "../ui/Card";
 import { Modal } from "../ui/Modal";
 import { CardSkeleton } from "../ui/Skeleton";
@@ -18,19 +20,15 @@ export default function Templates() {
   if (!env) return null;
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="mb-1 text-2xl font-bold">{t("tpl.title")}</h1>
-          <p className="text-ink/90">{t("tpl.intro")}</p>
-        </div>
-        <div className="flex rounded-xl border border-white/60 bg-white/40 p-1 text-sm font-bold backdrop-blur">
+      <PageHeader icon={LayoutGrid} title={t("tpl.title")} subtitle={t("tpl.intro")}>
+          <div className="flex rounded-xl border border-white/60 bg-white/40 p-1 text-sm font-bold backdrop-blur">
           {(["templates", "workflows"] as const).map((x) => (
             <button key={x} onClick={() => setTab(x)} className={`rounded-lg px-4 py-1.5 ${tab === x ? "bg-pine text-white shadow" : "text-pine hover:bg-white/60"}`}>
               {x === "templates" ? t("tpl.tabTemplates") : t("tpl.tabWorkflows")}
             </button>
           ))}
         </div>
-      </div>
+      </PageHeader>
       {tab === "templates" ? <TemplateList env={env.id} /> : <WorkflowList env={env.id} />}
     </div>
   );

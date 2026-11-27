@@ -3,6 +3,8 @@ import { useState, type FormEvent } from "react";
 import { ApiError, deleteCredential, listCredentials, setCredential, testSend, type Credential, type TestResult } from "../api";
 import { t, type Key } from "../i18n";
 import { useWorkspace } from "../workspace";
+import { Send, Settings, UploadCloud } from "lucide-react";
+import { PageHeader } from "../ui/PageHeader";
 import { Badge, btn, GlassCard, input, Pill } from "../ui/Card";
 import { Modal } from "../ui/Modal";
 import { CardSkeleton } from "../ui/Skeleton";
@@ -28,8 +30,7 @@ export default function Setup() {
   const forbidden = creds.error instanceof ApiError && creds.error.status === 403;
   return (
     <div>
-      <h1 className="mb-1 text-2xl font-bold">{t("setup.title")}</h1>
-      <p className="mb-6 text-ink/90">{t("setup.intro")}</p>
+      <PageHeader icon={Settings} title={t("setup.title")} subtitle={t("setup.intro")} />
       {forbidden ? (
         <p className="glass max-w-xl p-4 text-sm text-ink/90">{t("setup.adminOnly")}</p>
       ) : (
@@ -56,7 +57,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
     },
   });
   return (
-    <GlassCard glow={provider.tint} active={!!credential}>
+    <GlassCard glow={provider.tint} active={!!credential} mark={provider.badge}>
       <div className="flex items-start gap-4">
         <Badge text={provider.badge} tint={provider.tint} />
         <div className="min-w-0 flex-1">
@@ -78,11 +79,11 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
       <div className="mt-auto flex flex-wrap gap-2 border-t border-white/40 pt-4">
         {credential && (
           <button onClick={() => setOpen("test")} className={btn.primary}>
-            {t("setup.test")}
+            <Send className="h-4 w-4" /> {t("setup.test")}
           </button>
         )}
         <button onClick={() => setOpen("upload")} className={credential ? btn.secondary : btn.primary}>
-          {credential ? t("setup.replace") : t("setup.upload")}
+          <UploadCloud className="h-4 w-4" /> {credential ? t("setup.replace") : t("setup.upload")}
         </button>
         {credential && (
           <button onClick={() => remove.mutate()} disabled={remove.isPending} className={`ml-auto ${btn.danger}`}>

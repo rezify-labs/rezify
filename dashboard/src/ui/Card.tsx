@@ -2,12 +2,12 @@ import { useId, type ReactNode } from "react";
 
 // The dashboard's card: frosted glass, a colored glow, and a border that draws itself
 // clockwise from the top-left corner on hover.
-export function GlassCard({ children, glow = "from-pine to-teal-500", active, className = "" }: { children: ReactNode; glow?: string; active?: boolean; className?: string }) {
+export function GlassCard({ children, glow = "from-pine to-teal-500", active, mark, className = "" }: { children: ReactNode; glow?: string; active?: boolean; mark?: string; className?: string }) {
   const stroke = `edge-${useId().replace(/:/g, "")}`;
   return (
     <section
-      className={`group relative isolate flex flex-col overflow-hidden rounded-2xl border border-white/50 bg-gradient-to-br from-white/65 via-white/45 to-white/30 p-5 shadow-[0_8px_32px_-8px_rgb(8_46_39/0.25),inset_0_1px_0_rgb(255_255_255/0.7),inset_0_0_0_1px_rgb(255_255_255/0.15)] backdrop-blur-xl backdrop-saturate-150 transition duration-300 hover:-translate-y-1 hover:bg-white/60 hover:shadow-[0_20px_50px_-12px_rgb(8_46_39/0.35),inset_0_1px_0_rgb(255_255_255/0.8)] ${
-        active ? "ring-1 ring-pine/30" : ""
+      className={`group relative isolate flex flex-col overflow-hidden rounded-2xl border border-white/80 bg-gradient-to-br from-white/85 via-white/70 to-white/55 p-5 shadow-[0_8px_32px_-8px_rgb(8_46_39/0.25),inset_0_1px_0_rgb(255_255_255/0.7),inset_0_0_0_1px_rgb(255_255_255/0.15)] backdrop-blur-xl backdrop-saturate-150 transition duration-300 hover:-translate-y-1 hover:bg-white/80 hover:shadow-[0_20px_50px_-12px_rgb(8_46_39/0.35),inset_0_1px_0_rgb(255_255_255/0.8)] ${
+        active ? "ring-2 ring-teal-300/70" : ""
       } ${className}`}
     >
       <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
@@ -25,6 +25,11 @@ export function GlassCard({ children, glow = "from-pine to-teal-500", active, cl
       </svg>
       <div aria-hidden="true" className={`pointer-events-none absolute -right-10 -top-12 -z-10 h-36 w-36 rounded-full bg-gradient-to-br opacity-20 blur-3xl transition-opacity duration-300 group-hover:opacity-35 ${glow}`} />
       <div aria-hidden="true" className="pointer-events-none absolute -bottom-16 -left-10 -z-10 h-32 w-32 rounded-full bg-pine/15 blur-3xl" />
+      {mark && (
+        <span aria-hidden="true" className={`pointer-events-none absolute -bottom-2 right-3 -z-10 select-none bg-gradient-to-br bg-clip-text text-6xl font-black tracking-tighter text-transparent opacity-15 ${glow}`}>
+          {mark}
+        </span>
+      )}
       {children}
     </section>
   );
@@ -51,8 +56,8 @@ export function Pill({ on, children }: { on: boolean; children: ReactNode }) {
 }
 
 export const btn = {
-  primary: "rounded-lg bg-pine px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-ink disabled:opacity-50",
-  secondary: "rounded-lg border border-white/60 bg-white/30 px-3.5 py-2 text-sm font-semibold text-pine backdrop-blur hover:bg-white/60",
+  primary: "inline-flex items-center gap-2 rounded-lg bg-ink px-4 py-2 text-sm font-bold text-white shadow-md hover:bg-pine disabled:opacity-50",
+  secondary: "inline-flex items-center gap-2 rounded-lg border border-pine/20 bg-white/70 px-4 py-2 text-sm font-bold text-pine hover:bg-white",
   danger: "rounded-lg px-3 py-2 text-sm font-semibold text-ember hover:bg-ember/10",
 };
 export const input = "mt-1 w-full rounded-lg border border-pine/20 bg-white/80 px-3 py-2 text-sm outline-none focus:border-pine focus:ring-2 focus:ring-pine/20";

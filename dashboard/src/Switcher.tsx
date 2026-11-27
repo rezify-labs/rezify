@@ -16,7 +16,7 @@ export default function Switcher({ me }: { me: Me }) {
           aria-label={t("workspace.app")}
           value={ws.app?.id}
           onChange={(e) => ws.setApp(e.target.value)}
-          className="rounded-lg border border-pine/20 bg-white px-3 py-1.5 text-sm"
+          className="rounded-xl border border-white/80 bg-white/80 px-3 py-2 text-sm font-bold shadow-sm"
         >
           {ws.apps.map((a) => (
             <option key={a.id} value={a.id}>
@@ -25,15 +25,16 @@ export default function Switcher({ me }: { me: Me }) {
           ))}
         </select>
       )}
-      <div className="flex rounded-lg border border-pine/20 bg-white p-0.5 text-xs font-medium">
+      <div className="flex gap-1 rounded-full bg-white/70 p-1 text-sm font-bold shadow-sm">
         {(["development", "production"] as const).map((k) => (
           <button
             key={k}
             onClick={() => ws.setKind(k)}
-            className={`rounded-md px-3 py-1 ${
-              ws.env?.kind === k ? (k === "production" ? "bg-ember text-white" : "bg-pine text-white") : "text-ink/90 hover:bg-mist"
+            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 ${
+              ws.env?.kind === k ? (k === "production" ? "bg-ember text-white shadow" : "bg-ink text-white shadow") : "text-ink/90 hover:bg-white"
             }`}
           >
+            {ws.env?.kind === k && <span className={`h-2 w-2 rounded-full ${k === "production" ? "bg-white" : "bg-emerald-400"}`} />}
             {t(k === "production" ? "env.production" : "env.development")}
           </button>
         ))}
@@ -64,7 +65,7 @@ function NewApp() {
   }
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger className="rounded-lg border border-pine/20 bg-white px-3 py-1.5 text-sm text-pine hover:bg-mist">
+      <Dialog.Trigger className="rounded-full bg-ink px-4 py-2 text-sm font-bold text-white shadow-lg hover:bg-pine">
         + {t("workspace.newApp")}
       </Dialog.Trigger>
       <Dialog.Portal>

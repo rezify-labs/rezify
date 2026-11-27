@@ -98,6 +98,8 @@ const en = {
   "keys.never": "never",
   "keys.adminOnly": "Only admins of this app can manage API keys.",
   "common.create": "Create",
+  "shell.member": "Member",
+  "shell.search": "Search anything…",
   "tpl.title": "Templates",
   "tpl.intro": "Reusable messages with {{tags}}, and the workflows that send them.",
   "tpl.tabTemplates": "Templates",
