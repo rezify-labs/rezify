@@ -418,6 +418,24 @@ func (q *Queries) LockActiveOwners(ctx context.Context) ([]uuid.UUID, error) {
 	return items, nil
 }
 
+const memberRoleForEnvironment = `-- name: MemberRoleForEnvironment :one
+SELECT r.role FROM member_roles r JOIN environments e ON e.app_id = r.app_id
+WHERE r.member_id = $1::uuid AND e.id = $2::uuid
+`
+
+type MemberRoleForEnvironmentParams struct {
+	MemberID uuid.UUID
+	EnvID    uuid.UUID
+}
+
+// A member's role on the app an environment belongs to; no row when they hold none.
+func (q *Queries) MemberRoleForEnvironment(ctx context.Context, arg MemberRoleForEnvironmentParams) (string, error) {
+	row := q.db.QueryRow(ctx, memberRoleForEnvironment, arg.MemberID, arg.EnvID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const resetMemberTOTP = `-- name: ResetMemberTOTP :execrows
 UPDATE members SET totp_sealed = NULL, totp_key_version = NULL, totp_enabled_at = NULL, totp_last_step = 0 WHERE id = $1
 `

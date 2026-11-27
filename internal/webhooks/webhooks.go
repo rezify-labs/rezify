@@ -110,10 +110,16 @@ func (s *Service) addSecret(ctx context.Context, q *db.Queries, env, endpoint uu
 	})
 }
 
+// audit records an action; actor is "kind:id" ("service:…", "member:…"), or a bare id
+// taken as a service.
 func audit(ctx context.Context, q *db.Queries, env uuid.UUID, actor, action string, endpoint uuid.UUID, meta map[string]any) error {
 	m, _ := json.Marshal(meta)
+	kind, id, ok := strings.Cut(actor, ":")
+	if !ok {
+		kind, id = "service", actor
+	}
 	return q.AppendAudit(ctx, db.AppendAuditParams{
-		ID: uuid.Must(uuid.NewV7()), ActorType: "service", ActorID: actor, Action: action,
+		ID: uuid.Must(uuid.NewV7()), ActorType: kind, ActorID: id, Action: action,
 		Target: "webhook_endpoint:" + endpoint.String(), EnvID: &env, Meta: m,
 	})
 }

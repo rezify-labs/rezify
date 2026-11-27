@@ -65,6 +65,28 @@ func (q *Queries) CriticalWorkflowUsesTemplate(ctx context.Context, arg Critical
 	return exists, err
 }
 
+const decideApproval = `-- name: DecideApproval :exec
+UPDATE notification_approvals SET decision = $1::text, decided_by = $2::uuid, decided_at = now()
+WHERE env_id = $3::uuid AND notification_id = $4::uuid AND decision IS NULL
+`
+
+type DecideApprovalParams struct {
+	Decision       string
+	DecidedBy      *uuid.UUID
+	EnvID          uuid.UUID
+	NotificationID uuid.UUID
+}
+
+func (q *Queries) DecideApproval(ctx context.Context, arg DecideApprovalParams) error {
+	_, err := q.db.Exec(ctx, decideApproval,
+		arg.Decision,
+		arg.DecidedBy,
+		arg.EnvID,
+		arg.NotificationID,
+	)
+	return err
+}
+
 const deleteAbandonedHeldSends = `-- name: DeleteAbandonedHeldSends :one
 WITH gone AS (DELETE FROM held_sends WHERE env_id = $1::uuid AND due_at < now() - interval '2 days' RETURNING 1)
 SELECT count(*) FROM gone
@@ -91,6 +113,73 @@ type DeleteHeldSendParams struct {
 func (q *Queries) DeleteHeldSend(ctx context.Context, arg DeleteHeldSendParams) error {
 	_, err := q.db.Exec(ctx, deleteHeldSend, arg.EnvID, arg.ID)
 	return err
+}
+
+const deleteOldApprovals = `-- name: DeleteOldApprovals :execrows
+DELETE FROM notification_approvals WHERE notification_id IN (
+    SELECT notification_id FROM notification_approvals
+    WHERE env_id = $1::uuid AND decision IS NOT NULL AND decided_at < now() - interval '30 days'
+    LIMIT 10000)
+`
+
+// Decided held sends are kept 30 days for the record, then deleted (bounded per call).
+func (q *Queries) DeleteOldApprovals(ctx context.Context, envID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldApprovals, envID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const expirePendingApprovals = `-- name: ExpirePendingApprovals :many
+UPDATE notification_approvals SET decision = 'expired', decided_at = now()
+WHERE notification_id IN (
+    SELECT notification_id FROM notification_approvals
+    WHERE env_id = $1::uuid AND decision IS NULL AND created_at <= now() - interval '24 hours'
+    ORDER BY created_at LIMIT 500 FOR UPDATE SKIP LOCKED)
+RETURNING notification_id, notification_created_at
+`
+
+type ExpirePendingApprovalsRow struct {
+	NotificationID        uuid.UUID
+	NotificationCreatedAt time.Time
+}
+
+// Held sends older than 24 hours, expired (a bounded number per call).
+func (q *Queries) ExpirePendingApprovals(ctx context.Context, envID uuid.UUID) ([]ExpirePendingApprovalsRow, error) {
+	rows, err := q.db.Query(ctx, expirePendingApprovals, envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExpirePendingApprovalsRow
+	for rows.Next() {
+		var i ExpirePendingApprovalsRow
+		if err := rows.Scan(&i.NotificationID, &i.NotificationCreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getApproval = `-- name: GetApproval :one
+SELECT decision FROM notification_approvals WHERE env_id = $1::uuid AND notification_id = $2::uuid
+`
+
+type GetApprovalParams struct {
+	EnvID          uuid.UUID
+	NotificationID uuid.UUID
+}
+
+func (q *Queries) GetApproval(ctx context.Context, arg GetApprovalParams) (*string, error) {
+	row := q.db.QueryRow(ctx, getApproval, arg.EnvID, arg.NotificationID)
+	var decision *string
+	err := row.Scan(&decision)
+	return decision, err
 }
 
 const getHeldSend = `-- name: GetHeldSend :one
@@ -221,6 +310,28 @@ func (q *Queries) GetWorkflowForSend(ctx context.Context, arg GetWorkflowForSend
 	return i, err
 }
 
+const insertApproval = `-- name: InsertApproval :exec
+INSERT INTO notification_approvals (notification_id, env_id, notification_created_at, requested_by)
+VALUES ($1::uuid, $2::uuid, $3::timestamptz, $4::uuid)
+`
+
+type InsertApprovalParams struct {
+	NotificationID        uuid.UUID
+	EnvID                 uuid.UUID
+	NotificationCreatedAt time.Time
+	RequestedBy           uuid.UUID
+}
+
+func (q *Queries) InsertApproval(ctx context.Context, arg InsertApprovalParams) error {
+	_, err := q.db.Exec(ctx, insertApproval,
+		arg.NotificationID,
+		arg.EnvID,
+		arg.NotificationCreatedAt,
+		arg.RequestedBy,
+	)
+	return err
+}
+
 const insertHeldSends = `-- name: InsertHeldSends :exec
 INSERT INTO held_sends (id, env_id, notification_id, notification_created_at, seq, due_at, subscriber_ids)
 SELECT r.id, $1::uuid, $2::uuid, $3::timestamptz, $4::integer, r.due_at,
@@ -250,6 +361,35 @@ func (q *Queries) InsertHeldSends(ctx context.Context, arg InsertHeldSendsParams
 		arg.NotificationCreatedAt,
 		arg.Seq,
 		arg.Rows,
+	)
+	return err
+}
+
+const insertPendingNotification = `-- name: InsertPendingNotification :exec
+
+INSERT INTO notifications (id, env_id, lane, audience, content, status, created_at)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::jsonb, $5::jsonb, 'pending_approval', $6::timestamptz)
+`
+
+type InsertPendingNotificationParams struct {
+	ID        uuid.UUID
+	EnvID     uuid.UUID
+	Lane      string
+	Audience  json.RawMessage
+	Content   json.RawMessage
+	CreatedAt time.Time
+}
+
+// Production approvals (migration 00024).
+// A member's production send, held: no outbox row until it is approved.
+func (q *Queries) InsertPendingNotification(ctx context.Context, arg InsertPendingNotificationParams) error {
+	_, err := q.db.Exec(ctx, insertPendingNotification,
+		arg.ID,
+		arg.EnvID,
+		arg.Lane,
+		arg.Audience,
+		arg.Content,
+		arg.CreatedAt,
 	)
 	return err
 }
@@ -311,6 +451,51 @@ func (q *Queries) ListOptedOut(ctx context.Context, arg ListOptedOutParams) ([]u
 			return nil, err
 		}
 		items = append(items, subscriber_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingApprovals = `-- name: ListPendingApprovals :many
+SELECT a.notification_id, a.requested_by, a.created_at, n.lane, n.audience, n.content
+FROM notification_approvals a
+JOIN notifications n ON n.env_id = a.env_id AND n.id = a.notification_id AND n.created_at = a.notification_created_at
+WHERE a.env_id = $1::uuid AND a.decision IS NULL AND a.created_at > now() - interval '24 hours'
+ORDER BY a.created_at LIMIT 100
+`
+
+type ListPendingApprovalsRow struct {
+	NotificationID uuid.UUID
+	RequestedBy    uuid.UUID
+	CreatedAt      time.Time
+	Lane           string
+	Audience       json.RawMessage
+	Content        json.RawMessage
+}
+
+// An environment's held sends, oldest first (at most 100), with what they would send.
+func (q *Queries) ListPendingApprovals(ctx context.Context, envID uuid.UUID) ([]ListPendingApprovalsRow, error) {
+	rows, err := q.db.Query(ctx, listPendingApprovals, envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingApprovalsRow
+	for rows.Next() {
+		var i ListPendingApprovalsRow
+		if err := rows.Scan(
+			&i.NotificationID,
+			&i.RequestedBy,
+			&i.CreatedAt,
+			&i.Lane,
+			&i.Audience,
+			&i.Content,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -433,6 +618,39 @@ func (q *Queries) ListSubscribersForRender(ctx context.Context, arg ListSubscrib
 	return items, nil
 }
 
+const lockPendingApproval = `-- name: LockPendingApproval :one
+SELECT notification_id, notification_created_at, requested_by, created_at FROM notification_approvals
+WHERE env_id = $1::uuid AND notification_id = $2::uuid AND decision IS NULL
+  AND created_at > now() - interval '24 hours'
+FOR UPDATE
+`
+
+type LockPendingApprovalParams struct {
+	EnvID          uuid.UUID
+	NotificationID uuid.UUID
+}
+
+type LockPendingApprovalRow struct {
+	NotificationID        uuid.UUID
+	NotificationCreatedAt time.Time
+	RequestedBy           uuid.UUID
+	CreatedAt             time.Time
+}
+
+// The held send to decide on, locked so two deciders are ordered. No row once decided
+// or past its 24 hours (on the database's clock, as the list and the expiry use).
+func (q *Queries) LockPendingApproval(ctx context.Context, arg LockPendingApprovalParams) (LockPendingApprovalRow, error) {
+	row := q.db.QueryRow(ctx, lockPendingApproval, arg.EnvID, arg.NotificationID)
+	var i LockPendingApprovalRow
+	err := row.Scan(
+		&i.NotificationID,
+		&i.NotificationCreatedAt,
+		&i.RequestedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const lockSubscriberPreferences = `-- name: LockSubscriberPreferences :exec
 SELECT id FROM subscribers WHERE env_id = $1::uuid AND id = $2::uuid FOR UPDATE
 `
@@ -515,6 +733,37 @@ func (q *Queries) ReleaseDueHeldSends(ctx context.Context, arg ReleaseDueHeldSen
 		return nil, err
 	}
 	return items, nil
+}
+
+const setNotificationStatusFrom = `-- name: SetNotificationStatusFrom :execrows
+UPDATE notifications SET status = $1::text,
+    planned_at = CASE WHEN $1::text = 'planned' THEN now() ELSE planned_at END,
+    plan_seq = CASE WHEN $1::text = 'planned' THEN 1 ELSE plan_seq END
+WHERE env_id = $2::uuid AND id = $3::uuid AND created_at = $4::timestamptz AND status = $5::text
+`
+
+type SetNotificationStatusFromParams struct {
+	ToStatus   string
+	EnvID      uuid.UUID
+	ID         uuid.UUID
+	CreatedAt  time.Time
+	FromStatus string
+}
+
+// Moves a notification from one status to another, only if it is still in the first.
+// Moving to planned (an approved list send) records it as InsertPlannedNotification does.
+func (q *Queries) SetNotificationStatusFrom(ctx context.Context, arg SetNotificationStatusFromParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setNotificationStatusFrom,
+		arg.ToStatus,
+		arg.EnvID,
+		arg.ID,
+		arg.CreatedAt,
+		arg.FromStatus,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setQuietHours = `-- name: SetQuietHours :exec

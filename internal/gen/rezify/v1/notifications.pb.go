@@ -78,12 +78,15 @@ func (Lane) EnumDescriptor() ([]byte, []int) {
 type NotificationStatus int32
 
 const (
-	NotificationStatus_NOTIFICATION_STATUS_UNSPECIFIED NotificationStatus = 0
-	NotificationStatus_NOTIFICATION_STATUS_ACCEPTED    NotificationStatus = 1 // stored; planning has not started
-	NotificationStatus_NOTIFICATION_STATUS_PLANNING    NotificationStatus = 2 // the audience is being split into batches
-	NotificationStatus_NOTIFICATION_STATUS_PLANNED     NotificationStatus = 3 // every batch is queued for delivery
-	NotificationStatus_NOTIFICATION_STATUS_FAILED      NotificationStatus = 4
-	NotificationStatus_NOTIFICATION_STATUS_CANCELLED   NotificationStatus = 5
+	NotificationStatus_NOTIFICATION_STATUS_UNSPECIFIED      NotificationStatus = 0
+	NotificationStatus_NOTIFICATION_STATUS_ACCEPTED         NotificationStatus = 1 // stored; planning has not started
+	NotificationStatus_NOTIFICATION_STATUS_PLANNING         NotificationStatus = 2 // the audience is being split into batches
+	NotificationStatus_NOTIFICATION_STATUS_PLANNED          NotificationStatus = 3 // every batch is queued for delivery
+	NotificationStatus_NOTIFICATION_STATUS_FAILED           NotificationStatus = 4
+	NotificationStatus_NOTIFICATION_STATUS_CANCELLED        NotificationStatus = 5
+	NotificationStatus_NOTIFICATION_STATUS_PENDING_APPROVAL NotificationStatus = 6 // a member's production send, waiting for a second member
+	NotificationStatus_NOTIFICATION_STATUS_REJECTED         NotificationStatus = 7 // a second member refused it; nothing was sent
+	NotificationStatus_NOTIFICATION_STATUS_EXPIRED          NotificationStatus = 8 // nobody decided within 24 hours; nothing was sent
 )
 
 // Enum value maps for NotificationStatus.
@@ -95,14 +98,20 @@ var (
 		3: "NOTIFICATION_STATUS_PLANNED",
 		4: "NOTIFICATION_STATUS_FAILED",
 		5: "NOTIFICATION_STATUS_CANCELLED",
+		6: "NOTIFICATION_STATUS_PENDING_APPROVAL",
+		7: "NOTIFICATION_STATUS_REJECTED",
+		8: "NOTIFICATION_STATUS_EXPIRED",
 	}
 	NotificationStatus_value = map[string]int32{
-		"NOTIFICATION_STATUS_UNSPECIFIED": 0,
-		"NOTIFICATION_STATUS_ACCEPTED":    1,
-		"NOTIFICATION_STATUS_PLANNING":    2,
-		"NOTIFICATION_STATUS_PLANNED":     3,
-		"NOTIFICATION_STATUS_FAILED":      4,
-		"NOTIFICATION_STATUS_CANCELLED":   5,
+		"NOTIFICATION_STATUS_UNSPECIFIED":      0,
+		"NOTIFICATION_STATUS_ACCEPTED":         1,
+		"NOTIFICATION_STATUS_PLANNING":         2,
+		"NOTIFICATION_STATUS_PLANNED":          3,
+		"NOTIFICATION_STATUS_FAILED":           4,
+		"NOTIFICATION_STATUS_CANCELLED":        5,
+		"NOTIFICATION_STATUS_PENDING_APPROVAL": 6,
+		"NOTIFICATION_STATUS_REJECTED":         7,
+		"NOTIFICATION_STATUS_EXPIRED":          8,
 	}
 )
 
@@ -805,6 +814,358 @@ func (x *DeliveryCounts) GetHeld() int64 {
 	return 0
 }
 
+type PendingApproval struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Notification *Notification          `protobuf:"bytes,1,opt,name=notification,proto3" json:"notification,omitempty"`
+	// The member who asked.
+	RequestedBy string `protobuf:"bytes,2,opt,name=requested_by,json=requestedBy,proto3" json:"requested_by,omitempty"`
+	// What it would send, as stored: the content (rendered for a workflow without
+	// subscriber variables) and the audience.
+	Content       *structpb.Struct `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	Audience      *structpb.Struct `protobuf:"bytes,4,opt,name=audience,proto3" json:"audience,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PendingApproval) Reset() {
+	*x = PendingApproval{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PendingApproval) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PendingApproval) ProtoMessage() {}
+
+func (x *PendingApproval) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PendingApproval.ProtoReflect.Descriptor instead.
+func (*PendingApproval) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *PendingApproval) GetNotification() *Notification {
+	if x != nil {
+		return x.Notification
+	}
+	return nil
+}
+
+func (x *PendingApproval) GetRequestedBy() string {
+	if x != nil {
+		return x.RequestedBy
+	}
+	return ""
+}
+
+func (x *PendingApproval) GetContent() *structpb.Struct {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *PendingApproval) GetAudience() *structpb.Struct {
+	if x != nil {
+		return x.Audience
+	}
+	return nil
+}
+
+type ListPendingApprovalsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPendingApprovalsRequest) Reset() {
+	*x = ListPendingApprovalsRequest{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPendingApprovalsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPendingApprovalsRequest) ProtoMessage() {}
+
+func (x *ListPendingApprovalsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPendingApprovalsRequest.ProtoReflect.Descriptor instead.
+func (*ListPendingApprovalsRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListPendingApprovalsRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+type ListPendingApprovalsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Oldest first; at most 100.
+	Approvals     []*PendingApproval `protobuf:"bytes,1,rep,name=approvals,proto3" json:"approvals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPendingApprovalsResponse) Reset() {
+	*x = ListPendingApprovalsResponse{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPendingApprovalsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPendingApprovalsResponse) ProtoMessage() {}
+
+func (x *ListPendingApprovalsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPendingApprovalsResponse.ProtoReflect.Descriptor instead.
+func (*ListPendingApprovalsResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ListPendingApprovalsResponse) GetApprovals() []*PendingApproval {
+	if x != nil {
+		return x.Approvals
+	}
+	return nil
+}
+
+type ApproveNotificationRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveNotificationRequest) Reset() {
+	*x = ApproveNotificationRequest{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveNotificationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveNotificationRequest) ProtoMessage() {}
+
+func (x *ApproveNotificationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveNotificationRequest.ProtoReflect.Descriptor instead.
+func (*ApproveNotificationRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ApproveNotificationRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *ApproveNotificationRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type ApproveNotificationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Notification  *Notification          `protobuf:"bytes,1,opt,name=notification,proto3" json:"notification,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveNotificationResponse) Reset() {
+	*x = ApproveNotificationResponse{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveNotificationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveNotificationResponse) ProtoMessage() {}
+
+func (x *ApproveNotificationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveNotificationResponse.ProtoReflect.Descriptor instead.
+func (*ApproveNotificationResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ApproveNotificationResponse) GetNotification() *Notification {
+	if x != nil {
+		return x.Notification
+	}
+	return nil
+}
+
+type RejectNotificationRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RejectNotificationRequest) Reset() {
+	*x = RejectNotificationRequest{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RejectNotificationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RejectNotificationRequest) ProtoMessage() {}
+
+func (x *RejectNotificationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RejectNotificationRequest.ProtoReflect.Descriptor instead.
+func (*RejectNotificationRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *RejectNotificationRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *RejectNotificationRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type RejectNotificationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Notification  *Notification          `protobuf:"bytes,1,opt,name=notification,proto3" json:"notification,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RejectNotificationResponse) Reset() {
+	*x = RejectNotificationResponse{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RejectNotificationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RejectNotificationResponse) ProtoMessage() {}
+
+func (x *RejectNotificationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RejectNotificationResponse.ProtoReflect.Descriptor instead.
+func (*RejectNotificationResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *RejectNotificationResponse) GetNotification() *Notification {
+	if x != nil {
+		return x.Notification
+	}
+	return nil
+}
+
 var File_rezify_v1_notifications_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_notifications_proto_rawDesc = "" +
@@ -862,21 +1223,46 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\ainvalid\x18\x02 \x01(\x03R\ainvalid\x12\x16\n" +
 	"\x06failed\x18\x03 \x01(\x03R\x06failed\x12\x18\n" +
 	"\askipped\x18\x04 \x01(\x03R\askipped\x12\x12\n" +
-	"\x04held\x18\x05 \x01(\x03R\x04held*C\n" +
+	"\x04held\x18\x05 \x01(\x03R\x04held\"\xd9\x01\n" +
+	"\x0fPendingApproval\x12;\n" +
+	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification\x12!\n" +
+	"\frequested_by\x18\x02 \x01(\tR\vrequestedBy\x121\n" +
+	"\acontent\x18\x03 \x01(\v2\x17.google.protobuf.StructR\acontent\x123\n" +
+	"\baudience\x18\x04 \x01(\v2\x17.google.protobuf.StructR\baudience\"D\n" +
+	"\x1bListPendingApprovalsRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\"X\n" +
+	"\x1cListPendingApprovalsResponse\x128\n" +
+	"\tapprovals\x18\x01 \x03(\v2\x1a.rezify.v1.PendingApprovalR\tapprovals\"S\n" +
+	"\x1aApproveNotificationRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"Z\n" +
+	"\x1bApproveNotificationResponse\x12;\n" +
+	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification\"R\n" +
+	"\x19RejectNotificationRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"Y\n" +
+	"\x1aRejectNotificationResponse\x12;\n" +
+	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification*C\n" +
 	"\x04Lane\x12\x14\n" +
 	"\x10LANE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12LANE_TRANSACTIONAL\x10\x01\x12\r\n" +
-	"\tLANE_BULK\x10\x02*\xe1\x01\n" +
+	"\tLANE_BULK\x10\x02*\xce\x02\n" +
 	"\x12NotificationStatus\x12#\n" +
 	"\x1fNOTIFICATION_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cNOTIFICATION_STATUS_ACCEPTED\x10\x01\x12 \n" +
 	"\x1cNOTIFICATION_STATUS_PLANNING\x10\x02\x12\x1f\n" +
 	"\x1bNOTIFICATION_STATUS_PLANNED\x10\x03\x12\x1e\n" +
 	"\x1aNOTIFICATION_STATUS_FAILED\x10\x04\x12!\n" +
-	"\x1dNOTIFICATION_STATUS_CANCELLED\x10\x052\xe3\x02\n" +
+	"\x1dNOTIFICATION_STATUS_CANCELLED\x10\x05\x12(\n" +
+	"$NOTIFICATION_STATUS_PENDING_APPROVAL\x10\x06\x12 \n" +
+	"\x1cNOTIFICATION_STATUS_REJECTED\x10\a\x12\x1f\n" +
+	"\x1bNOTIFICATION_STATUS_EXPIRED\x10\b2\xd6\x06\n" +
 	"\x13NotificationService\x12\x97\x01\n" +
 	"\x10SendNotification\x12\".rezify.v1.SendNotificationRequest\x1a#.rezify.v1.SendNotificationResponse\":\x82\xd3\xe4\x93\x024:\x01*\"//v1/environments/{environment_id}/notifications\x12\xb1\x01\n" +
-	"\x0fGetNotification\x12!.rezify.v1.GetNotificationRequest\x1a\".rezify.v1.GetNotificationResponse\"W\x82\xd3\xe4\x93\x02Qb\fnotification\x12A/v1/environments/{environment_id}/notifications/{notification_id}B?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
+	"\x0fGetNotification\x12!.rezify.v1.GetNotificationRequest\x1a\".rezify.v1.GetNotificationResponse\"W\x82\xd3\xe4\x93\x02Qb\fnotification\x12A/v1/environments/{environment_id}/notifications/{notification_id}\x12\x9c\x01\n" +
+	"\x14ListPendingApprovals\x12&.rezify.v1.ListPendingApprovalsRequest\x1a'.rezify.v1.ListPendingApprovalsResponse\"3\x82\xd3\xe4\x93\x02-\x12+/v1/environments/{environment_id}/approvals\x12\xa9\x01\n" +
+	"\x13ApproveNotification\x12%.rezify.v1.ApproveNotificationRequest\x1a&.rezify.v1.ApproveNotificationResponse\"C\x82\xd3\xe4\x93\x02=:\x01*\"8/v1/environments/{environment_id}/approvals/{id}/approve\x12\xa5\x01\n" +
+	"\x12RejectNotification\x12$.rezify.v1.RejectNotificationRequest\x1a%.rezify.v1.RejectNotificationResponse\"B\x82\xd3\xe4\x93\x02<:\x01*\"7/v1/environments/{environment_id}/approvals/{id}/rejectB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
 
 var (
 	file_rezify_v1_notifications_proto_rawDescOnce sync.Once
@@ -891,49 +1277,68 @@ func file_rezify_v1_notifications_proto_rawDescGZIP() []byte {
 }
 
 var file_rezify_v1_notifications_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_rezify_v1_notifications_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_rezify_v1_notifications_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_rezify_v1_notifications_proto_goTypes = []any{
-	(Lane)(0),                        // 0: rezify.v1.Lane
-	(NotificationStatus)(0),          // 1: rezify.v1.NotificationStatus
-	(*Audience)(nil),                 // 2: rezify.v1.Audience
-	(*SubscriberList)(nil),           // 3: rezify.v1.SubscriberList
-	(*Content)(nil),                  // 4: rezify.v1.Content
-	(*LocalizedContent)(nil),         // 5: rezify.v1.LocalizedContent
-	(*SendNotificationRequest)(nil),  // 6: rezify.v1.SendNotificationRequest
-	(*SendNotificationResponse)(nil), // 7: rezify.v1.SendNotificationResponse
-	(*GetNotificationRequest)(nil),   // 8: rezify.v1.GetNotificationRequest
-	(*GetNotificationResponse)(nil),  // 9: rezify.v1.GetNotificationResponse
-	(*Notification)(nil),             // 10: rezify.v1.Notification
-	(*DeliveryCounts)(nil),           // 11: rezify.v1.DeliveryCounts
-	nil,                              // 12: rezify.v1.Content.DataEntry
-	nil,                              // 13: rezify.v1.Content.LocalizedEntry
-	(*structpb.Struct)(nil),          // 14: google.protobuf.Struct
-	(*timestamppb.Timestamp)(nil),    // 15: google.protobuf.Timestamp
+	(Lane)(0),                            // 0: rezify.v1.Lane
+	(NotificationStatus)(0),              // 1: rezify.v1.NotificationStatus
+	(*Audience)(nil),                     // 2: rezify.v1.Audience
+	(*SubscriberList)(nil),               // 3: rezify.v1.SubscriberList
+	(*Content)(nil),                      // 4: rezify.v1.Content
+	(*LocalizedContent)(nil),             // 5: rezify.v1.LocalizedContent
+	(*SendNotificationRequest)(nil),      // 6: rezify.v1.SendNotificationRequest
+	(*SendNotificationResponse)(nil),     // 7: rezify.v1.SendNotificationResponse
+	(*GetNotificationRequest)(nil),       // 8: rezify.v1.GetNotificationRequest
+	(*GetNotificationResponse)(nil),      // 9: rezify.v1.GetNotificationResponse
+	(*Notification)(nil),                 // 10: rezify.v1.Notification
+	(*DeliveryCounts)(nil),               // 11: rezify.v1.DeliveryCounts
+	(*PendingApproval)(nil),              // 12: rezify.v1.PendingApproval
+	(*ListPendingApprovalsRequest)(nil),  // 13: rezify.v1.ListPendingApprovalsRequest
+	(*ListPendingApprovalsResponse)(nil), // 14: rezify.v1.ListPendingApprovalsResponse
+	(*ApproveNotificationRequest)(nil),   // 15: rezify.v1.ApproveNotificationRequest
+	(*ApproveNotificationResponse)(nil),  // 16: rezify.v1.ApproveNotificationResponse
+	(*RejectNotificationRequest)(nil),    // 17: rezify.v1.RejectNotificationRequest
+	(*RejectNotificationResponse)(nil),   // 18: rezify.v1.RejectNotificationResponse
+	nil,                                  // 19: rezify.v1.Content.DataEntry
+	nil,                                  // 20: rezify.v1.Content.LocalizedEntry
+	(*structpb.Struct)(nil),              // 21: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),        // 22: google.protobuf.Timestamp
 }
 var file_rezify_v1_notifications_proto_depIdxs = []int32{
 	3,  // 0: rezify.v1.Audience.subscribers:type_name -> rezify.v1.SubscriberList
-	12, // 1: rezify.v1.Content.data:type_name -> rezify.v1.Content.DataEntry
-	13, // 2: rezify.v1.Content.localized:type_name -> rezify.v1.Content.LocalizedEntry
+	19, // 1: rezify.v1.Content.data:type_name -> rezify.v1.Content.DataEntry
+	20, // 2: rezify.v1.Content.localized:type_name -> rezify.v1.Content.LocalizedEntry
 	2,  // 3: rezify.v1.SendNotificationRequest.audience:type_name -> rezify.v1.Audience
 	4,  // 4: rezify.v1.SendNotificationRequest.content:type_name -> rezify.v1.Content
 	0,  // 5: rezify.v1.SendNotificationRequest.lane:type_name -> rezify.v1.Lane
-	14, // 6: rezify.v1.SendNotificationRequest.payload:type_name -> google.protobuf.Struct
+	21, // 6: rezify.v1.SendNotificationRequest.payload:type_name -> google.protobuf.Struct
 	10, // 7: rezify.v1.SendNotificationResponse.notification:type_name -> rezify.v1.Notification
 	10, // 8: rezify.v1.GetNotificationResponse.notification:type_name -> rezify.v1.Notification
 	1,  // 9: rezify.v1.Notification.status:type_name -> rezify.v1.NotificationStatus
 	0,  // 10: rezify.v1.Notification.lane:type_name -> rezify.v1.Lane
-	15, // 11: rezify.v1.Notification.created_at:type_name -> google.protobuf.Timestamp
+	22, // 11: rezify.v1.Notification.created_at:type_name -> google.protobuf.Timestamp
 	11, // 12: rezify.v1.Notification.deliveries:type_name -> rezify.v1.DeliveryCounts
-	5,  // 13: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
-	6,  // 14: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
-	8,  // 15: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
-	7,  // 16: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
-	9,  // 17: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
-	16, // [16:18] is the sub-list for method output_type
-	14, // [14:16] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	10, // 13: rezify.v1.PendingApproval.notification:type_name -> rezify.v1.Notification
+	21, // 14: rezify.v1.PendingApproval.content:type_name -> google.protobuf.Struct
+	21, // 15: rezify.v1.PendingApproval.audience:type_name -> google.protobuf.Struct
+	12, // 16: rezify.v1.ListPendingApprovalsResponse.approvals:type_name -> rezify.v1.PendingApproval
+	10, // 17: rezify.v1.ApproveNotificationResponse.notification:type_name -> rezify.v1.Notification
+	10, // 18: rezify.v1.RejectNotificationResponse.notification:type_name -> rezify.v1.Notification
+	5,  // 19: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
+	6,  // 20: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
+	8,  // 21: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
+	13, // 22: rezify.v1.NotificationService.ListPendingApprovals:input_type -> rezify.v1.ListPendingApprovalsRequest
+	15, // 23: rezify.v1.NotificationService.ApproveNotification:input_type -> rezify.v1.ApproveNotificationRequest
+	17, // 24: rezify.v1.NotificationService.RejectNotification:input_type -> rezify.v1.RejectNotificationRequest
+	7,  // 25: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
+	9,  // 26: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
+	14, // 27: rezify.v1.NotificationService.ListPendingApprovals:output_type -> rezify.v1.ListPendingApprovalsResponse
+	16, // 28: rezify.v1.NotificationService.ApproveNotification:output_type -> rezify.v1.ApproveNotificationResponse
+	18, // 29: rezify.v1.NotificationService.RejectNotification:output_type -> rezify.v1.RejectNotificationResponse
+	25, // [25:30] is the sub-list for method output_type
+	20, // [20:25] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_notifications_proto_init() }
@@ -951,7 +1356,7 @@ func file_rezify_v1_notifications_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_notifications_proto_rawDesc), len(file_rezify_v1_notifications_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   12,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

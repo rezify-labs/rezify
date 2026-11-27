@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
@@ -161,11 +162,14 @@ var laneNames = map[rezifyv1.Lane]string{
 }
 
 var statusValues = map[string]rezifyv1.NotificationStatus{
-	"accepted":  rezifyv1.NotificationStatus_NOTIFICATION_STATUS_ACCEPTED,
-	"planning":  rezifyv1.NotificationStatus_NOTIFICATION_STATUS_PLANNING,
-	"planned":   rezifyv1.NotificationStatus_NOTIFICATION_STATUS_PLANNED,
-	"failed":    rezifyv1.NotificationStatus_NOTIFICATION_STATUS_FAILED,
-	"cancelled": rezifyv1.NotificationStatus_NOTIFICATION_STATUS_CANCELLED,
+	"accepted":         rezifyv1.NotificationStatus_NOTIFICATION_STATUS_ACCEPTED,
+	"planning":         rezifyv1.NotificationStatus_NOTIFICATION_STATUS_PLANNING,
+	"planned":          rezifyv1.NotificationStatus_NOTIFICATION_STATUS_PLANNED,
+	"pending_approval": rezifyv1.NotificationStatus_NOTIFICATION_STATUS_PENDING_APPROVAL,
+	"rejected":         rezifyv1.NotificationStatus_NOTIFICATION_STATUS_REJECTED,
+	"expired":          rezifyv1.NotificationStatus_NOTIFICATION_STATUS_EXPIRED,
+	"failed":           rezifyv1.NotificationStatus_NOTIFICATION_STATUS_FAILED,
+	"cancelled":        rezifyv1.NotificationStatus_NOTIFICATION_STATUS_CANCELLED,
 }
 
 func toNotification(n db.Notification) *rezifyv1.Notification {
@@ -198,6 +202,9 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 	if len(key) > maxIdempotencyLn || hasNUL(key) {
 		return nil, invalid("idempotency_key must be at most 255 characters")
 	}
+	if who.member != nil && key != "" {
+		return nil, invalid("idempotency_key is for API keys; the dashboard sends each request once")
+	}
 	aud, err := audience(req.GetAudience())
 	if err != nil {
 		return nil, err
@@ -226,7 +233,7 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 		return nil, invalid("payload needs a workflow")
 	}
 	// Every check that needs no rendering comes first: a refused request costs nothing.
-	if who.principal.Lane != "any" && who.principal.Lane != lane {
+	if who.member == nil && who.principal.Lane != "any" && who.principal.Lane != lane {
 		return nil, connect.NewError(connect.CodePermissionDenied, "this key may only send "+who.principal.Lane+" notifications")
 	}
 	// Lanes are shared by every environment and transactional work always goes first:
@@ -252,6 +259,16 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 	if !aud.All {
 		kind, status = "batch", "planned"
 	}
+	var serviceID, keyID *uuid.UUID // none for a member's send
+	held := false
+	if who.member == nil {
+		serviceID, keyID = &who.principal.ServiceID, &who.principal.KeyID
+	} else if held, err = isProduction(ctx, n.st, env); err != nil {
+		return nil, (&subscribers{st: n.st, log: n.log}).dbError("environment", err)
+	}
+	if held {
+		status = "pending_approval"
+	}
 	row := db.Notification{ID: id, EnvID: env, Lane: lane, Status: status, CreatedAt: at}
 	duplicate := false
 	insert := func() error {
@@ -273,6 +290,19 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 					return err
 				}
 			}
+			if held {
+				// A member's production send waits for a second member: no outbox row,
+				// so nothing plans it until it is approved.
+				if err := q.InsertPendingNotification(ctx, db.InsertPendingNotificationParams{
+					ID: id, EnvID: env, Lane: lane, Audience: audJSON, Content: contentJSON, CreatedAt: at,
+				}); err != nil {
+					return err
+				}
+				if err := q.InsertApproval(ctx, db.InsertApprovalParams{NotificationID: id, EnvID: env, NotificationCreatedAt: at, RequestedBy: who.member.id}); err != nil {
+					return err
+				}
+				return auditAs(ctx, q, env, "notification.approval_requested", "notification:"+id.String(), map[string]any{"lane": lane})
+			}
 			insert := q.InsertNotification
 			if kind == "batch" {
 				insert = func(ctx context.Context, p db.InsertNotificationParams) error {
@@ -280,7 +310,7 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 				}
 			}
 			if err := insert(ctx, db.InsertNotificationParams{
-				ID: id, EnvID: env, ServiceID: &who.principal.ServiceID, ApiKeyID: &who.principal.KeyID, Lane: lane,
+				ID: id, EnvID: env, ServiceID: serviceID, ApiKeyID: keyID, Lane: lane,
 				Audience: audJSON, Content: contentJSON, IdempotencyKey: optional(key), CreatedAt: at,
 			}); err != nil {
 				return err
@@ -308,7 +338,7 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 	if err != nil {
 		return nil, (&subscribers{st: n.st, log: n.log}).dbError("send notification", err)
 	}
-	if !duplicate {
+	if !duplicate && !held {
 		n.dispatch(ctx, pipeline.OutboxJob(id, env, at, kind), queue.Lane(lane))
 	}
 	return &rezifyv1.SendNotificationResponse{Notification: toNotification(row), Duplicate: duplicate}, nil
@@ -465,6 +495,151 @@ func (n *notifications) fromWorkflow(w db.GetWorkflowForSendRow, req *rezifyv1.S
 	out, err := pipeline.RenderContent(c)
 	if err != nil {
 		return pipeline.Content{}, invalid(err.Error())
+	}
+	return out, nil
+}
+
+// isProduction reports whether env is a production environment.
+func isProduction(ctx context.Context, st *store.Store, env uuid.UUID) (bool, error) {
+	var kind string
+	err := st.Admin(ctx, func(q *db.Queries) error {
+		e, err := q.GetEnvironment(ctx, env)
+		kind = e.Kind
+		return err
+	})
+	return kind == "production", err
+}
+
+var (
+	errNotPending  = invalid("this send is not waiting for approval: it was already decided, or has expired")
+	errOwnSend     = connect.NewError(connect.CodePermissionDenied, "another member must decide on your send")
+	errNoSuchSend  = connect.NewError(connect.CodeNotFound, "notification not found")
+	errMembersOnly = connect.NewError(connect.CodePermissionDenied, "only dashboard members decide on held sends")
+)
+
+// decide approves or rejects a held send, in one transaction with its row locked: the
+// requester never decides, and a send already decided is refused.
+func (n *notifications) decide(ctx context.Context, envID, id string, approve bool) (*rezifyv1.Notification, error) {
+	env, err := environment(ctx, envID)
+	if err != nil {
+		return nil, err
+	}
+	who, _ := ctx.Value(ctxKey{}).(caller)
+	if who.member == nil {
+		return nil, errMembersOnly
+	}
+	nid, err := uuid.Parse(id)
+	if err != nil {
+		return nil, errNoSuchSend
+	}
+	var row db.Notification
+	var kind string
+	err = n.st.InEnv(ctx, env, func(q *db.Queries) error {
+		a, err := q.LockPendingApproval(ctx, db.LockPendingApprovalParams{EnvID: env, NotificationID: nid})
+		if errors.Is(err, pgx.ErrNoRows) {
+			if _, gerr := q.GetApproval(ctx, db.GetApprovalParams{EnvID: env, NotificationID: nid}); gerr == nil {
+				return errNotPending
+			}
+			return errNoSuchSend
+		}
+		if err != nil {
+			return err
+		}
+		if a.RequestedBy == who.member.id {
+			return errOwnSend
+		}
+		if row, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: nid, CreatedAt: a.NotificationCreatedAt}); err != nil {
+			return err
+		}
+		decision, to := "rejected", "rejected"
+		if approve {
+			var aud pipeline.Audience
+			if err := json.Unmarshal(row.Audience, &aud); err != nil {
+				return err
+			}
+			decision, to, kind = "approved", "accepted", "plan"
+			if !aud.All {
+				to, kind = "planned", "batch"
+			}
+		}
+		if moved, err := q.SetNotificationStatusFrom(ctx, db.SetNotificationStatusFromParams{
+			EnvID: env, ID: nid, CreatedAt: row.CreatedAt, FromStatus: "pending_approval", ToStatus: to,
+		}); err != nil || moved == 0 {
+			return errors.Join(err, errNotPending)
+		}
+		row.Status = to
+		if err := q.DecideApproval(ctx, db.DecideApprovalParams{EnvID: env, NotificationID: nid, Decision: decision, DecidedBy: &who.member.id}); err != nil {
+			return err
+		}
+		if approve {
+			if err := q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: nid, EnvID: env, Lane: row.Lane, NotificationCreatedAt: row.CreatedAt, Kind: kind}); err != nil {
+				return err
+			}
+			var c pipeline.Content
+			_ = json.Unmarshal(row.Content, &c)
+			if err := webhooks.EmitNotificationAccepted(ctx, q, env, nid, row.Lane, c.Workflow, row.CreatedAt); err != nil && !errors.Is(err, webhooks.ErrEventsDropped) {
+				return err
+			}
+		}
+		return auditAs(ctx, q, env, "notification."+decision, "notification:"+nid.String(), map[string]any{})
+	})
+	switch {
+	case errors.Is(err, errNotPending):
+		return nil, errNotPending
+	case errors.Is(err, errOwnSend), errors.Is(err, errNoSuchSend):
+		return nil, err
+	case err != nil:
+		return nil, (&subscribers{st: n.st, log: n.log}).dbError("decide", err)
+	}
+	if approve {
+		n.dispatch(ctx, pipeline.OutboxJob(nid, env, row.CreatedAt, kind), queue.Lane(row.Lane))
+	}
+	return toNotification(row), nil
+}
+
+func (n *notifications) ApproveNotification(ctx context.Context, req *rezifyv1.ApproveNotificationRequest) (*rezifyv1.ApproveNotificationResponse, error) {
+	out, err := n.decide(ctx, req.GetEnvironmentId(), req.GetId(), true)
+	if err != nil {
+		return nil, err
+	}
+	return &rezifyv1.ApproveNotificationResponse{Notification: out}, nil
+}
+
+func (n *notifications) RejectNotification(ctx context.Context, req *rezifyv1.RejectNotificationRequest) (*rezifyv1.RejectNotificationResponse, error) {
+	out, err := n.decide(ctx, req.GetEnvironmentId(), req.GetId(), false)
+	if err != nil {
+		return nil, err
+	}
+	return &rezifyv1.RejectNotificationResponse{Notification: out}, nil
+}
+
+func (n *notifications) ListPendingApprovals(ctx context.Context, req *rezifyv1.ListPendingApprovalsRequest) (*rezifyv1.ListPendingApprovalsResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	var rows []db.ListPendingApprovalsRow
+	if err := n.st.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListPendingApprovals(ctx, env)
+		return err
+	}); err != nil {
+		return nil, (&subscribers{st: n.st, log: n.log}).dbError("pending approvals", err)
+	}
+	out := &rezifyv1.ListPendingApprovalsResponse{}
+	for _, r := range rows {
+		p := &rezifyv1.PendingApproval{
+			Notification: toNotification(db.Notification{ID: r.NotificationID, EnvID: env, Lane: r.Lane, Status: "pending_approval", CreatedAt: r.CreatedAt}),
+			RequestedBy:  r.RequestedBy.String(),
+		}
+		var c, a map[string]any
+		if json.Unmarshal(r.Content, &c) == nil {
+			p.Content, _ = structpb.NewStruct(c)
+		}
+		if json.Unmarshal(r.Audience, &a) == nil {
+			p.Audience, _ = structpb.NewStruct(a)
+		}
+		out.Approvals = append(out.Approvals, p)
 	}
 	return out, nil
 }

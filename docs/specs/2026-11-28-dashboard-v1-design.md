@@ -83,18 +83,20 @@ Each list is keyset-paged with a bounded page size, each count is bounded or est
 
 An environment switcher (development / production) is always visible; production is marked in color throughout.
 
-## 6. Sub-phases: four PRs, backend before screens (tests first)
+## 6. Sub-phases: four PRs, each server change landing with the screens that first use it
 
-Planned to keep reviews and load runs few: all server work lands first, so the screens then need no backend changes and no load runs.
+Revised when 2.3a was built: putting every new API in the first PR made it too large to review well. Each PR stays small, and no PR needs a 1M load run unless it touches the send path.
 
-1. **2.3a Server for the dashboard:**
-   - member callers in `environment()`, the permission table and its CI check, role tests for every procedure, audit as the member;
-   - every new API of section 4 (apps and environments, credentials with test send, keys, lists, preview, estimate);
-   - production approval.
+1. **2.3a: member access and production approval.** Member callers in `environment()`, the permission table and its test, role tests, audit as the member, approvals and their expiry. No UI.
+2. **2.3b: shell and setup.**
+   - Screens: the Vite app, embedding and headers, login, account, switchers, the setup wizard, keys.
+   - Server: `ListApps`/`ListEnvironments`, `CredentialService` with test send, `KeyService`.
+   - Also the Playwright harness.
+3. **2.3c: content and sending.**
+   - Screens: templates, workflows, subscribers, compose, notifications, approvals.
+   - Server: the list APIs, `RenderPreview`, `EstimateAudience`.
+4. **2.3d: webhooks and members screens**, and the docs pass.
 
-   No UI. `EXPLAIN` on each new list and count query against a large seeded set. No 1M broadcast run, because the send path is unchanged except for the approval gate in front of it.
-2. **2.3b Shell and setup screens:** the Vite app, embedding, headers, login, account, switchers, the setup wizard, keys. Includes the Playwright harness.
-3. **2.3c Content and sending screens:** templates, workflows, subscribers, compose, notifications, approvals.
-4. **2.3d Webhooks and members screens**, and the docs pass.
-
-Each ends as before: own review, independent review, mutation checks (server code), and `docs/TOPICS.md`. The screens get Playwright tests per role rather than mutation checks.
+Each ends as before:
+- **Server code:** own review, independent review, mutation checks, `EXPLAIN` on new queries, and `docs/TOPICS.md`.
+- **Screens:** Playwright tests per role.

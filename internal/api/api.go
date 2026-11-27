@@ -138,11 +138,13 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	// can never reach a client method, and a public app key never a server method.
 	server := connect.NewServer(authenticate(a, log, lim))
 	rezifyv1connect.RegisterSubscriberServiceHandler(server, subs)
-	rezifyv1connect.RegisterNotificationServiceHandler(server, &notifications{st: st, q: o.Queue, log: log})
+	notifs := &notifications{st: st, q: o.Queue, log: log}
+	rezifyv1connect.RegisterNotificationServiceHandler(server, notifs)
 	tpl := &templates{st: st, log: log}
 	rezifyv1connect.RegisterTemplateServiceHandler(server, tpl)
 	rezifyv1connect.RegisterWorkflowServiceHandler(server, tpl)
-	rezifyv1connect.RegisterWebhookServiceHandler(server, newWebhookAPI(st, o.WebhookKeys, o.WebhookGuard, o.Queue, log))
+	hooks := newWebhookAPI(st, o.WebhookKeys, o.WebhookGuard, o.Queue, log)
+	rezifyv1connect.RegisterWebhookServiceHandler(server, hooks)
 	serverAPI, err := protocols(server)
 	if err != nil {
 		return nil, err
@@ -160,6 +162,12 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	dash := newDashboard(st, o.MemberKeys, lim, log)
 	rezifyv1connect.RegisterDashboardAuthServiceHandler(dashServer, dash)
 	rezifyv1connect.RegisterMemberServiceHandler(dashServer, dash)
+	// The same handlers serve members; the dashboard interceptor decides who may call.
+	rezifyv1connect.RegisterSubscriberServiceHandler(dashServer, subs)
+	rezifyv1connect.RegisterNotificationServiceHandler(dashServer, notifs)
+	rezifyv1connect.RegisterTemplateServiceHandler(dashServer, tpl)
+	rezifyv1connect.RegisterWorkflowServiceHandler(dashServer, tpl)
+	rezifyv1connect.RegisterWebhookServiceHandler(dashServer, hooks)
 	dashAPI, err := protocols(dashServer)
 	if err != nil {
 		return nil, err
@@ -178,6 +186,12 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 				clientAPI.ServeHTTP(w, r)
 				return
 			}
+		}
+		// A call with a session cookie and no key is a member's, on the same paths keys
+		// use. Its CSRF header forces a CORS preflight, so other sites cannot make it.
+		if r.Header.Get("Authorization") == "" && sessionToken(r.Header) != "" {
+			dashAPI.ServeHTTP(w, r)
+			return
 		}
 		serverAPI.ServeHTTP(w, r)
 	})), nil
@@ -206,6 +220,26 @@ type ctxKey struct{}
 type caller struct {
 	principal auth.Principal
 	scope     string
+	member    *memberAccess // set instead of principal for a dashboard session
+}
+
+// actor is who to record in the audit log: a service, or a dashboard member.
+func (c caller) actor() (kind, id string) {
+	if c.member != nil {
+		return "member", c.member.id.String()
+	}
+	return "service", c.principal.ServiceID.String()
+}
+
+// mayCritical reports whether the caller may manage critical workflows: a key with
+// workflows:critical, or a member who is an admin of the app (or an owner).
+func mayCritical(ctx context.Context, env uuid.UUID) bool {
+	c, _ := ctx.Value(ctxKey{}).(caller)
+	if c.member != nil {
+		r, err := c.member.rank(ctx, env)
+		return err == nil && r >= envRoleRank["admin"]
+	}
+	return slices.Contains(c.principal.Scopes, auth.ScopeWorkflowsCritical)
 }
 
 // Work the client must not be able to cut short runs on its own clock. A client that
@@ -369,6 +403,17 @@ func environment(ctx context.Context, id string) (uuid.UUID, error) {
 	env, err := uuid.Parse(id)
 	if err != nil {
 		return uuid.Nil, connect.NewError(connect.CodeInvalidArgument, "environment_id must be a UUID")
+	}
+	if c.member != nil {
+		r, err := c.member.rank(ctx, env)
+		if err != nil {
+			return uuid.Nil, connect.NewError(connect.CodeUnavailable, "authorization is temporarily unavailable")
+		}
+		if r < c.member.need {
+			// The same answer whether the environment exists or not.
+			return uuid.Nil, connect.NewError(connect.CodePermissionDenied, "your role on this app does not allow this")
+		}
+		return env, nil
 	}
 	if !c.principal.CanUse(env, c.scope) {
 		return uuid.Nil, connect.NewError(connect.CodePermissionDenied, "this key cannot use this environment")

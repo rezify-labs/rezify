@@ -25,6 +25,28 @@ service NotificationService {
       response_body: "notification"
     };
   }
+
+  // Dashboard only: a member's send to production waits for another member with an
+  // editor or higher role on the app. The requester can never decide on their own send.
+  rpc ListPendingApprovals(ListPendingApprovalsRequest) returns (ListPendingApprovalsResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/approvals"};
+  }
+
+  // ApproveNotification accepts a held send, exactly as the API would have.
+  rpc ApproveNotification(ApproveNotificationRequest) returns (ApproveNotificationResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/approvals/{id}/approve"
+      body: "*"
+    };
+  }
+
+  // RejectNotification refuses a held send; nothing is sent.
+  rpc RejectNotification(RejectNotificationRequest) returns (RejectNotificationResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/approvals/{id}/reject"
+      body: "*"
+    };
+  }
 }
 
 // Lane separates urgent notifications (one-time codes, payments) from bulk ones.
@@ -107,6 +129,9 @@ enum NotificationStatus {
   NOTIFICATION_STATUS_PLANNED = 3; // every batch is queued for delivery
   NOTIFICATION_STATUS_FAILED = 4;
   NOTIFICATION_STATUS_CANCELLED = 5;
+  NOTIFICATION_STATUS_PENDING_APPROVAL = 6; // a member's production send, waiting for a second member
+  NOTIFICATION_STATUS_REJECTED = 7; // a second member refused it; nothing was sent
+  NOTIFICATION_STATUS_EXPIRED = 8; // nobody decided within 24 hours; nothing was sent
 }
 
 message Notification {
@@ -125,4 +150,41 @@ message DeliveryCounts {
   int64 failed = 3; // refused, no credential, or retries ran out
   int64 skipped = 4; // not sent on purpose: opted out, or at the frequency cap
   int64 held = 5; // subscribers (not phones) waiting for their quiet hours to end
+}
+
+message PendingApproval {
+  Notification notification = 1;
+  // The member who asked.
+  string requested_by = 2;
+  // What it would send, as stored: the content (rendered for a workflow without
+  // subscriber variables) and the audience.
+  google.protobuf.Struct content = 3;
+  google.protobuf.Struct audience = 4;
+}
+
+message ListPendingApprovalsRequest {
+  string environment_id = 1;
+}
+
+message ListPendingApprovalsResponse {
+  // Oldest first; at most 100.
+  repeated PendingApproval approvals = 1;
+}
+
+message ApproveNotificationRequest {
+  string environment_id = 1;
+  string id = 2;
+}
+
+message ApproveNotificationResponse {
+  Notification notification = 1;
+}
+
+message RejectNotificationRequest {
+  string environment_id = 1;
+  string id = 2;
+}
+
+message RejectNotificationResponse {
+  Notification notification = 1;
 }
