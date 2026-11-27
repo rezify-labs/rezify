@@ -1,3 +1,4 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { ApiError, deleteCredential, listCredentials, setCredential, testSend, type Credential, type TestResult } from "../api";
@@ -30,7 +31,7 @@ export default function Setup() {
       {forbidden ? (
         <p className="glass max-w-xl p-4 text-sm text-ink/90">{t("setup.adminOnly")}</p>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
           {providers.map((p) => (
             <ProviderCard key={p.id} env={env.id} provider={p} credential={creds.data?.find((c) => c.provider === p.id)} />
           ))}
@@ -92,14 +93,14 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
         </div>
       </div>
       {credential ? (
-        <p className="mt-4 truncate rounded-lg border border-white/40 bg-white/50 px-3 py-2 font-mono text-xs font-semibold text-ink" title={credential.fingerprint}>
+        <p className="mb-4 mt-4 truncate rounded-lg border border-white/40 bg-white/50 px-3 py-2 font-mono text-xs font-semibold text-ink" title={credential.fingerprint}>
           {credential.fingerprint}
           {credential.updatedAt && <span className="ml-2 font-sans text-ink/80">· {new Date(credential.updatedAt).toLocaleDateString()}</span>}
         </p>
       ) : (
-        <p className="mt-4 text-sm font-medium leading-relaxed text-ink">{t(provider.hint)}</p>
+        <p className="mb-4 mt-4 text-sm font-medium leading-relaxed text-ink">{t(provider.hint)}</p>
       )}
-      <div className="mt-4 flex flex-wrap gap-2 border-t border-white/40 pt-4 text-sm font-semibold">
+      <div className="mt-auto flex flex-wrap gap-2 border-t border-white/40 pt-4 text-sm font-semibold">
         {credential && (
           <button onClick={() => setOpen(open === "test" ? null : "test")} className="rounded-lg bg-pine px-3.5 py-2 text-white shadow-sm hover:bg-ink">
             {t("setup.test")}
@@ -117,8 +118,24 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
           </button>
         )}
       </div>
-      {open === "upload" && <Upload env={env} provider={provider} done={() => setOpen(null)} />}
-      {open === "test" && <TestForm env={env} provider={provider.id} />}
+      <Dialog.Root open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/30 backdrop-blur-sm" />
+          <Dialog.Content className="glass fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto !bg-white/85 p-6 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-[10px] font-extrabold text-white ${provider.tint}`}>{provider.badge}</div>
+              <div>
+                <Dialog.Title className="text-lg font-bold tracking-tight">{provider.name}</Dialog.Title>
+                <Dialog.Description className="text-sm text-ink/80">{open === "test" ? t("setup.test") : credential ? t("setup.replace") : t("setup.upload")}</Dialog.Description>
+              </div>
+            </div>
+            {open === "upload" && <p className="mt-4 text-sm text-ink/90">{t(provider.hint)}</p>}
+            {open === "upload" && <Upload env={env} provider={provider} done={() => setOpen(null)} />}
+            {open === "test" && <TestForm env={env} provider={provider.id} />}
+            <Dialog.Close className="absolute right-4 top-4 rounded-lg px-2 py-1 text-ink/70 hover:bg-ink/5" aria-label={t("common.cancel")}>✕</Dialog.Close>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </section>
   );
 }
@@ -149,7 +166,7 @@ function Upload({ env, provider, done }: { env: string; provider: (typeof provid
     setFile(f ? await f.text() : "");
   }
   return (
-    <form onSubmit={submit} className="mt-4 border-t border-white/40 pt-4">
+    <form onSubmit={submit} className="mt-4">
       {provider.id === "apns" && (
         <div className="mb-3 grid grid-cols-3 gap-3">
           {(["key_id", "team_id", "bundle_id"] as const).map((k) => (
@@ -197,7 +214,7 @@ function TestForm({ env, provider }: { env: string; provider: string }) {
   const ok = result?.outcome === "sent";
   const known = ["sent", "invalid", "credential", "bad_request", "retryable"];
   return (
-    <form onSubmit={submit} className="mt-4 border-t border-white/40 pt-4">
+    <form onSubmit={submit} className="mt-4">
       <label className="mb-1 block text-sm font-medium">
         {t("setup.token")}
         <textarea className={`${input} font-mono`} rows={2} required value={token} onChange={(e) => setToken(e.target.value)} />
