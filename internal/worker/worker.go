@@ -10,8 +10,8 @@
 // A phone with several push identities (one installation id) is sent once, through its
 // best identity that has a provider worker, with up to three others as fallback (step 5).
 //
-// Not yet: preferences, quiet hours and frequency caps (spec 5.4 steps 1-3) arrive with
-// their tables.
+// Preferences (step 1) and frequency caps (step 3) are applied here; quiet hours (step 2)
+// arrive in 2.1d.
 package worker
 
 import (
@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/rezify-labs/rezify/internal/freqcap"
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/store"
@@ -45,6 +46,9 @@ type Options struct {
 	// recorded as failed (no_provider) instead of being queued where nothing would ever
 	// take them, filling Redis and holding back the planner.
 	Providers []string
+	// Caps counts capped sends. nil means a counter in this process, which only tests
+	// should rely on: serve passes one shared by every worker.
+	Caps freqcap.Capper
 }
 
 func (o *Options) defaults() {
@@ -59,6 +63,9 @@ func (o *Options) defaults() {
 	}
 	if o.Providers == nil {
 		o.Providers = pipeline.Providers
+	}
+	if o.Caps == nil {
+		o.Caps = freqcap.NewMemory(100_000)
 	}
 }
 
@@ -139,11 +146,23 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 			optedOut[id] = true
 		}
 	}
+	// Frequency cap (spec 5.4 step 3): decided per device page for the subscribers first
+	// seen in it, so only those who can be sent to are counted; one call per batch in
+	// practice. A cap stored with critical content is ignored, as critical ignores caps.
+	var fc *capCheck
+	if content.Cap != nil && content.Category != "" && !content.Critical {
+		cp := freqcap.Cap{Count: content.Cap.Count, Window: time.Duration(content.Cap.WindowSeconds) * time.Second}
+		if !cp.Valid() {
+			log.Error("worker: notification has an invalid frequency cap", "count", cp.Count, "window", cp.Window)
+			return queue.Permanent(errors.New("worker: invalid frequency cap"))
+		}
+		fc = &capCheck{caps: o.Caps, providers: o.Providers, cap: cp, key: freqcap.Key{Env: b.EnvID, Category: content.Category, Notification: b.NotificationID}, seen: map[uuid.UUID]bool{}}
+	}
 	// Devices are read a page at a time without their tokens, and each provider's chunk
 	// is queued as soon as it is full, so memory stays bounded however many devices a
 	// subscriber has. A retry after a failure may find the devices changed and cut
 	// different chunks; their keys follow their contents, so nothing is dropped.
-	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}, unsent: map[string][]unsent{}, optedOut: optedOut}
+	out := &chunker{o: o, b: b, lane: queue.Lane(n.Lane), buf: map[string][]pipeline.DeliveryDevice{}, next: map[string]int{}, unsent: map[string][]unsent{}, optedOut: optedOut, capped: map[uuid.UUID]bool{}}
 	afterSub, afterID := uuid.Nil, uuid.Nil
 	devices := 0
 	var current []db.ListActiveDeviceRefsPageRow // the subscriber being read
@@ -157,6 +176,11 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 			return err
 		}); err != nil {
 			return err
+		}
+		if fc != nil {
+			if err := fc.check(ctx, page, optedOut, out.capped); err != nil {
+				return err
+			}
 		}
 		// A subscriber's devices are contiguous in this order; they are routed together
 		// once all are read, since one phone's identities may straddle a page boundary.
@@ -202,8 +226,46 @@ type chunker struct {
 	next   map[string]int
 	unsent map[string][]unsent // phones recorded rather than sent: no worker, or opted out
 	jobs   int
-	// optedOut are subscribers who opted out of the notification's category.
-	optedOut map[uuid.UUID]bool
+	// optedOut are subscribers who opted out of the notification's category; capped
+	// those at its frequency cap.
+	optedOut, capped map[uuid.UUID]bool
+}
+
+// capCheck asks the capper about each subscriber once per batch.
+type capCheck struct {
+	caps      freqcap.Capper
+	providers []string // with a provider worker: other phones are never sent, so not counted
+	cap       freqcap.Cap
+	key       freqcap.Key
+	seen      map[uuid.UUID]bool
+}
+
+// check decides the page's subscribers not yet decided, in one call, and marks those at
+// the cap. Opted-out subscribers are not counted: nothing is sent to them.
+func (f *capCheck) check(ctx context.Context, page []db.ListActiveDeviceRefsPageRow, optedOut, capped map[uuid.UUID]bool) error {
+	var subs []uuid.UUID
+	for _, d := range page {
+		if d.SubscriberID == nil || !slices.Contains(f.providers, d.Provider) {
+			continue
+		}
+		s := *d.SubscriberID
+		if f.seen[s] || optedOut[s] {
+			continue
+		}
+		f.seen[s] = true
+		subs = append(subs, s)
+	}
+	// A page (devicePage rows) fits one call; chunking keeps that true if either changes.
+	for part := range slices.Chunk(subs, freqcap.MaxSubscribers) {
+		refused, err := f.caps.Admit(ctx, f.key, f.cap, part)
+		if err != nil {
+			return err
+		}
+		for _, s := range refused {
+			capped[s] = true
+		}
+	}
+	return nil
 }
 
 // unsent is a phone recorded without a send, and why.
@@ -293,12 +355,12 @@ func (c *chunker) route(ctx context.Context, devs []db.ListActiveDeviceRefsPageR
 			}
 		}
 		sub := *ids[0].SubscriberID
-		if c.optedOut[sub] {
+		if class := c.skipClass(sub); class != "" {
 			best := ids[0]
 			if len(usable) > 0 {
 				best = usable[0]
 			}
-			if err := c.record(ctx, best.Provider, unsent{d: pipeline.DeliveryDevice{ID: best.ID, SubscriberID: sub}, status: "skipped", class: "preference"}); err != nil {
+			if err := c.record(ctx, best.Provider, unsent{d: pipeline.DeliveryDevice{ID: best.ID, SubscriberID: sub}, status: "skipped", class: class}); err != nil {
 				return err
 			}
 			continue
@@ -320,8 +382,19 @@ func (c *chunker) route(ctx context.Context, devs []db.ListActiveDeviceRefsPageR
 	return nil
 }
 
+// skipClass is why a subscriber is not sent to on purpose, or "".
+func (c *chunker) skipClass(sub uuid.UUID) string {
+	switch {
+	case c.optedOut[sub]:
+		return "preference"
+	case c.capped[sub]:
+		return "frequency_cap"
+	}
+	return ""
+}
+
 // recordUnsent records phones nobody sends to: failed (no_provider) when no worker
-// sends for their providers, skipped (preference) when the subscriber opted out. A batch
+// sends for their providers, skipped (preference, frequency_cap) on purpose. A batch
 // delivered twice records them twice; that is a count, not a send.
 func (c *chunker) recordUnsent(ctx context.Context) error {
 	for provider, devs := range c.unsent {

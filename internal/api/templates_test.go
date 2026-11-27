@@ -209,3 +209,62 @@ func TestIdempotentRetryIgnoresLaterTemplateEdits(t *testing.T) {
 		t.Fatalf("retry after a template edit: %d %s", code, raw)
 	}
 }
+
+// A workflow's frequency cap is validated, read back, and copied into each
+// notification accepted, so later edits never change it.
+func TestWorkflowFrequencyCap(t *testing.T) {
+	f := setup(t)
+	key := f.key(t, f.dev, auth.ScopeTemplatesWrite, auth.ScopeSend, auth.ScopeWorkflowsCritical)
+	if code, raw := call(t, http.MethodPut, f.envURL(f.dev, "/templates/promo"), key, `{"content":{"title":"Sale"}}`); code != http.StatusOK {
+		t.Fatalf("save template: %d %s", code, raw)
+	}
+	wfURL := f.envURL(f.dev, "/workflows/promo")
+	for _, cp := range []string{
+		`{}`,
+		`{"count":0,"windowSeconds":3600}`,
+		`{"count":101,"windowSeconds":3600}`,
+		`{"count":1}`,
+		`{"count":1,"windowSeconds":59}`,
+		`{"count":1,"windowSeconds":604801}`,
+		`{"count":-1,"windowSeconds":3600}`,
+	} {
+		body := `{"workflow":{"category":"marketing","templateKey":"promo","frequencyCap":` + cp + `}}`
+		if code, raw := call(t, http.MethodPut, wfURL, key, body); code != http.StatusBadRequest {
+			t.Errorf("cap %s: %d %s", cp, code, raw)
+		}
+	}
+	critical := `{"workflow":{"category":"otp","lane":"LANE_TRANSACTIONAL","critical":true,"templateKey":"promo","frequencyCap":{"count":1,"windowSeconds":60}}}`
+	if code, raw := call(t, http.MethodPut, f.envURL(f.dev, "/workflows/otp"), key, critical); code != http.StatusBadRequest {
+		t.Errorf("a critical workflow with a cap: %d %s", code, raw)
+	}
+
+	if code, raw := call(t, http.MethodPut, wfURL, key, `{"workflow":{"category":"marketing","templateKey":"promo","frequencyCap":{"count":3,"windowSeconds":86400}}}`); code != http.StatusOK {
+		t.Fatalf("save capped workflow: %d %s", code, raw)
+	}
+	if code, raw := call(t, http.MethodGet, wfURL, key, ""); code != http.StatusOK || !strings.Contains(strings.ReplaceAll(raw, " ", ""), `"frequencyCap":{"count":3,"windowSeconds":86400}`) {
+		t.Fatalf("get workflow: %d %s", code, raw)
+	}
+	body := `{"audience":{"subscribers":{"externalIds":["u1"]}},"workflow":"promo"}`
+	_, r, raw := send(t, f, key, body)
+	if r.Notification.ID == "" {
+		t.Fatalf("send: %s", raw)
+	}
+	if c, _ := f.stored(t, r.Notification.ID); c.Cap == nil || c.Cap.Count != 3 || c.Cap.WindowSeconds != 86400 {
+		t.Fatalf("stored cap %+v; want 3 per day", c.Cap)
+	}
+
+	// Removing the cap: later notifications carry none; the earlier one keeps its own.
+	if code, raw := call(t, http.MethodPut, wfURL, key, `{"workflow":{"category":"marketing","templateKey":"promo"}}`); code != http.StatusOK {
+		t.Fatalf("clear cap: %d %s", code, raw)
+	}
+	if code, raw := call(t, http.MethodGet, wfURL, key, ""); code != http.StatusOK || strings.Contains(raw, `"frequencyCap":{`) {
+		t.Fatalf("get workflow after clearing: %d %s", code, raw)
+	}
+	_, r2, _ := send(t, f, key, body)
+	if c, _ := f.stored(t, r2.Notification.ID); c.Cap != nil {
+		t.Fatalf("a notification after clearing carries cap %+v", c.Cap)
+	}
+	if c, _ := f.stored(t, r.Notification.ID); c.Cap == nil {
+		t.Fatal("the earlier notification lost its cap")
+	}
+}

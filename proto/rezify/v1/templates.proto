@@ -87,6 +87,19 @@ message Workflow {
   // security alert. Must be transactional.
   bool critical = 4;
   string template_key = 5;
+  // Optional. Limits how often one subscriber receives this category from capped
+  // workflows. Not allowed on a critical workflow.
+  FrequencyCap frequency_cap = 6;
+}
+
+// At most count sends in any window_seconds, per subscriber and category. Every capped
+// workflow of a category shares one count, each checking it against its own window.
+// Subscribers at the cap are skipped, not delayed.
+message FrequencyCap {
+  // 1 to 100.
+  int32 count = 1;
+  // 60 (a minute) to 604800 (7 days).
+  int32 window_seconds = 2;
 }
 
 message SaveWorkflowRequest {

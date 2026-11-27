@@ -25,6 +25,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/deliver"
+	"github.com/rezify-labs/rezify/internal/freqcap"
 	"github.com/rezify-labs/rezify/internal/health"
 	"github.com/rezify-labs/rezify/internal/httpserver"
 	"github.com/rezify-labs/rezify/internal/planner"
@@ -181,8 +182,13 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			return err
 		}
 		defer closeDedupe()
+		caps, closeCaps, err := newCapper(cfg)
+		if err != nil {
+			return err
+		}
+		defer closeCaps()
 		g.Go(func() error {
-			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log, Providers: providerNames(factories)}); err != nil {
+			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log, Providers: providerNames(factories), Caps: caps}); err != nil {
 				return fmt.Errorf("worker: %w", err)
 			}
 			return nil
@@ -266,6 +272,20 @@ func newDeduper(cfg config.Config) (deliver.Deduper, func(), error) {
 	}
 	rdb := redis.NewClient(opts)
 	return deliver.NewRedisDeduper(rdb, "rezify:dedupe:"), func() { _ = rdb.Close() }, nil
+}
+
+// newCapper keeps frequency-cap counters in Redis, shared by every worker, or in memory
+// when the queue is in memory too (one process).
+func newCapper(cfg config.Config) (freqcap.Capper, func(), error) {
+	if cfg.QueueDriver == config.QueueMemory {
+		return freqcap.NewMemory(1_000_000), func() {}, nil
+	}
+	opts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		return nil, nil, errors.New("REZIFY_REDIS_URL cannot be parsed") // the URL can hold a password: not echoed
+	}
+	rdb := redis.NewClient(opts)
+	return freqcap.NewRedis(rdb, "rezify:cap:"), func() { _ = rdb.Close() }, nil
 }
 
 // newQueue opens the job queue named by REZIFY_QUEUE_DRIVER.

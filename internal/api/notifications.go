@@ -439,6 +439,9 @@ func (n *notifications) fromWorkflow(w db.GetWorkflowForSendRow, req *rezifyv1.S
 		return pipeline.Content{}, (&subscribers{st: n.st, log: n.log}).dbError("template content", err)
 	}
 	c.Workflow, c.Category, c.Critical, c.TemplateVersion = w.Key, w.Category, w.Critical, int(w.TemplateVersion)
+	if w.CapCount != nil && w.CapWindowSeconds != nil {
+		c.Cap = &pipeline.FrequencyCap{Count: int(*w.CapCount), WindowSeconds: int(*w.CapWindowSeconds)}
+	}
 	c.Templated, c.Payload = true, payload
 	if w.UsesSubscriber {
 		if _, err := pipeline.NewRenderer(c); err != nil {

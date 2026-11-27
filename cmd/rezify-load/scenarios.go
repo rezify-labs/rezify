@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
 func (e *env) post(ctx context.Context, path, body string) (int, []byte, error) {
@@ -90,6 +91,9 @@ func (e *env) broadcast(ctx context.Context) error {
 	if err := e.super.QueryRow(ctx, `SELECT count(DISTINCT device_id) FROM deliveries WHERE env_id = $1 AND notification_id = $2 AND status = 'sent'`, e.envID, id).Scan(&distinct); err != nil {
 		return err
 	}
+	if e.o.capped {
+		return e.cappedAgain(ctx, final)
+	}
 	var opted int64
 	if e.o.optedOut > 0 {
 		if err := e.super.QueryRow(ctx, `SELECT count(*) FROM preferences WHERE env_id = $1 AND NOT enabled`, e.envID).Scan(&opted); err != nil {
@@ -110,6 +114,68 @@ func (e *env) broadcast(ctx context.Context) error {
 	)
 }
 
+func (e *env) workflowBody() string {
+	if e.o.capped {
+		return `{"workflow":{"category":"load","templateKey":"load","frequencyCap":{"count":1,"windowSeconds":86400}}}`
+	}
+	return `{"workflow":{"category":"load","templateKey":"load"}}`
+}
+
+// cappedAgain checks the first capped broadcast, then sends a second: every phone is at
+// its cap, so each must be skipped and nothing may reach the fakes.
+func (e *env) cappedAgain(ctx context.Context, first map[string]int64) error {
+	if err := errors.Join(
+		e.check(first["sent"] == int64(e.o.phones), "first capped broadcast: sent %d of %d phones", first["sent"], e.o.phones),
+		e.check(e.fakes.Accepted() == int64(e.o.phones), "first capped broadcast: the fakes accepted %d", e.fakes.Accepted()),
+	); err != nil {
+		return err
+	}
+	mem := e.redisMemory(ctx)
+	id, sent, err := e.sendAll(ctx)
+	if err != nil {
+		return err
+	}
+	final, err := e.waitFinal(ctx, id, int64(e.o.phones))
+	if err != nil {
+		return err
+	}
+	var last time.Time
+	if err := e.super.QueryRow(ctx, `SELECT max(ts) FROM deliveries WHERE env_id = $1 AND notification_id = $2`, e.envID, id).Scan(&last); err != nil {
+		return err
+	}
+	var capped int64
+	if err := e.super.QueryRow(ctx, `SELECT count(*) FROM deliveries WHERE env_id = $1 AND notification_id = $2 AND error_class = 'frequency_cap'`, e.envID, id).Scan(&capped); err != nil {
+		return err
+	}
+	took := last.Sub(sent)
+	fmt.Fprintf(e.report, "## Second broadcast, every phone at its cap\n\n| | |\n|---|---|\n| accepted → last outcome | %s |\n| throughput | %.0f phones/s |\n| outcomes | %v |\n| Redis memory after the first broadcast | %s |\n\n",
+		took.Round(time.Millisecond), float64(e.o.phones)/took.Seconds(), final, mem)
+	return errors.Join(
+		e.check(capped == int64(e.o.phones), "skipped %d of %d phones as frequency_cap", capped, e.o.phones),
+		e.check(e.fakes.Accepted() == int64(e.o.phones), "the fakes accepted %d in all: nothing sent past the cap", e.fakes.Accepted()),
+	)
+}
+
+// redisMemory reports Redis's used memory, or why it could not.
+func (e *env) redisMemory(ctx context.Context) string {
+	opts, err := redis.ParseURL(e.redisURL)
+	if err != nil {
+		return err.Error()
+	}
+	rdb := redis.NewClient(opts)
+	defer rdb.Close() //nolint:errcheck // report only
+	info, err := rdb.Info(ctx, "memory").Result()
+	if err != nil {
+		return err.Error()
+	}
+	for _, l := range strings.Split(info, "\r\n") {
+		if v, ok := strings.CutPrefix(l, "used_memory_human:"); ok {
+			return v
+		}
+	}
+	return "unknown"
+}
+
 func (e *env) sendAll(ctx context.Context) (uuid.UUID, time.Time, error) {
 	send := `{"audience":{"all":true},"content":{"title":"Load test","body":"Hello from rezify-load"},"lane":"LANE_BULK"}`
 	if e.o.template != "" {
@@ -120,7 +186,7 @@ func (e *env) sendAll(ctx context.Context) (uuid.UUID, time.Time, error) {
 		base := "/v1/environments/" + e.envID.String()
 		for _, r := range [][2]string{
 			{base + "/templates/load", `{"content":{"title":"` + title + `","body":"Hello from {{who | default \"rezify-load\"}}"}}`},
-			{base + "/workflows/load", `{"workflow":{"category":"load","templateKey":"load"}}`},
+			{base + "/workflows/load", e.workflowBody()},
 		} {
 			if code, body, err := e.request(ctx, http.MethodPut, r[0], r[1]); err != nil || code != http.StatusOK {
 				return uuid.Nil, time.Time{}, fmt.Errorf("set up %s: %d %s: %w", r[0], code, body, err)
