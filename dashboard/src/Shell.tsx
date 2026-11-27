@@ -41,8 +41,9 @@ function Frame({ me }: { me: Me }) {
   return (
     <div className="flex h-screen overflow-hidden">
       <aside className="relative flex w-64 shrink-0 flex-col overflow-hidden bg-ink text-mist">
-        {/* a faint woven texture, like linen */}
-        <div aria-hidden="true" className="fabric pointer-events-none absolute inset-0" />
+        {/* shattered glass: faint cracked facets and a glossy sheen */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[url(/shards.svg)] bg-cover bg-center" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.07] via-transparent to-white/[0.03]" />
         <div className="relative flex items-center gap-2.5 px-5 py-5">
           <img src="/favicon.svg" alt="" className="h-7 w-7" />
           <span className="text-lg font-semibold tracking-tight text-white">{t("app.name")}</span>
