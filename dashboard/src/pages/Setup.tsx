@@ -49,7 +49,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
   });
   return (
     <section
-      className={`group relative isolate flex flex-col overflow-hidden rounded-2xl border border-white/80 bg-gradient-to-br from-white/80 via-white/60 to-mist/70 p-5 shadow-[0_10px_40px_-12px_rgb(15_90_75/0.25),inset_0_1px_0_rgb(255_255_255/0.9)] backdrop-blur-2xl transition duration-300 hover:-translate-y-1 hover:shadow-[0_20px_50px_-12px_rgb(15_90_75/0.35),inset_0_1px_0_rgb(255_255_255/0.9)] ${
+      className={`group relative isolate flex flex-col overflow-hidden rounded-2xl border border-white/50 bg-gradient-to-br from-white/35 via-white/15 to-white/5 p-5 shadow-[0_8px_32px_-8px_rgb(8_46_39/0.25),inset_0_1px_0_rgb(255_255_255/0.7),inset_0_0_0_1px_rgb(255_255_255/0.15)] backdrop-blur-xl backdrop-saturate-150 transition duration-300 hover:-translate-y-1 hover:bg-white/30 hover:shadow-[0_20px_50px_-12px_rgb(8_46_39/0.35),inset_0_1px_0_rgb(255_255_255/0.8)] ${
         credential ? "ring-1 ring-pine/30" : ""
       }`}
     >
@@ -77,14 +77,14 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
         </div>
       </div>
       {credential ? (
-        <p className="mt-4 truncate rounded-lg bg-white/60 px-3 py-2 font-mono text-xs text-ink/80" title={credential.fingerprint}>
+        <p className="mt-4 truncate rounded-lg border border-white/40 bg-white/25 px-3 py-2 font-mono text-xs text-ink/80" title={credential.fingerprint}>
           {credential.fingerprint}
           {credential.updatedAt && <span className="ml-2 font-sans text-ink/60">· {new Date(credential.updatedAt).toLocaleDateString()}</span>}
         </p>
       ) : (
         <p className="mt-4 text-sm leading-relaxed text-ink/75">{t(provider.hint)}</p>
       )}
-      <div className="mt-4 flex flex-wrap gap-2 border-t border-pine/10 pt-4 text-sm font-semibold">
+      <div className="mt-4 flex flex-wrap gap-2 border-t border-white/40 pt-4 text-sm font-semibold">
         {credential && (
           <button onClick={() => setOpen(open === "test" ? null : "test")} className="rounded-lg bg-pine px-3.5 py-2 text-white shadow-sm hover:bg-ink">
             {t("setup.test")}
@@ -92,7 +92,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
         )}
         <button
           onClick={() => setOpen(open === "upload" ? null : "upload")}
-          className={credential ? "rounded-lg border border-pine/25 bg-white/60 px-3.5 py-2 text-pine hover:bg-white" : "rounded-lg bg-pine px-3.5 py-2 text-white shadow-sm hover:bg-ink"}
+          className={credential ? "rounded-lg border border-white/60 bg-white/30 px-3.5 py-2 text-pine backdrop-blur hover:bg-white/60" : "rounded-lg bg-pine px-3.5 py-2 text-white shadow-sm hover:bg-ink"}
         >
           {credential ? t("setup.replace") : t("setup.upload")}
         </button>
@@ -134,7 +134,7 @@ function Upload({ env, provider, done }: { env: string; provider: (typeof provid
     setFile(f ? await f.text() : "");
   }
   return (
-    <form onSubmit={submit} className="mt-4 border-t border-pine/10 pt-4">
+    <form onSubmit={submit} className="mt-4 border-t border-white/40 pt-4">
       {provider.id === "apns" && (
         <div className="mb-3 grid grid-cols-3 gap-3">
           {(["key_id", "team_id", "bundle_id"] as const).map((k) => (
@@ -182,7 +182,7 @@ function TestForm({ env, provider }: { env: string; provider: string }) {
   const ok = result?.outcome === "sent";
   const known = ["sent", "invalid", "credential", "bad_request", "retryable"];
   return (
-    <form onSubmit={submit} className="mt-4 border-t border-pine/10 pt-4">
+    <form onSubmit={submit} className="mt-4 border-t border-white/40 pt-4">
       <label className="mb-1 block text-sm font-medium">
         {t("setup.token")}
         <textarea className={`${input} font-mono`} rows={2} required value={token} onChange={(e) => setToken(e.target.value)} />

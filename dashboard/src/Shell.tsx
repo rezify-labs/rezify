@@ -74,7 +74,7 @@ function Frame({ me }: { me: Me }) {
         />
         <header
           className={`relative z-10 flex items-center justify-end gap-2 border-b px-8 py-3 ${
-            prod ? "border-ember/30 bg-ember/10 backdrop-blur-xl" : "border-white/60 bg-white/50 backdrop-blur-xl"
+            prod ? "border-ember/30 bg-ember/10 backdrop-blur-xl" : "border-white/40 bg-white/25 backdrop-blur-xl"
           }`}
         >
           <Switcher me={me} />

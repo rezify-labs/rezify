@@ -12,13 +12,15 @@
 body {
   @apply font-medium text-ink antialiased;
   background:
-    radial-gradient(40rem 30rem at 85% -10%, rgb(15 90 75 / 0.18), transparent 70%),
-    radial-gradient(30rem 24rem at 10% 110%, rgb(255 106 61 / 0.12), transparent 70%),
-    var(--color-mist);
+    radial-gradient(38rem 30rem at 90% 0%, rgb(15 90 75 / 0.45), transparent 65%),
+    radial-gradient(30rem 26rem at 30% 15%, rgb(45 180 150 / 0.30), transparent 65%),
+    radial-gradient(34rem 28rem at 70% 75%, rgb(255 106 61 / 0.28), transparent 65%),
+    radial-gradient(30rem 26rem at 15% 100%, rgb(15 90 75 / 0.35), transparent 65%),
+    linear-gradient(135deg, #e3f1ec 0%, #f2f7f5 50%, #fbeee8 100%);
   background-attachment: fixed;
 }
 
 /* Frosted panel: translucent white over the page's soft brand gradients. */
 @utility glass {
-  @apply rounded-2xl border border-white/70 bg-white/55 shadow-[0_8px_30px_rgb(8_46_39/0.06)] backdrop-blur-xl;
+  @apply rounded-2xl border border-white/50 bg-white/30 shadow-[0_8px_32px_-8px_rgb(8_46_39/0.2),inset_0_1px_0_rgb(255_255_255/0.6)] backdrop-blur-xl backdrop-saturate-150;
 }
