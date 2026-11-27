@@ -59,7 +59,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
   });
   return (
     <GlassCard glow={provider.tint} active={!!credential}>
-      <ProviderLogo id={provider.id} mono className="pointer-events-none absolute -bottom-4 -right-4 -z-10 h-28 w-28 text-ink opacity-[0.04]" />
+      <ProviderLogo id={provider.id} className="pointer-events-none absolute -bottom-3 -right-3 -z-10 h-24 w-24 opacity-[0.08]" />
       <div className="flex items-start gap-4">
         <LogoTile id={provider.id} />
         <div className="min-w-0 flex-1">
