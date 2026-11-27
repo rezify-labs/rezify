@@ -6,8 +6,8 @@ export function GlassCard({ children, active, className = "" }: { children: Reac
   const stroke = `edge-${useId().replace(/:/g, "")}`;
   return (
     <section
-      className={`group relative isolate flex flex-col overflow-hidden rounded-xl border bg-white/85 p-5 shadow-[0_1px_2px_rgb(8_46_39/0.04),0_8px_24px_-12px_rgb(8_46_39/0.12)] backdrop-blur-xl transition-shadow duration-300 hover:shadow-[0_1px_2px_rgb(8_46_39/0.04),0_16px_40px_-16px_rgb(8_46_39/0.22)] ${
-        active ? "border-pine/25" : "border-ink/[0.07]"
+      className={`group relative isolate flex flex-col overflow-hidden rounded-xl border bg-gradient-to-br from-white/90 via-[#f3faf7]/90 to-[#e6f4ee]/90 p-5 shadow-[0_1px_2px_rgb(8_46_39/0.04),0_8px_24px_-12px_rgb(8_46_39/0.12)] backdrop-blur-xl transition-shadow duration-300 hover:shadow-[0_1px_2px_rgb(8_46_39/0.04),0_16px_40px_-16px_rgb(8_46_39/0.22)] ${
+        active ? "border-pine/30" : "border-pine/[0.12]"
       } ${className}`}
     >
       <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
@@ -22,6 +22,7 @@ export function GlassCard({ children, active, className = "" }: { children: Reac
           className="[stroke-dasharray:100] [stroke-dashoffset:100] transition-[stroke-dashoffset] duration-700 ease-out group-hover:[stroke-dashoffset:0] motion-reduce:transition-none"
         />
       </svg>
+      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-teal-400/50 to-transparent" />
       {children}
     </section>
   );

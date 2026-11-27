@@ -93,7 +93,7 @@ function KeyCard({ env, k }: { env: string; k: ApiKey }) {
         {k.expiresAt && <> · {t("keys.expiresOn")}: {new Date(k.expiresAt).toLocaleDateString()}</>}
       </p>
       {!dead && (
-        <div className="mt-auto flex border-t border-white/40 pt-4">
+        <div className="mt-auto flex border-t border-pine/10 pt-4">
           <button
             onClick={() => (sure ? revoke.mutate() : setSure(true))}
             onBlur={() => setSure(false)}

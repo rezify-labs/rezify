@@ -78,7 +78,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
       ) : (
         <p className="mb-4 mt-4 text-sm font-medium leading-relaxed text-ink">{t(provider.hint)}</p>
       )}
-      <div className="mt-auto flex flex-wrap gap-2 border-t border-white/40 pt-4">
+      <div className="mt-auto flex flex-wrap gap-2 border-t border-pine/10 pt-4">
         {credential && (
           <button onClick={() => setOpen("test")} className={btn.primary}>
             <Send className="h-4 w-4" /> {t("setup.test")}

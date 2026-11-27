@@ -63,7 +63,7 @@ function TemplateList({ env }: { env: string }) {
                 </div>
               </div>
               <p className="mb-4 mt-4 line-clamp-2 rounded-lg border border-white/40 bg-white/50 px-3 py-2 text-sm font-semibold text-ink">{x.title || "—"}</p>
-              <div className="mt-auto flex border-t border-white/40 pt-4">
+              <div className="mt-auto flex border-t border-pine/10 pt-4">
                 <Link to={`/templates/${x.key}`} className={btn.primary}>
                   {t("tpl.open")}
                 </Link>
@@ -118,7 +118,7 @@ function WorkflowList({ env }: { env: string }) {
                     </span>
                   )}
                 </p>
-                <div className="mt-auto flex border-t border-white/40 pt-4">
+                <div className="mt-auto flex border-t border-pine/10 pt-4">
                   <button onClick={() => setEditing(w)} className={btn.secondary}>
                     {t("wf.edit")}
                   </button>

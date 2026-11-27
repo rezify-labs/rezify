@@ -1,11 +1,11 @@
 // Placeholders shaped like the content they stand for; every loading card or list uses them.
 export function Skeleton({ className = "" }: { className?: string }) {
-  return <div aria-hidden="true" className={`animate-shimmer rounded-md bg-[linear-gradient(90deg,rgb(8_46_39/0.06)_0%,rgb(8_46_39/0.12)_50%,rgb(8_46_39/0.06)_100%)] bg-[length:200%_100%] ${className}`} />;
+  return <div aria-hidden="true" className={`animate-shimmer rounded-md bg-[linear-gradient(90deg,rgb(15_90_75/0.08)_0%,rgb(45_180_150/0.18)_50%,rgb(15_90_75/0.08)_100%)] bg-[length:200%_100%] ${className}`} />;
 }
 
 export function CardSkeleton() {
   return (
-    <div className="glass flex flex-col gap-4 p-5" aria-busy="true">
+    <div className="flex flex-col gap-4 rounded-xl border border-pine/[0.12] bg-gradient-to-br from-white/90 via-[#f3faf7]/90 to-[#e6f4ee]/90 p-5 shadow-[0_1px_2px_rgb(8_46_39/0.04),0_8px_24px_-12px_rgb(8_46_39/0.12)]" aria-busy="true">
       <div className="flex items-start gap-4">
         <Skeleton className="h-12 w-12 rounded-xl" />
         <div className="flex-1 space-y-2">
@@ -15,7 +15,7 @@ export function CardSkeleton() {
       </div>
       <Skeleton className="h-3 w-full" />
       <Skeleton className="h-3 w-4/5" />
-      <div className="flex gap-2 border-t border-white/40 pt-4">
+      <div className="flex gap-2 border-t border-pine/10 pt-4">
         <Skeleton className="h-9 w-28 rounded-lg" />
         <Skeleton className="h-9 w-20 rounded-lg" />
       </div>
