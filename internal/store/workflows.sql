@@ -75,3 +75,61 @@ SELECT count(*) FROM preferences WHERE env_id = @env_id::uuid AND subscriber_id 
 SELECT subscriber_id FROM preferences
 WHERE env_id = @env_id::uuid AND category = @category::text AND channel = 'push' AND NOT enabled
   AND subscriber_id = ANY(@subscriber_ids::uuid[]);
+
+-- Quiet hours and held sends (migration 00020).
+
+-- name: SetQuietHours :exec
+-- Both NULL clears them. A NULL timezone keeps the subscriber's.
+UPDATE subscribers SET quiet_start = sqlc.narg('quiet_start')::smallint, quiet_end = sqlc.narg('quiet_end')::smallint,
+    timezone = COALESCE(sqlc.narg('timezone')::text, timezone), updated_at = now()
+WHERE env_id = @env_id::uuid AND id = @id::uuid;
+
+-- name: InsertHeldSends :exec
+-- A batch's held subscribers, one row per due minute, in one statement. rows is a JSON
+-- array of {"id", "due_at", "subscriber_ids"}. A redelivered batch adds to the rows it
+-- wrote before, so a subscriber who became quiet between attempts is not dropped; the
+-- union stays within the batch's 1,000. A row is released only after its due minute, and
+-- a retry holds only until a later one, so no released row is added to.
+INSERT INTO held_sends (id, env_id, notification_id, notification_created_at, seq, due_at, subscriber_ids)
+SELECT r.id, @env_id::uuid, @notification_id::uuid, @notification_created_at::timestamptz, @seq::integer, r.due_at,
+       ARRAY(SELECT jsonb_array_elements_text(r.subscriber_ids)::uuid)
+FROM jsonb_to_recordset(@rows::jsonb) AS r(id uuid, due_at timestamptz, subscriber_ids jsonb)
+ON CONFLICT (env_id, notification_id, seq, due_at) DO UPDATE SET subscriber_ids =
+    ARRAY(SELECT DISTINCT unnest(held_sends.subscriber_ids || EXCLUDED.subscriber_ids));
+
+-- name: ReleaseDueHeldSends :many
+-- Claims an environment's due rows for the scheduler: never released, or released more
+-- than stale_seconds ago and still here (the job was lost). Served by held_sends_due.
+UPDATE held_sends SET released_at = now()
+WHERE id IN (
+    SELECT id FROM held_sends
+    WHERE env_id = @env_id::uuid AND due_at <= now()
+      AND (released_at IS NULL OR released_at < now() - make_interval(secs => @stale_seconds::double precision))
+    ORDER BY due_at LIMIT @max_rows::integer
+    FOR UPDATE SKIP LOCKED)
+RETURNING id, notification_id, notification_created_at, seq;
+
+-- name: GetHeldSend :one
+SELECT notification_id, subscriber_ids FROM held_sends WHERE env_id = @env_id::uuid AND id = @id::uuid;
+
+-- name: DeleteHeldSend :exec
+DELETE FROM held_sends WHERE env_id = @env_id::uuid AND id = @id::uuid;
+
+-- name: CountHeld :one
+-- Subscribers of a notification still waiting for their quiet hours to end.
+SELECT COALESCE(sum(cardinality(subscriber_ids)), 0)::bigint FROM held_sends
+WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid;
+
+-- name: ListSubscribersByIDs :many
+-- A held batch's subscribers (at most 1,000).
+SELECT id, locale FROM subscribers WHERE env_id = @env_id::uuid AND id = ANY(@ids::uuid[]);
+
+-- name: UnreleaseHeldSend :exec
+-- Gives back a claim whose job could not be queued, so the next sweep retries it.
+UPDATE held_sends SET released_at = NULL WHERE env_id = @env_id::uuid AND id = @id::uuid;
+
+-- name: DeleteAbandonedHeldSends :one
+-- Rows two days past due that are still here could never be sent (their batch fails
+-- permanently): dropped by maintenance, so the sweeper stops re-queueing them.
+WITH gone AS (DELETE FROM held_sends WHERE env_id = @env_id::uuid AND due_at < now() - interval '2 days' RETURNING 1)
+SELECT count(*) FROM gone;

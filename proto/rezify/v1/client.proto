@@ -77,6 +77,8 @@ message ClientServiceDeactivateDeviceResponse {}
 
 message ClientServiceSetPreferencesRequest {
   repeated Preference preferences = 1;
+  QuietHours quiet_hours = 2;
+  bool clear_quiet_hours = 3;
 }
 
 message ClientServiceSetPreferencesResponse {}
@@ -85,4 +87,5 @@ message ClientServiceGetPreferencesRequest {}
 
 message ClientServiceGetPreferencesResponse {
   repeated Preference preferences = 1;
+  QuietHours quiet_hours = 2;
 }

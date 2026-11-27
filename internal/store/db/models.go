@@ -85,6 +85,18 @@ type Environment struct {
 	IdvRequired   bool
 }
 
+type HeldSend struct {
+	ID                    uuid.UUID
+	EnvID                 uuid.UUID
+	NotificationID        uuid.UUID
+	NotificationCreatedAt time.Time
+	Seq                   int32
+	DueAt                 time.Time
+	SubscriberIds         []uuid.UUID
+	ReleasedAt            *time.Time
+	CreatedAt             time.Time
+}
+
 type IdvSecret struct {
 	ID         uuid.UUID
 	EnvID      uuid.UUID
@@ -218,6 +230,8 @@ type Subscriber struct {
 	Attributes json.RawMessage
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	QuietStart *int16
+	QuietEnd   *int16
 }
 
 type Template struct {

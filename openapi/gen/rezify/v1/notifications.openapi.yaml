@@ -155,7 +155,12 @@ components:
           type: string
           title: skipped
           format: int64
-          description: 'not sent on purpose: the subscriber opted out of the category'
+          description: 'not sent on purpose: opted out, or at the frequency cap'
+        held:
+          type: string
+          title: held
+          format: int64
+          description: subscribers (not phones) waiting for their quiet hours to end
       title: DeliveryCounts
       additionalProperties: false
     rezify.v1.GetNotificationRequest:

@@ -76,6 +76,8 @@ type BatchJob struct {
 	List           bool      `json:"list,omitempty"`
 	After          uuid.UUID `json:"after"`
 	Through        uuid.UUID `json:"through"`
+	// Held, when set, names a held_sends row: subscribers whose quiet hours have ended.
+	Held uuid.UUID `json:"held,omitempty"`
 }
 
 // Outboxed is the job an outbox row stands for: a plan job, or a list's single batch.
@@ -119,12 +121,21 @@ func EnqueueBatch(ctx context.Context, q queue.Driver, j BatchJob, lane queue.La
 	}
 	_, err = q.Enqueue(ctx, queue.Message{
 		Queue: QueueBatch, Lane: lane, Kind: KindBatch, Payload: payload,
-		UniqueKey: "batch:" + j.NotificationID.String() + ":" + strconv.Itoa(j.Seq),
+		UniqueKey: batchKey(j),
 	})
 	if errors.Is(err, queue.ErrDuplicate) {
 		return nil
 	}
 	return err
+}
+
+// batchKey keeps a batch unique while pending; a held batch is its own job, which may
+// share its original batch's seq.
+func batchKey(j BatchJob) string {
+	if j.Held != uuid.Nil {
+		return "held:" + j.Held.String()
+	}
+	return "batch:" + j.NotificationID.String() + ":" + strconv.Itoa(j.Seq)
 }
 
 // DecodeBatch reads a batch job's payload.
@@ -134,7 +145,7 @@ func DecodeBatch(payload []byte) (BatchJob, error) {
 		return BatchJob{}, err
 	}
 	if j.NotificationID == uuid.Nil || j.EnvID == uuid.Nil || j.CreatedAt.IsZero() || j.Seq < 0 ||
-		!j.List && j.Through == uuid.Nil {
+		!j.List && j.Held == uuid.Nil && j.Through == uuid.Nil {
 		return BatchJob{}, errors.New("pipeline: incomplete batch job")
 	}
 	return j, nil

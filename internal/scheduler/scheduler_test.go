@@ -392,3 +392,102 @@ func TestSweepStalled(t *testing.T) {
 		t.Fatalf("a held notification is %s; giving up must wait for its lease", s)
 	}
 }
+
+// holdOne writes a held_sends row due at due, as the batch worker does.
+func holdOne(t *testing.T, st *store.Store, env uuid.UUID, due time.Time) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	id, nid := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	rows := []byte(`[{"id":"` + id.String() + `","due_at":"` + due.UTC().Format(time.RFC3339) + `","subscriber_ids":["` + uuid.NewString() + `"]}]`)
+	if err := st.InEnv(ctx, env, func(q *db.Queries) error {
+		return q.InsertHeldSends(ctx, db.InsertHeldSendsParams{EnvID: env, NotificationID: nid, NotificationCreatedAt: time.Now().UTC(), Seq: 3, Rows: rows})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func drainHeld(t *testing.T, q queue.Driver) map[uuid.UUID]queue.Lane {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var mu sync.Mutex
+	got := map[uuid.UUID]queue.Lane{}
+	_ = q.Consume(ctx, queue.ConsumeOptions{Queue: pipeline.QueueBatch, Concurrency: 4}, func(_ context.Context, j queue.Job) error {
+		b, err := pipeline.DecodeBatch(j.Payload)
+		if err != nil {
+			t.Error(err)
+		}
+		if b.Seq != 3 {
+			t.Errorf("held batch seq %d; want the original batch's", b.Seq)
+		}
+		mu.Lock()
+		got[b.Held] = j.Lane
+		mu.Unlock()
+		return nil
+	})
+	return got
+}
+
+// Due rows are queued once as bulk held batches; rows not yet due wait; a row claimed
+// long ago and still present (its job was lost) is queued again; a row whose job could
+// not be queued is given back at once.
+func TestSweepHeld(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	due := holdOne(t, st, dev, time.Now().Add(-time.Minute))
+	later := holdOne(t, st, dev, time.Now().Add(time.Hour))
+	q := memqueue.New()
+	o := Options{Store: st, Queue: q, Log: quiet}
+	if n, err := SweepHeld(ctx, o); err != nil || n != 1 {
+		t.Fatalf("first sweep queued %d, %v; want 1", n, err)
+	}
+	got := drainHeld(t, q)
+	if got[due] != queue.LaneBulk || len(got) != 1 {
+		t.Fatalf("queued %v; want %v on the bulk lane, not %v", got, due, later)
+	}
+	if n, _ := SweepHeld(ctx, o); n != 0 {
+		t.Fatalf("a claimed row was queued again at once (%d)", n)
+	}
+	o.HeldStale = time.Millisecond
+	time.Sleep(5 * time.Millisecond)
+	if n, _ := SweepHeld(ctx, o); n != 1 {
+		t.Fatalf("a stale claim was not queued again (%d)", n)
+	}
+
+	down := holdOne(t, st, dev, time.Now().Add(-time.Minute))
+	o.HeldStale = 0
+	o.Queue = downQueue{}
+	if _, err := SweepHeld(ctx, o); err == nil {
+		t.Fatal("no error while the queue is down")
+	}
+	o.Queue = memqueue.New()
+	if n, _ := SweepHeld(ctx, o); n < 1 || drainHeld(t, o.Queue)[down] != queue.LaneBulk {
+		t.Fatal("a row whose job failed to queue waited for the stale timeout")
+	}
+}
+
+// Maintenance drops held sends two days past due (they could never be sent) and keeps
+// the rest.
+func TestMaintainDropsAbandonedHeldSends(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	old := holdOne(t, st, dev, time.Now().Add(-72*time.Hour))
+	recent := holdOne(t, st, dev, time.Now().Add(-time.Hour))
+	if err := Maintain(ctx, Options{Store: st, Queue: memqueue.New(), Log: quiet}); err != nil {
+		t.Fatal(err)
+	}
+	left := map[uuid.UUID]bool{}
+	for _, id := range []uuid.UUID{old, recent} {
+		_ = st.InEnv(ctx, dev, func(q *db.Queries) error {
+			_, err := q.GetHeldSend(ctx, db.GetHeldSendParams{EnvID: dev, ID: id})
+			left[id] = err == nil
+			return nil
+		})
+	}
+	if left[old] || !left[recent] {
+		t.Fatalf("left %v; want only the recent row", left)
+	}
+}

@@ -222,3 +222,23 @@ func TestCapIgnoresPhonesNobodySendsFor(t *testing.T) {
 		t.Fatalf("recorded %v; want one failed / no_provider", c)
 	}
 }
+
+// sqlScan runs one statement in env as the runtime role and scans its single row.
+func sqlScan(t *testing.T, env uuid.UUID, query string, args []any, dest ...any) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, storetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx) //nolint:errcheck // test cleanup
+	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('rezify.env_id', $1, true)", env.String()); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, query, args...).Scan(dest...)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

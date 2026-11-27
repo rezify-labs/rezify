@@ -234,10 +234,12 @@ func (*ClientServiceDeactivateDeviceResponse) Descriptor() ([]byte, []int) {
 }
 
 type ClientServiceSetPreferencesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Preferences   []*Preference          `protobuf:"bytes,1,rep,name=preferences,proto3" json:"preferences,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Preferences     []*Preference          `protobuf:"bytes,1,rep,name=preferences,proto3" json:"preferences,omitempty"`
+	QuietHours      *QuietHours            `protobuf:"bytes,2,opt,name=quiet_hours,json=quietHours,proto3" json:"quiet_hours,omitempty"`
+	ClearQuietHours bool                   `protobuf:"varint,3,opt,name=clear_quiet_hours,json=clearQuietHours,proto3" json:"clear_quiet_hours,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ClientServiceSetPreferencesRequest) Reset() {
@@ -275,6 +277,20 @@ func (x *ClientServiceSetPreferencesRequest) GetPreferences() []*Preference {
 		return x.Preferences
 	}
 	return nil
+}
+
+func (x *ClientServiceSetPreferencesRequest) GetQuietHours() *QuietHours {
+	if x != nil {
+		return x.QuietHours
+	}
+	return nil
+}
+
+func (x *ClientServiceSetPreferencesRequest) GetClearQuietHours() bool {
+	if x != nil {
+		return x.ClearQuietHours
+	}
+	return false
 }
 
 type ClientServiceSetPreferencesResponse struct {
@@ -352,6 +368,7 @@ func (*ClientServiceGetPreferencesRequest) Descriptor() ([]byte, []int) {
 type ClientServiceGetPreferencesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Preferences   []*Preference          `protobuf:"bytes,1,rep,name=preferences,proto3" json:"preferences,omitempty"`
+	QuietHours    *QuietHours            `protobuf:"bytes,2,opt,name=quiet_hours,json=quietHours,proto3" json:"quiet_hours,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -393,6 +410,13 @@ func (x *ClientServiceGetPreferencesResponse) GetPreferences() []*Preference {
 	return nil
 }
 
+func (x *ClientServiceGetPreferencesResponse) GetQuietHours() *QuietHours {
+	if x != nil {
+		return x.QuietHours
+	}
+	return nil
+}
+
 var File_rezify_v1_client_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_client_proto_rawDesc = "" +
@@ -410,13 +434,18 @@ const file_rezify_v1_client_proto_rawDesc = "" +
 	"$ClientServiceDeactivateDeviceRequest\x12/\n" +
 	"\bprovider\x18\x01 \x01(\x0e2\x13.rezify.v1.ProviderR\bprovider\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\"'\n" +
-	"%ClientServiceDeactivateDeviceResponse\"]\n" +
+	"%ClientServiceDeactivateDeviceResponse\"\xc1\x01\n" +
 	"\"ClientServiceSetPreferencesRequest\x127\n" +
-	"\vpreferences\x18\x01 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences\"%\n" +
+	"\vpreferences\x18\x01 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences\x126\n" +
+	"\vquiet_hours\x18\x02 \x01(\v2\x15.rezify.v1.QuietHoursR\n" +
+	"quietHours\x12*\n" +
+	"\x11clear_quiet_hours\x18\x03 \x01(\bR\x0fclearQuietHours\"%\n" +
 	"#ClientServiceSetPreferencesResponse\"$\n" +
-	"\"ClientServiceGetPreferencesRequest\"^\n" +
+	"\"ClientServiceGetPreferencesRequest\"\x96\x01\n" +
 	"#ClientServiceGetPreferencesResponse\x127\n" +
-	"\vpreferences\x18\x01 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences2\xe9\x04\n" +
+	"\vpreferences\x18\x01 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences\x126\n" +
+	"\vquiet_hours\x18\x02 \x01(\v2\x15.rezify.v1.QuietHoursR\n" +
+	"quietHours2\xe9\x04\n" +
 	"\rClientService\x12\x8e\x01\n" +
 	"\x0eRegisterDevice\x12-.rezify.v1.ClientServiceRegisterDeviceRequest\x1a..rezify.v1.ClientServiceRegisterDeviceResponse\"\x1d\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/client/devices\x12\x9f\x01\n" +
 	"\x10DeactivateDevice\x12/.rezify.v1.ClientServiceDeactivateDeviceRequest\x1a0.rezify.v1.ClientServiceDeactivateDeviceResponse\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/client/devices:deactivate\x12\x92\x01\n" +
@@ -448,26 +477,29 @@ var file_rezify_v1_client_proto_goTypes = []any{
 	(Platform)(0),      // 8: rezify.v1.Platform
 	(Provider)(0),      // 9: rezify.v1.Provider
 	(*Preference)(nil), // 10: rezify.v1.Preference
+	(*QuietHours)(nil), // 11: rezify.v1.QuietHours
 }
 var file_rezify_v1_client_proto_depIdxs = []int32{
 	8,  // 0: rezify.v1.ClientServiceRegisterDeviceRequest.platform:type_name -> rezify.v1.Platform
 	9,  // 1: rezify.v1.ClientServiceRegisterDeviceRequest.provider:type_name -> rezify.v1.Provider
 	9,  // 2: rezify.v1.ClientServiceDeactivateDeviceRequest.provider:type_name -> rezify.v1.Provider
 	10, // 3: rezify.v1.ClientServiceSetPreferencesRequest.preferences:type_name -> rezify.v1.Preference
-	10, // 4: rezify.v1.ClientServiceGetPreferencesResponse.preferences:type_name -> rezify.v1.Preference
-	0,  // 5: rezify.v1.ClientService.RegisterDevice:input_type -> rezify.v1.ClientServiceRegisterDeviceRequest
-	2,  // 6: rezify.v1.ClientService.DeactivateDevice:input_type -> rezify.v1.ClientServiceDeactivateDeviceRequest
-	4,  // 7: rezify.v1.ClientService.SetPreferences:input_type -> rezify.v1.ClientServiceSetPreferencesRequest
-	6,  // 8: rezify.v1.ClientService.GetPreferences:input_type -> rezify.v1.ClientServiceGetPreferencesRequest
-	1,  // 9: rezify.v1.ClientService.RegisterDevice:output_type -> rezify.v1.ClientServiceRegisterDeviceResponse
-	3,  // 10: rezify.v1.ClientService.DeactivateDevice:output_type -> rezify.v1.ClientServiceDeactivateDeviceResponse
-	5,  // 11: rezify.v1.ClientService.SetPreferences:output_type -> rezify.v1.ClientServiceSetPreferencesResponse
-	7,  // 12: rezify.v1.ClientService.GetPreferences:output_type -> rezify.v1.ClientServiceGetPreferencesResponse
-	9,  // [9:13] is the sub-list for method output_type
-	5,  // [5:9] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	11, // 4: rezify.v1.ClientServiceSetPreferencesRequest.quiet_hours:type_name -> rezify.v1.QuietHours
+	10, // 5: rezify.v1.ClientServiceGetPreferencesResponse.preferences:type_name -> rezify.v1.Preference
+	11, // 6: rezify.v1.ClientServiceGetPreferencesResponse.quiet_hours:type_name -> rezify.v1.QuietHours
+	0,  // 7: rezify.v1.ClientService.RegisterDevice:input_type -> rezify.v1.ClientServiceRegisterDeviceRequest
+	2,  // 8: rezify.v1.ClientService.DeactivateDevice:input_type -> rezify.v1.ClientServiceDeactivateDeviceRequest
+	4,  // 9: rezify.v1.ClientService.SetPreferences:input_type -> rezify.v1.ClientServiceSetPreferencesRequest
+	6,  // 10: rezify.v1.ClientService.GetPreferences:input_type -> rezify.v1.ClientServiceGetPreferencesRequest
+	1,  // 11: rezify.v1.ClientService.RegisterDevice:output_type -> rezify.v1.ClientServiceRegisterDeviceResponse
+	3,  // 12: rezify.v1.ClientService.DeactivateDevice:output_type -> rezify.v1.ClientServiceDeactivateDeviceResponse
+	5,  // 13: rezify.v1.ClientService.SetPreferences:output_type -> rezify.v1.ClientServiceSetPreferencesResponse
+	7,  // 14: rezify.v1.ClientService.GetPreferences:output_type -> rezify.v1.ClientServiceGetPreferencesResponse
+	11, // [11:15] is the sub-list for method output_type
+	7,  // [7:11] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_client_proto_init() }

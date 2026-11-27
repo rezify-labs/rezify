@@ -107,6 +107,12 @@ func batchJob(t *testing.T, b pipeline.BatchJob) queue.Job {
 
 func deliveries(t *testing.T, q queue.Driver) map[string][]pipeline.DeliveryJob {
 	t.Helper()
+	return deliveriesIn(t, q, queue.LaneTransactional)
+}
+
+// deliveriesIn reads the queued delivery jobs, each of which must be in lane.
+func deliveriesIn(t *testing.T, q queue.Driver, lane queue.Lane) map[string][]pipeline.DeliveryJob {
+	t.Helper()
 	out := map[string][]pipeline.DeliveryJob{}
 	var mu sync.Mutex
 	for _, prov := range pipeline.Providers {
@@ -116,7 +122,7 @@ func deliveries(t *testing.T, q queue.Driver) map[string][]pipeline.DeliveryJob 
 			if err != nil {
 				t.Error(err)
 			}
-			if j.Lane != queue.LaneTransactional {
+			if j.Lane != lane {
 				t.Errorf("delivery job in lane %s, want the notification's", j.Lane)
 			}
 			mu.Lock()

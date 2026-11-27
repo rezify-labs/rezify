@@ -54,7 +54,15 @@ func (e *env) counts(ctx context.Context, id uuid.UUID) (map[string]int64, error
 		}
 		out[s] = n
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var held int64
+	if err := e.super.QueryRow(ctx, `SELECT COALESCE(sum(cardinality(subscriber_ids)), 0) FROM held_sends WHERE env_id = $1 AND notification_id = $2`, e.envID, id).Scan(&held); err != nil {
+		return nil, err
+	}
+	out["held"] = held
+	return out, nil
 }
 
 func (e *env) check(ok bool, format string, a ...any) error {
@@ -72,6 +80,10 @@ func (e *env) check(ok bool, format string, a ...any) error {
 // broadcast sends one notification to every phone and waits until each has a final
 // outcome: every phone must be sent to exactly once.
 func (e *env) broadcast(ctx context.Context) error {
+	quiet, err := e.setQuiet(ctx)
+	if err != nil {
+		return err
+	}
 	id, sent, err := e.sendAll(ctx)
 	if err != nil {
 		return err
@@ -94,6 +106,20 @@ func (e *env) broadcast(ctx context.Context) error {
 	if e.o.capped {
 		return e.cappedAgain(ctx, final)
 	}
+	if e.o.quiet > 0 {
+		var maxHeld int64
+		if err := e.super.QueryRow(ctx, `SELECT count(*) FROM held_sends WHERE env_id = $1`, e.envID).Scan(&maxHeld); err != nil {
+			return err
+		}
+		fmt.Fprintf(e.report, "Quiet hours: %d subscribers in a window ending at %s were held and released.\n\n", quiet, e.quietEnd.Format("15:04 UTC"))
+		return errors.Join(
+			e.check(final["sent"] == int64(e.o.phones), "sent %d of %d phones, the held ones included", final["sent"], e.o.phones),
+			e.check(distinct == int64(e.o.phones), "%d distinct devices sent to", distinct),
+			e.check(e.fakes.Accepted() == int64(e.o.phones), "the fakes accepted %d: none lost or sent twice", e.fakes.Accepted()),
+			e.check(maxHeld == 0, "no held send left (%d rows)", maxHeld),
+			e.check(!last.Before(e.quietEnd), "the last delivery (%s) came after the quiet hours ended", last.UTC().Format("15:04:05")),
+		)
+	}
 	var opted int64
 	if e.o.optedOut > 0 {
 		if err := e.super.QueryRow(ctx, `SELECT count(*) FROM preferences WHERE env_id = $1 AND NOT enabled`, e.envID).Scan(&opted); err != nil {
@@ -112,6 +138,22 @@ func (e *env) broadcast(ctx context.Context) error {
 		e.check(final["failed"] == 0 && final["invalid"] == 0, "nothing failed or invalid (%d, %d)", final["failed"], final["invalid"]),
 		e.check(e.fakes.Accepted() == int64(e.o.phones), "the fakes accepted %d: no message lost or sent twice", e.fakes.Accepted()),
 	)
+}
+
+// setQuiet gives a share of subscribers quiet hours (UTC) that began 10 minutes ago and
+// end two to three minutes from now, so their sends are held and then released.
+func (e *env) setQuiet(ctx context.Context) (int64, error) {
+	if e.o.quiet <= 0 {
+		return 0, nil
+	}
+	now := time.Now().UTC()
+	m := now.Hour()*60 + now.Minute()
+	start, end := (m-10+1440)%1440, (m+3)%1440
+	e.quietEnd = now.Truncate(time.Minute).Add(3 * time.Minute)
+	tag, err := e.super.Exec(ctx, `
+		UPDATE subscribers SET timezone = 'UTC', quiet_start = $2, quiet_end = $3
+		WHERE env_id = $1 AND substr(external_id, 6)::bigint % 1000 < $4`, e.envID, start, end, int(e.o.quiet*1000))
+	return tag.RowsAffected(), err
 }
 
 func (e *env) workflowBody() string {
@@ -226,7 +268,7 @@ func (e *env) waitFinal(ctx context.Context, id uuid.UUID, want int64) (map[stri
 		if done >= want {
 			return c, nil
 		}
-		if done != last {
+		if done != last || c["held"] > 0 { // held sends wait on purpose
 			last, moved = done, time.Now()
 			fmt.Fprintf(os.Stderr, "[%s] %d of %d\n", time.Since(e.started).Round(time.Second), done, want)
 		}

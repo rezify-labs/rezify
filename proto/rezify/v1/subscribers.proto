@@ -167,10 +167,26 @@ message Preference {
   bool enabled = 3;
 }
 
+// Quiet hours: bulk notifications wait until the window ends in the subscriber's
+// timezone. Transactional and critical notifications are never held.
+message QuietHours {
+  // Minutes after local midnight, 0 to 1439. A start after the end crosses midnight:
+  // 1320 to 420 is 22:00 to 07:00. Start and end must differ.
+  int32 start_minute = 1;
+  int32 end_minute = 2;
+  // IANA name such as "Asia/Dhaka". Also sets the subscriber's timezone. Empty keeps the
+  // subscriber's, which must then be set.
+  string timezone = 3;
+}
+
 message SetPreferencesRequest {
   string environment_id = 1;
   string external_id = 2;
+  // Up to 50. May be empty when the call sets or clears quiet hours.
   repeated Preference preferences = 3;
+  QuietHours quiet_hours = 4;
+  // Removes the subscriber's quiet hours. Not with quiet_hours.
+  bool clear_quiet_hours = 5;
 }
 
 message SetPreferencesResponse {}
@@ -183,4 +199,6 @@ message GetPreferencesRequest {
 message GetPreferencesResponse {
   // Only the categories that were set; any other category is enabled.
   repeated Preference preferences = 1;
+  // Unset when the subscriber has none.
+  QuietHours quiet_hours = 2;
 }
