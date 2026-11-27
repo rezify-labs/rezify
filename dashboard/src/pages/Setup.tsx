@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { ApiError, deleteCredential, listCredentials, setCredential, testSend, type Credential, type TestResult } from "../api";
 import { t, type Key } from "../i18n";
 import { useWorkspace } from "../workspace";
@@ -42,6 +42,7 @@ export default function Setup() {
 
 function ProviderCard({ env, provider, credential }: { env: string; provider: (typeof providers)[number]; credential?: Credential }) {
   const [open, setOpen] = useState<"upload" | "test" | null>(null);
+  const stroke = `edge-${useId().replace(/:/g, "")}`;
   const queries = useQueryClient();
   const remove = useMutation({
     mutationFn: () => deleteCredential(env, provider.id),
@@ -53,6 +54,20 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
         credential ? "ring-1 ring-pine/30" : ""
       }`}
     >
+      {/* on hover a border draws itself clockwise from the top-left corner */}
+      <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
+        <defs>
+          <linearGradient id={stroke} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#0f5a4b" />
+            <stop offset="60%" stopColor="#2db496" />
+            <stop offset="100%" stopColor="#ff6a3d" />
+          </linearGradient>
+        </defs>
+        <rect
+          width="100%" height="100%" rx="16" fill="none" stroke={`url(#${stroke})`} strokeWidth="4" pathLength={100}
+          className="[stroke-dasharray:100] [stroke-dashoffset:100] transition-[stroke-dashoffset] duration-700 ease-out group-hover:[stroke-dashoffset:0] motion-reduce:transition-none"
+        />
+      </svg>
       {/* soft glow of the provider's color behind the glass */}
       <div aria-hidden="true" className={`pointer-events-none absolute -right-10 -top-12 -z-10 h-36 w-36 rounded-full bg-gradient-to-br opacity-20 blur-3xl transition-opacity duration-300 group-hover:opacity-35 ${provider.tint}`} />
       <div aria-hidden="true" className="pointer-events-none absolute -bottom-16 -left-10 -z-10 h-32 w-32 rounded-full bg-pine/15 blur-3xl" />
