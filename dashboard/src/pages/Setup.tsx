@@ -49,7 +49,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
   });
   return (
     <section
-      className={`group relative isolate flex flex-col overflow-hidden rounded-2xl border border-white/50 bg-gradient-to-br from-white/35 via-white/15 to-white/5 p-5 shadow-[0_8px_32px_-8px_rgb(8_46_39/0.25),inset_0_1px_0_rgb(255_255_255/0.7),inset_0_0_0_1px_rgb(255_255_255/0.15)] backdrop-blur-xl backdrop-saturate-150 transition duration-300 hover:-translate-y-1 hover:bg-white/30 hover:shadow-[0_20px_50px_-12px_rgb(8_46_39/0.35),inset_0_1px_0_rgb(255_255_255/0.8)] ${
+      className={`group relative isolate flex flex-col overflow-hidden rounded-2xl border border-white/50 bg-gradient-to-br from-white/65 via-white/45 to-white/30 p-5 shadow-[0_8px_32px_-8px_rgb(8_46_39/0.25),inset_0_1px_0_rgb(255_255_255/0.7),inset_0_0_0_1px_rgb(255_255_255/0.15)] backdrop-blur-xl backdrop-saturate-150 transition duration-300 hover:-translate-y-1 hover:bg-white/60 hover:shadow-[0_20px_50px_-12px_rgb(8_46_39/0.35),inset_0_1px_0_rgb(255_255_255/0.8)] ${
         credential ? "ring-1 ring-pine/30" : ""
       }`}
     >
@@ -68,21 +68,21 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
                 <span className="h-1.5 w-1.5 rounded-full bg-pine" /> {t("setup.connected")}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-ink/5 px-2.5 py-0.5 text-xs font-semibold text-ink/70">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-bold text-ink/85">
                 <span className="h-1.5 w-1.5 rounded-full bg-ink/30" /> {t("setup.notConnected")}
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-xs font-semibold uppercase tracking-wider text-ink/60">{provider.platform}</p>
+          <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-pine">{provider.platform}</p>
         </div>
       </div>
       {credential ? (
-        <p className="mt-4 truncate rounded-lg border border-white/40 bg-white/25 px-3 py-2 font-mono text-xs text-ink/90" title={credential.fingerprint}>
+        <p className="mt-4 truncate rounded-lg border border-white/40 bg-white/50 px-3 py-2 font-mono text-xs font-semibold text-ink" title={credential.fingerprint}>
           {credential.fingerprint}
-          {credential.updatedAt && <span className="ml-2 font-sans text-ink/60">· {new Date(credential.updatedAt).toLocaleDateString()}</span>}
+          {credential.updatedAt && <span className="ml-2 font-sans text-ink/80">· {new Date(credential.updatedAt).toLocaleDateString()}</span>}
         </p>
       ) : (
-        <p className="mt-4 text-sm leading-relaxed text-ink/90">{t(provider.hint)}</p>
+        <p className="mt-4 text-sm font-medium leading-relaxed text-ink">{t(provider.hint)}</p>
       )}
       <div className="mt-4 flex flex-wrap gap-2 border-t border-white/40 pt-4 text-sm font-semibold">
         {credential && (
