@@ -84,6 +84,13 @@ func (e *env) broadcast(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var hooks *hookReceiver
+	if e.o.webhooks {
+		if hooks, err = e.startHooks(ctx); err != nil {
+			return err
+		}
+		defer hooks.close()
+	}
 	id, sent, err := e.sendAll(ctx)
 	if err != nil {
 		return err
@@ -105,6 +112,9 @@ func (e *env) broadcast(ctx context.Context) error {
 	}
 	if e.o.capped {
 		return e.cappedAgain(ctx, final)
+	}
+	if hooks != nil {
+		return e.checkHooks(ctx, hooks, id, last)
 	}
 	if e.o.quiet > 0 {
 		var maxHeld int64

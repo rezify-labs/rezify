@@ -1,6 +1,6 @@
 # Event webhooks
 
-Rezify can POST events about your notifications to your own HTTPS endpoints. This page covers registering endpoints and checking signatures. Sending events (`notification.accepted`, `delivery.sent`, `delivery.failed`, `device.invalidated`) arrives in Phase 2.2b.
+Rezify can POST events about your notifications to your own HTTPS endpoints. This page covers registering endpoints, what you receive, and how to check it.
 
 ## Registering an endpoint
 
@@ -20,6 +20,45 @@ The response contains `secret` (`rzf_whsec_…`). **This is the only time the se
 - **List, view and change:** `GET …/webhooks` lists endpoints and `GET …/webhooks/{id}` shows one. `PUT …/webhooks/{id}` replaces the URL, events and description, and changes `enabled` only if you include it. `DELETE …/webhooks/{id}` removes the endpoint.
 - **Limits:** at most 20 endpoints per environment.
 - **URL rules:** the URL must use `https`, and must not point to a private, loopback, link-local or cloud-metadata address. Rezify checks this when you save the endpoint, and again on every request.
+
+## What you receive
+
+Every request is a POST with a JSON body:
+
+```json
+{
+  "id": "evt_0193…",
+  "type": "delivery.sent",
+  "createdAt": "2026-11-28T10:15:02.511Z",
+  "data": {
+    "notificationId": "0193…",
+    "provider": "fcm",
+    "deliveries": [
+      {"deviceId": "0192…", "subscriberId": "u-123", "providerMessageId": "projects/…/messages/…"}
+    ]
+  }
+}
+```
+
+| Event | When | `data` |
+|---|---|---|
+| `notification.accepted` | A notification is accepted | `notificationId`, `lane`, `workflow` |
+| `delivery.sent` | A provider accepted messages | `notificationId`, `provider`, `deliveries` with `deviceId`, `subscriberId`, `providerMessageId` |
+| `delivery.failed` | A send to a device failed for good. For `invalid`, the token is gone; Rezify may still reach the phone through another of its push identities | `notificationId`, `provider`, `deliveries` with `deviceId`, `subscriberId`, `status` (`failed` or `invalid`) and `errorClass` |
+| `device.invalidated` | A provider said a token is gone, and Rezify deactivated the device | `provider`, `devices` with `deviceId` and `subscriberId` |
+
+- **Batching:** one delivery event covers up to 500 devices. A broadcast to a million phones sends you about 2,000 `delivery.sent` events, not a million.
+- **Subscriber ids:** `subscriberId` is your own id for the subscriber. It is missing for a device without one.
+- **Not events:** devices skipped on purpose (preferences, frequency caps) are not reported.
+- **Order and duplicates:** events arrive at least once, in no particular order.
+
+## Answering, retries and disabling
+
+- **Success:** answer with any 2xx within 10 seconds. Rezify reads at most 64 KB of your answer.
+- **Retries:** anything else, including a timeout, is retried after 30 seconds, then 1, 2, 4 and up to 60 minutes between tries. Each delay varies by ±20%. After 24 hours the event is dropped.
+- **Disabling:** an endpoint that keeps failing for 3 days, with no success in between, is disabled (`enabled: false`, `disabledReason: "failing"`) and recorded in the audit log. A quiet spell of more than a day without any events restarts the 3 days. Fix the endpoint, then send `PUT …/webhooks/{id}` with `"enabled": true`. Events from while it was disabled are not sent, apart from retries that were already scheduled.
+- **Concurrency:** Rezify sends at most 8 requests at once to one endpoint (per worker process), so a slow endpoint delays only its own events.
+- **Redirects:** Rezify does not follow redirects. A 3xx counts as a failure.
 
 ## Checking a request
 

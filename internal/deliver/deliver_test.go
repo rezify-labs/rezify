@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/rezify-labs/rezify/internal/credentials"
 	"github.com/rezify-labs/rezify/internal/pipeline"
@@ -38,6 +39,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 	"github.com/rezify-labs/rezify/internal/store/storetest"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 	batchworker "github.com/rezify-labs/rezify/internal/worker"
 	"github.com/rezify-labs/rezify/test/fakeproviders"
 )
@@ -944,5 +946,55 @@ func TestDeferredDevicesKeepTheirAttempt(t *testing.T) {
 	}
 	if j2.Attempt != 4 {
 		t.Fatalf("past the deferral bound: attempt %d, want 4", j2.Attempt)
+	}
+}
+
+// Record writes the job's webhook events with its outcomes, in one transaction.
+func TestRecordEmitsWebhookEvents(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	keys, err := secrets.ParseKeyRing("1:" + secrets.GenerateKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := webhooks.New(st, keys).Create(ctx, dev, "https://hooks.example.com/a", webhooks.Events, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	outs := []Outcome{
+		{Device: pipeline.DeliveryDevice{ID: uuid.New()}, Status: "sent", Message: "m1"},
+		{Device: pipeline.DeliveryDevice{ID: uuid.New()}, Status: "invalid"},
+	}
+	if err := Record(ctx, st, dev, uuid.New(), 0, "fcm", 1, outs); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, storetest.URL(t)) // webhook_events forces RLS, even for its owner
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx) //nolint:errcheck // test cleanup
+	var types []string
+	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('rezify.env_id', $1, true)", dev.String()); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT type FROM webhook_events ORDER BY type`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				return err
+			}
+			types = append(types, s)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(types, ",") != "delivery.failed,delivery.sent,device.invalidated" {
+		t.Fatalf("events %v", types)
 	}
 }

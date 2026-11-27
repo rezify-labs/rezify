@@ -159,3 +159,43 @@ func TestWebhooksNeedMasterKeys(t *testing.T) {
 		t.Fatalf("without keys: %d %s", code, raw)
 	}
 }
+
+// Sending a notification writes notification.accepted in the same transaction, when an
+// endpoint wants it; an environment without endpoints gets no event rows.
+func TestSendEmitsNotificationAccepted(t *testing.T) {
+	f := webhookFixture(t)
+	key := f.key(t, f.dev, auth.ScopeWebhooksWrite, auth.ScopeSend)
+	countEvents := func() int64 {
+		ctx := context.Background()
+		conn, err := pgx.Connect(ctx, storetest.URL(t)) // webhook_events forces RLS, even for its owner
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(ctx) //nolint:errcheck // test cleanup
+		var n int64
+		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SELECT set_config('rezify.env_id', $1, true)", f.dev.String()); err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, `SELECT count(*) FROM webhook_events WHERE type = 'notification.accepted'`).Scan(&n)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if code, _, raw := send(t, f, key, okBody); code != http.StatusOK {
+		t.Fatalf("send: %d %s", code, raw)
+	}
+	if n := countEvents(); n != 0 {
+		t.Fatalf("%d events without an endpoint", n)
+	}
+	if code, raw := call(t, http.MethodPost, f.envURL(f.dev, "/webhooks"), key, `{"url":"https://hooks.example.com/a","events":["notification.accepted"]}`); code != http.StatusOK {
+		t.Fatalf("create: %d %s", code, raw)
+	}
+	if code, _, raw := send(t, f, key, okBody); code != http.StatusOK {
+		t.Fatalf("send: %d %s", code, raw)
+	}
+	if n := countEvents(); n != 1 {
+		t.Fatalf("%d accepted events; want 1", n)
+	}
+}

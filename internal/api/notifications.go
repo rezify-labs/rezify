@@ -22,6 +22,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 )
 
 // Limits on a notification (spec 5.1). A variant is what one device receives; providers
@@ -284,7 +285,15 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 			}); err != nil {
 				return err
 			}
-			return q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: env, Lane: lane, NotificationCreatedAt: at, Kind: kind})
+			if err := q.InsertOutbox(ctx, db.InsertOutboxParams{NotificationID: id, EnvID: env, Lane: lane, NotificationCreatedAt: at, Kind: kind}); err != nil {
+				return err
+			}
+			if err := webhooks.EmitNotificationAccepted(ctx, q, env, id, lane, body.Workflow, at); errors.Is(err, webhooks.ErrEventsDropped) {
+				n.log.Error("send: notification.accepted could not be written; the notification is accepted", "err", err)
+			} else if err != nil {
+				return err
+			}
+			return nil
 		})
 	}
 	err = insert()

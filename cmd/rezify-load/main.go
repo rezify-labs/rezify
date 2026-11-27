@@ -60,6 +60,7 @@ type options struct {
 	optedOut float64
 	capped   bool
 	quiet    float64
+	webhooks bool
 }
 
 func main() {
@@ -76,6 +77,7 @@ func main() {
 	flag.StringVar(&o.out, "out", "", "directory for logs and the report (default bin/load-SCENARIO-TIME)")
 	flag.Float64Var(&o.sample, "explain-sample", 0.02, "share of Rezify's queries whose plans are logged (explain)")
 	flag.Float64Var(&o.optedOut, "opted-out", 0, "with -template: share of subscribers (0..1) who opted out of the workflow's category; they must be recorded as skipped")
+	flag.BoolVar(&o.webhooks, "webhooks", false, "register an endpoint for every event; a receiver here verifies each signature and must see every phone in delivery.sent")
 	flag.Float64Var(&o.quiet, "quiet", 0, "share of subscribers (0..1) in quiet hours that end about 3 minutes after the send: they must be held, then sent once")
 	flag.BoolVar(&o.capped, "capped", false, "with -template: the workflow has a frequency cap of 1 a day; a second broadcast must skip every phone")
 	flag.StringVar(&o.template, "template", "", "broadcast through a workflow: payload (rendered once per locale) or subscriber (per subscriber); empty sends inline content")
@@ -266,7 +268,7 @@ func (e *env) tenant(ctx context.Context) error {
 		return err
 	}
 	if e.key, _, err = auth.New(e.st).CreateKey(ctx, auth.CreateKeyRequest{
-		ServiceID: svc, EnvIDs: []uuid.UUID{e.envID}, Scopes: []string{auth.ScopeSend, auth.ScopeSubscribersWrite, auth.ScopeSubscribersRead, auth.ScopeTemplatesWrite}, Actor: "load",
+		ServiceID: svc, EnvIDs: []uuid.UUID{e.envID}, Scopes: []string{auth.ScopeSend, auth.ScopeSubscribersWrite, auth.ScopeSubscribersRead, auth.ScopeTemplatesWrite, auth.ScopeWebhooksWrite}, Actor: "load",
 	}); err != nil {
 		return err
 	}
@@ -361,7 +363,7 @@ func (e *env) spawn(ctx context.Context) error {
 		cmd.Env = append(os.Environ(),
 			"REZIFY_HTTP_ADDR="+addr, "REZIFY_DATABASE_URL="+e.runtime, "REZIFY_QUEUE_DRIVER=redis",
 			"REZIFY_REDIS_URL="+e.redisURL, "REZIFY_MASTER_KEYS="+e.keys, "REZIFY_TEST_PROVIDER_URL="+e.fakeURL,
-			"REZIFY_LOG_LEVEL=warn",
+			"REZIFY_LOG_LEVEL=warn", "REZIFY_WEBHOOK_ALLOW_PRIVATE=true",
 			"REZIFY_RATE_LIMIT_PER_IP=off", "REZIFY_RATE_LIMIT_PER_KEY=off", "REZIFY_RATE_LIMIT_AUTH_FAILURES=off",
 			"REZIFY_RATE_LIMIT_PER_DEVICE=off", "REZIFY_RATE_LIMIT_CLIENT_PER_IP=off", "REZIFY_RATE_LIMIT_CLIENT_PER_ENV=off",
 			"REZIFY_RATE_LIMIT_CLIENT_AUTH_FAILURES=off")

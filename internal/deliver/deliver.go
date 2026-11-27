@@ -32,6 +32,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 )
 
 // Options configures the provider workers. Zero values take the defaults shown.
@@ -592,7 +593,11 @@ func (w *worker) deactivate(ctx context.Context, log *slog.Logger, env, id uuid.
 // by now, so a failure here is logged rather than retried: a retry would only be
 // deduplicated away, and must not send again.
 func (w *worker) record(ctx context.Context, log *slog.Logger, j pipeline.DeliveryJob, outs []Outcome) {
-	if err := Record(context.WithoutCancel(ctx), w.o.Store, j.EnvID, j.NotificationID, j.Seq, j.Provider, j.Attempt+1, outs); err != nil {
+	err := Record(context.WithoutCancel(ctx), w.o.Store, j.EnvID, j.NotificationID, j.Seq, j.Provider, j.Attempt+1, outs)
+	switch {
+	case errors.Is(err, webhooks.ErrEventsDropped):
+		log.Error("deliver: outcomes recorded, but their webhook events could not be written", "count", len(outs), "err", err)
+	case err != nil:
 		log.Error("deliver: could not record outcomes", "count", len(outs), "err", err)
 	}
 }
@@ -603,7 +608,9 @@ func Record(ctx context.Context, st *store.Store, env, notification uuid.UUID, b
 		return nil
 	}
 	p := db.InsertDeliveriesParams{EnvID: env, NotificationID: notification, Batch: int32(batch), Provider: prov} //nolint:gosec // batch numbers stay small
+	events := make([]webhooks.Outcome, 0, len(outs))
 	for _, o := range outs {
+		events = append(events, webhooks.Outcome{DeviceID: o.Device.ID, SubscriberID: o.Device.SubscriberID, Status: o.Status, Class: o.Class, ProviderMessageID: o.Message})
 		p.Ids = append(p.Ids, uuid.Must(uuid.NewV7()))
 		p.SubscriberIds = append(p.SubscriberIds, o.Device.SubscriberID)
 		p.DeviceIds = append(p.DeviceIds, o.Device.ID)
@@ -612,5 +619,22 @@ func Record(ctx context.Context, st *store.Store, env, notification uuid.UUID, b
 		p.ProviderMessageIds = append(p.ProviderMessageIds, o.Message)
 		p.Attempts = append(p.Attempts, int32(attempt)) //nolint:gosec // small
 	}
-	return st.InEnv(ctx, env, func(q *db.Queries) error { return q.InsertDeliveries(ctx, p) })
+	// The job's webhook events are written with its outcomes. If they cannot be, they
+	// are dropped (ErrEventsDropped) and the outcomes still commit.
+	var dropped error
+	err := st.InEnv(ctx, env, func(q *db.Queries) error {
+		if err := q.InsertDeliveries(ctx, p); err != nil {
+			return err
+		}
+		if err := webhooks.EmitDeliveryEvents(ctx, q, env, notification, prov, events); errors.Is(err, webhooks.ErrEventsDropped) {
+			dropped = err
+		} else if err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return dropped
 }

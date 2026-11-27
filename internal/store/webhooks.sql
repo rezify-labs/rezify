@@ -78,3 +78,78 @@ ORDER BY id LIMIT 1000;
 -- Applies only if the row still holds what was read.
 UPDATE webhook_secrets SET sealed = @sealed, key_version = @key_version::integer
 WHERE id = @id::uuid AND sealed = @old_sealed;
+
+-- Events and delivery (migration 00022).
+
+-- name: WantedEventTypes :many
+-- The event types an environment's enabled endpoints want (at most 20 endpoints).
+SELECT DISTINCT unnest(events)::text AS type FROM webhook_endpoints WHERE env_id = @env_id::uuid AND enabled;
+
+-- name: ListExternalIDs :many
+-- A job's subscribers (at most 500), for event data.
+SELECT id, external_id FROM subscribers WHERE env_id = @env_id::uuid AND id = ANY(@ids::uuid[]);
+
+-- name: InsertWebhookEvents :exec
+INSERT INTO webhook_events (id, env_id, type, body, created_at)
+SELECT unnest(@ids::uuid[]), @env_id::uuid, unnest(@types::text[]), unnest(@bodies::text[]), @created_at::timestamptz;
+
+-- name: ClaimUndispatchedEvents :many
+-- The dispatcher's next events, oldest first: never claimed, or claimed more than
+-- @lease_seconds ago and still not queued. Served by webhook_events_unqueued.
+UPDATE webhook_events SET dispatched_at = now()
+WHERE id IN (
+    SELECT id FROM webhook_events
+    WHERE env_id = @env_id::uuid AND NOT queued
+      AND (dispatched_at IS NULL OR dispatched_at < now() - make_interval(secs => @lease_seconds::double precision))
+    ORDER BY created_at LIMIT @max_rows::integer FOR UPDATE SKIP LOCKED)
+RETURNING id, type, created_at;
+
+-- name: MarkEventsQueued :exec
+UPDATE webhook_events SET queued = true WHERE env_id = @env_id::uuid AND id = ANY(@ids::uuid[]);
+
+-- name: SavepointEvents :exec
+-- Event writes run inside a savepoint, so a failure drops the events and keeps the
+-- deliveries the same transaction records.
+SAVEPOINT webhook_events;
+
+-- name: RollbackToSavepointEvents :exec
+ROLLBACK TO SAVEPOINT webhook_events;
+
+-- name: ReleaseSavepointEvents :exec
+RELEASE SAVEPOINT webhook_events;
+
+-- name: UndispatchEvents :exec
+-- Gives back events whose jobs could not be queued.
+UPDATE webhook_events SET dispatched_at = NULL WHERE env_id = @env_id::uuid AND id = ANY(@ids::uuid[]);
+
+-- name: ListEnabledEndpointEvents :many
+SELECT id, events FROM webhook_endpoints WHERE env_id = @env_id::uuid AND enabled ORDER BY id;
+
+-- name: GetWebhookEvent :one
+SELECT type, body, created_at FROM webhook_events WHERE env_id = @env_id::uuid AND id = @id::uuid;
+
+-- name: MarkEndpointHealthy :exec
+UPDATE webhook_endpoints SET failing_since = NULL
+WHERE env_id = @env_id::uuid AND id = @id::uuid AND failing_since IS NOT NULL;
+
+-- name: MarkEndpointFailing :exec
+-- The failing clock starts at the first failure after a success, or after a quiet
+-- spell longer than the 24-hour retry window (25 h with margin).
+UPDATE webhook_endpoints SET
+    failing_since = CASE WHEN failing_since IS NULL OR last_failure_at IS NULL
+                              OR last_failure_at < now() - interval '25 hours'
+                         THEN now() ELSE failing_since END,
+    last_failure_at = now()
+WHERE env_id = @env_id::uuid AND id = @id::uuid;
+
+-- name: DisableFailingEndpoint :execrows
+-- Disables an endpoint that has been failing for longer than @after_seconds.
+UPDATE webhook_endpoints SET enabled = false, disabled_reason = 'failing', updated_at = now()
+WHERE env_id = @env_id::uuid AND id = @id::uuid AND enabled
+  AND failing_since < now() - make_interval(secs => @after_seconds::double precision);
+
+-- name: DeleteOldWebhookEvents :execrows
+-- Retention, a bounded number of rows per call.
+DELETE FROM webhook_events WHERE id IN (
+    SELECT id FROM webhook_events WHERE env_id = @env_id::uuid AND created_at < @before::timestamptz
+    ORDER BY created_at LIMIT @max_rows::integer);
