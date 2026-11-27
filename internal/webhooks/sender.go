@@ -50,6 +50,7 @@ type Job struct {
 	EventID    uuid.UUID `json:"event_id"`
 	EnvID      uuid.UUID `json:"env_id"`
 	EndpointID uuid.UUID `json:"endpoint_id"`
+	Replay     bool      `json:"replay,omitempty"` // asked for through ReplayWebhookEvent
 }
 
 func (j Job) marshal() ([]byte, error) { return json.Marshal(j) }
@@ -263,30 +264,44 @@ func SenderHandler(o SenderOptions) queue.Handler {
 			return queue.RetryAfter(backoff(job.Attempt))
 		}
 		body := []byte(ev.Body)
+		start := time.Now()
 		res, err := o.Guard.Post(ctx, ep.Url, map[string]string{
 			"Rezify-Event-Id":  "evt_" + j.EventID.String(),
 			"Rezify-Signature": Sign(keys, o.Now(), body),
 		}, body)
+		a := attempt{n: job.Attempt, took: time.Since(start)}
+		if err == nil && res.Status >= 100 && res.Status <= 599 {
+			code := int32(res.Status) //nolint:gosec // an HTTP status
+			a.status = &code          // anything else (Go accepts any three digits) stays in the reason only
+		}
 		if err == nil && res.Status >= 200 && res.Status < 300 {
+			a.outcome = "delivered"
 			return o.Store.InEnv(ctx, j.EnvID, func(q *db.Queries) error {
-				return q.MarkEndpointHealthy(ctx, db.MarkEndpointHealthyParams{EnvID: j.EnvID, ID: j.EndpointID})
+				if err := q.MarkEndpointHealthy(ctx, db.MarkEndpointHealthyParams{EnvID: j.EnvID, ID: j.EndpointID}); err != nil {
+					return err
+				}
+				o.logAttempt(ctx, q, j, ev, a)
+				return nil
 			})
 		}
 		if err == nil {
 			err = statusError(res.Status)
 		}
-		return o.failed(ctx, j, ev, job.Attempt, err)
+		a.outcome, a.reason = "failed", reason(err)
+		return o.failed(ctx, j, ev, a, err)
 	}
 }
 
 // failed records a failed attempt: the endpoint is marked failing, disabled once it has
 // failed for DisableAfter, and the event is retried until it is RetryFor old.
-func (o SenderOptions) failed(ctx context.Context, j Job, ev db.GetWebhookEventRow, attempt int, cause error) error {
+func (o SenderOptions) failed(ctx context.Context, j Job, ev db.GetWebhookEventRow, a attempt, cause error) error {
+	attempt := a.n
 	disabled := false
 	if err := o.Store.InEnv(ctx, j.EnvID, func(q *db.Queries) error {
 		if err := q.MarkEndpointFailing(ctx, db.MarkEndpointFailingParams{EnvID: j.EnvID, ID: j.EndpointID}); err != nil {
 			return err
 		}
+		o.logAttempt(ctx, q, j, ev, a)
 		n, err := q.DisableFailingEndpoint(ctx, db.DisableFailingEndpointParams{EnvID: j.EnvID, ID: j.EndpointID, AfterSeconds: DisableAfter.Seconds()})
 		if err != nil || n == 0 {
 			return err
@@ -317,6 +332,32 @@ func (o SenderOptions) failed(ctx context.Context, j Job, ev db.GetWebhookEventR
 	return queue.RetryAfter(backoff(attempt))
 }
 
+// attempt is one request's result, for the delivery log.
+type attempt struct {
+	n       int
+	outcome string // delivered or failed
+	status  *int32
+	reason  string
+	took    time.Duration
+}
+
+// logAttempt writes the attempt to the delivery log in the caller's transaction, inside
+// a savepoint: a log row that cannot be written (a missing partition) is lost, and the
+// send it describes is not failed or repeated for it.
+func (o SenderOptions) logAttempt(ctx context.Context, q *db.Queries, j Job, ev db.GetWebhookEventRow, a attempt) {
+	err := guarded(ctx, q, func() error {
+		return q.InsertWebhookDelivery(ctx, db.InsertWebhookDeliveryParams{
+			ID: uuid.Must(uuid.NewV7()), EnvID: j.EnvID, EndpointID: j.EndpointID, EventID: j.EventID, EventType: ev.Type,
+			Attempt: int32(max(a.n, 1)), Outcome: a.outcome, StatusCode: a.status, Reason: a.reason, //nolint:gosec // small
+			DurationMs: int32(min(a.took.Milliseconds(), 1<<30)), //nolint:gosec // bounded
+			Replay:     j.Replay,
+		})
+	})
+	if err != nil {
+		o.Log.Warn("webhooks: an attempt could not be logged", "env", j.EnvID, "endpoint", j.EndpointID, "err", err)
+	}
+}
+
 // reason describes a failure without the URL, whose query can hold a token.
 func reason(err error) string {
 	var se statusError
@@ -335,3 +376,20 @@ func reason(err error) string {
 type statusError int
 
 func (s statusError) Error() string { return fmt.Sprintf("webhooks: endpoint answered %d", int(s)) }
+
+// EnqueueReplay queues one event for one endpoint again. A replay already pending is
+// not queued twice.
+func EnqueueReplay(ctx context.Context, q queue.Driver, env, endpoint, event uuid.UUID) error {
+	b, err := Job{EventID: event, EnvID: env, EndpointID: endpoint, Replay: true}.marshal()
+	if err != nil {
+		return err
+	}
+	_, err = q.Enqueue(ctx, queue.Message{
+		Queue: QueueWebhooks, Lane: queue.LaneBulk, Kind: KindWebhook, Payload: b,
+		UniqueKey: "webhook-replay:" + event.String() + ":" + endpoint.String(),
+	})
+	if errors.Is(err, queue.ErrDuplicate) {
+		return nil
+	}
+	return err
+}

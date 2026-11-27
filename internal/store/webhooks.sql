@@ -153,3 +153,39 @@ WHERE env_id = @env_id::uuid AND id = @id::uuid AND enabled
 DELETE FROM webhook_events WHERE id IN (
     SELECT id FROM webhook_events WHERE env_id = @env_id::uuid AND created_at < @before::timestamptz
     ORDER BY created_at LIMIT @max_rows::integer);
+
+-- The delivery log (migration 00023).
+
+-- name: EnsureWebhookDeliveryPartitions :one
+SELECT rezify_ensure_webhook_delivery_partitions(@days_ahead::integer)::integer AS created;
+
+-- name: DropOldWebhookDeliveryPartitions :one
+SELECT rezify_drop_old_webhook_delivery_partitions(@keep_days::integer)::integer AS dropped;
+
+-- name: InsertWebhookDelivery :exec
+INSERT INTO webhook_deliveries (id, env_id, endpoint_id, event_id, event_type, attempt, outcome, status_code, reason, duration_ms, replay)
+VALUES (@id::uuid, @env_id::uuid, @endpoint_id::uuid, @event_id::uuid, @event_type::text, @attempt::integer,
+        @outcome::text, sqlc.narg('status_code')::integer, @reason::text, @duration_ms::integer, @replay::boolean);
+
+-- name: ListWebhookDeliveries :many
+-- An endpoint's attempts newest first, before a (ts, id) cursor, within the retention
+-- window (@since), so only live partitions are read. Served by webhook_deliveries_by_endpoint.
+-- ts <= @before_ts repeats the cursor's bound in a form that prunes later partitions.
+SELECT id, event_id, event_type, attempt, outcome, status_code, reason, duration_ms, replay, ts
+FROM webhook_deliveries
+WHERE env_id = @env_id::uuid AND endpoint_id = @endpoint_id::uuid
+  AND ts >= @since::timestamptz AND ts <= @before_ts::timestamptz
+  AND (ts, id) < (@before_ts::timestamptz, @before_id::uuid)
+ORDER BY ts DESC, id DESC
+LIMIT @max_rows::integer;
+
+-- name: ListFailedWebhookDeliveries :many
+-- As ListWebhookDeliveries, failures only. A separate statement so the literal predicate
+-- always matches the partial index webhook_deliveries_failed.
+SELECT id, event_id, event_type, attempt, outcome, status_code, reason, duration_ms, replay, ts
+FROM webhook_deliveries
+WHERE env_id = @env_id::uuid AND endpoint_id = @endpoint_id::uuid AND outcome = 'failed'
+  AND ts >= @since::timestamptz AND ts <= @before_ts::timestamptz
+  AND (ts, id) < (@before_ts::timestamptz, @before_id::uuid)
+ORDER BY ts DESC, id DESC
+LIMIT @max_rows::integer;

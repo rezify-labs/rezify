@@ -116,6 +116,44 @@ components:
           $ref: '#/components/schemas/rezify.v1.WebhookEndpoint'
       title: GetWebhookEndpointResponse
       additionalProperties: false
+    rezify.v1.ListWebhookDeliveriesRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        id:
+          type: string
+          title: id
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: 1 to 100; 0 means 50.
+        pageToken:
+          type: string
+          title: page_token
+          description: From a previous response's next_page_token.
+        failedOnly:
+          type: boolean
+          title: failed_only
+          description: Only failed attempts.
+      title: ListWebhookDeliveriesRequest
+      additionalProperties: false
+    rezify.v1.ListWebhookDeliveriesResponse:
+      type: object
+      properties:
+        deliveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.WebhookDelivery'
+          title: deliveries
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Empty on the last page.
+      title: ListWebhookDeliveriesResponse
+      additionalProperties: false
     rezify.v1.ListWebhookEndpointsRequest:
       type: object
       properties:
@@ -134,6 +172,25 @@ components:
           title: endpoints
           description: Every endpoint of the environment (at most 20), oldest first.
       title: ListWebhookEndpointsResponse
+      additionalProperties: false
+    rezify.v1.ReplayWebhookEventRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        id:
+          type: string
+          title: id
+        eventId:
+          type: string
+          title: event_id
+          description: As in the Rezify-Event-Id header (evt_...) or the bare id.
+      title: ReplayWebhookEventRequest
+      additionalProperties: false
+    rezify.v1.ReplayWebhookEventResponse:
+      type: object
+      title: ReplayWebhookEventResponse
       additionalProperties: false
     rezify.v1.RotateWebhookSecretRequest:
       type: object
@@ -196,6 +253,55 @@ components:
           $ref: '#/components/schemas/rezify.v1.WebhookEndpoint'
       title: UpdateWebhookEndpointResponse
       additionalProperties: false
+    rezify.v1.WebhookDelivery:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        eventId:
+          type: string
+          title: event_id
+          description: evt_ followed by the event's id, as in the Rezify-Event-Id header.
+        eventType:
+          type: string
+          title: event_type
+        attempt:
+          type: integer
+          title: attempt
+          format: int32
+          description: |-
+            The queue's delivery number for this job: retries and short deferrals of a busy
+             endpoint both raise it, so it can skip numbers. A replay starts again at 1.
+        outcome:
+          type: string
+          title: outcome
+          description: '"delivered" (a 2xx answer) or "failed".'
+        statusCode:
+          type: integer
+          title: status_code
+          format: int32
+          description: |-
+            The endpoint's HTTP status; 0 when no answer came, or one outside 100-599 (the
+             reason then says which).
+        reason:
+          type: string
+          title: reason
+          description: 'Why it failed: "status 503", "timeout", "connection failed", "address not allowed".'
+        durationMs:
+          type: integer
+          title: duration_ms
+          format: int32
+        at:
+          title: at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        replay:
+          type: boolean
+          title: replay
+          description: Sent through ReplayWebhookEvent.
+      title: WebhookDelivery
+      additionalProperties: false
+      description: One attempt to send an event to an endpoint.
     rezify.v1.WebhookEndpoint:
       type: object
       properties:
@@ -431,6 +537,108 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.DeleteWebhookEndpointResponse'
+  /v1/environments/{environmentId}/webhooks/{id}/deliveries:
+    get:
+      tags:
+        - rezify.v1.WebhookService
+      summary: ListWebhookDeliveries
+      description: |-
+        ListWebhookDeliveries returns an endpoint's attempts of the last 30 days, newest
+         first, in pages.
+      operationId: rezify.v1.WebhookService.ListWebhookDeliveries
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: id
+        - name: pageSize
+          in: query
+          description: 1 to 100; 0 means 50.
+          schema:
+            type: integer
+            title: page_size
+            format: int32
+        - name: pageToken
+          in: query
+          description: From a previous response's next_page_token.
+          schema:
+            type: string
+            title: page_token
+        - name: failedOnly
+          in: query
+          description: Only failed attempts.
+          schema:
+            type: boolean
+            title: failed_only
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListWebhookDeliveriesResponse'
+  /v1/environments/{environmentId}/webhooks/{id}/replay:
+    post:
+      tags:
+        - rezify.v1.WebhookService
+      summary: ReplayWebhookEvent
+      description: |-
+        ReplayWebhookEvent sends a kept event (30 days) to the endpoint again: the same body,
+         freshly signed. An event older than 24 hours is tried once and not retried.
+      operationId: rezify.v1.WebhookService.ReplayWebhookEvent
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                eventId:
+                  type: string
+                  title: event_id
+                  description: As in the Rezify-Event-Id header (evt_...) or the bare id.
+              title: ReplayWebhookEventRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ReplayWebhookEventResponse'
   /v1/environments/{environmentId}/webhooks/{id}/rotate-secret:
     post:
       tags:

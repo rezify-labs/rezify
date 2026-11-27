@@ -52,6 +52,21 @@ service WebhookService {
       body: "*"
     };
   }
+
+  // ListWebhookDeliveries returns an endpoint's attempts of the last 30 days, newest
+  // first, in pages.
+  rpc ListWebhookDeliveries(ListWebhookDeliveriesRequest) returns (ListWebhookDeliveriesResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/webhooks/{id}/deliveries"};
+  }
+
+  // ReplayWebhookEvent sends a kept event (30 days) to the endpoint again: the same body,
+  // freshly signed. An event older than 24 hours is tried once and not retried.
+  rpc ReplayWebhookEvent(ReplayWebhookEventRequest) returns (ReplayWebhookEventResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/webhooks/{id}/replay"
+      body: "*"
+    };
+  }
 }
 
 message WebhookEndpoint {
@@ -131,3 +146,51 @@ message RotateWebhookSecretRequest {
 message RotateWebhookSecretResponse {
   string secret = 1;
 }
+
+// One attempt to send an event to an endpoint.
+message WebhookDelivery {
+  string id = 1;
+  // evt_ followed by the event's id, as in the Rezify-Event-Id header.
+  string event_id = 2;
+  string event_type = 3;
+  // The queue's delivery number for this job: retries and short deferrals of a busy
+  // endpoint both raise it, so it can skip numbers. A replay starts again at 1.
+  int32 attempt = 4;
+  // "delivered" (a 2xx answer) or "failed".
+  string outcome = 5;
+  // The endpoint's HTTP status; 0 when no answer came, or one outside 100-599 (the
+  // reason then says which).
+  int32 status_code = 6;
+  // Why it failed: "status 503", "timeout", "connection failed", "address not allowed".
+  string reason = 7;
+  int32 duration_ms = 8;
+  google.protobuf.Timestamp at = 9;
+  // Sent through ReplayWebhookEvent.
+  bool replay = 10;
+}
+
+message ListWebhookDeliveriesRequest {
+  string environment_id = 1;
+  string id = 2;
+  // 1 to 100; 0 means 50.
+  int32 page_size = 3;
+  // From a previous response's next_page_token.
+  string page_token = 4;
+  // Only failed attempts.
+  bool failed_only = 5;
+}
+
+message ListWebhookDeliveriesResponse {
+  repeated WebhookDelivery deliveries = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+message ReplayWebhookEventRequest {
+  string environment_id = 1;
+  string id = 2;
+  // As in the Rezify-Event-Id header (evt_...) or the bare id.
+  string event_id = 3;
+}
+
+message ReplayWebhookEventResponse {}

@@ -229,6 +229,14 @@ func Maintain(ctx context.Context, o Options) error {
 			return err
 		}),
 		step(func(q *db.Queries) error {
+			_, err := q.EnsureWebhookDeliveryPartitions(ctx, store.PartitionDaysAhead)
+			return err
+		}),
+		step(func(q *db.Queries) error {
+			_, err := q.DropOldWebhookDeliveryPartitions(ctx, int32(o.EventRetention.Hours()/24)) //nolint:gosec // days
+			return err
+		}),
+		step(func(q *db.Queries) error {
 			_, err := q.DropOldNotificationPartitions(ctx, int32(o.NotificationMonths)) //nolint:gosec // months
 			return err
 		}),

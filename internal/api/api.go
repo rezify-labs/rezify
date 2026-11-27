@@ -67,6 +67,8 @@ var procedureScopes = map[string]string{
 	rezifyv1connect.WebhookServiceUpdateWebhookEndpointProcedure: auth.ScopeWebhooksWrite,
 	rezifyv1connect.WebhookServiceDeleteWebhookEndpointProcedure: auth.ScopeWebhooksWrite,
 	rezifyv1connect.WebhookServiceRotateWebhookSecretProcedure:   auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceListWebhookDeliveriesProcedure: auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceReplayWebhookEventProcedure:    auth.ScopeWebhooksWrite,
 }
 
 // ScopeFor reports the scope a procedure requires.
@@ -140,7 +142,7 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	tpl := &templates{st: st, log: log}
 	rezifyv1connect.RegisterTemplateServiceHandler(server, tpl)
 	rezifyv1connect.RegisterWorkflowServiceHandler(server, tpl)
-	rezifyv1connect.RegisterWebhookServiceHandler(server, newWebhookAPI(st, o.WebhookKeys, o.WebhookGuard, log))
+	rezifyv1connect.RegisterWebhookServiceHandler(server, newWebhookAPI(st, o.WebhookKeys, o.WebhookGuard, o.Queue, log))
 	serverAPI, err := protocols(server)
 	if err != nil {
 		return nil, err

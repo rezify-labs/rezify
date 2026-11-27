@@ -546,3 +546,31 @@ func TestSweepEventsAndRetention(t *testing.T) {
 		t.Fatalf("%d events past retention survived maintenance", left)
 	}
 }
+
+// Maintenance keeps a week of webhook log partitions ahead and drops days past retention.
+func TestMaintainWebhookLogPartitions(t *testing.T) {
+	st := storetest.Get(t)
+	ctx := context.Background()
+	owner, err := pgx.Connect(ctx, storetest.OwnerURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx) //nolint:errcheck // test cleanup
+	old := "webhook_deliveries_" + time.Now().UTC().AddDate(0, 0, -40).Format("2006_01_02")
+	from := time.Now().UTC().AddDate(0, 0, -40).Truncate(24 * time.Hour)
+	if _, err := owner.Exec(ctx, `CREATE TABLE `+old+` PARTITION OF webhook_deliveries FOR VALUES FROM ('`+from.Format(time.RFC3339)+`') TO ('`+from.Add(24*time.Hour).Format(time.RFC3339)+`')`); err != nil {
+		t.Fatal(err)
+	}
+	ahead := "webhook_deliveries_" + time.Now().UTC().AddDate(0, 0, store.PartitionDaysAhead).Format("2006_01_02")
+	if _, err := owner.Exec(ctx, `DROP TABLE IF EXISTS `+ahead); err != nil {
+		t.Fatal(err)
+	}
+	if err := Maintain(ctx, Options{Store: st, Queue: memqueue.New(), Log: quiet}); err != nil {
+		t.Fatal(err)
+	}
+	var oldExists, aheadExists bool
+	_ = owner.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL, to_regclass($2) IS NOT NULL`, old, ahead).Scan(&oldExists, &aheadExists)
+	if oldExists || !aheadExists {
+		t.Fatalf("old partition kept %v, partition a week ahead made %v", oldExists, aheadExists)
+	}
+}
