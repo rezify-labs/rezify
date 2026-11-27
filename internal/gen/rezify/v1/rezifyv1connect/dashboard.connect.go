@@ -16,6 +16,12 @@ const (
 	DashboardAuthServiceName = "rezify.v1.DashboardAuthService"
 	// MemberServiceName is the fully-qualified name of the MemberService service.
 	MemberServiceName = "rezify.v1.MemberService"
+	// WorkspaceServiceName is the fully-qualified name of the WorkspaceService service.
+	WorkspaceServiceName = "rezify.v1.WorkspaceService"
+	// CredentialServiceName is the fully-qualified name of the CredentialService service.
+	CredentialServiceName = "rezify.v1.CredentialService"
+	// KeyServiceName is the fully-qualified name of the KeyService service.
+	KeyServiceName = "rezify.v1.KeyService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -59,6 +65,27 @@ const (
 	// MemberServiceSetRequireTotpProcedure is the procedure name of the MemberService's SetRequireTotp
 	// RPC.
 	MemberServiceSetRequireTotpProcedure = "/rezify.v1.MemberService/SetRequireTotp"
+	// WorkspaceServiceListAppsProcedure is the procedure name of the WorkspaceService's ListApps RPC.
+	WorkspaceServiceListAppsProcedure = "/rezify.v1.WorkspaceService/ListApps"
+	// WorkspaceServiceCreateAppProcedure is the procedure name of the WorkspaceService's CreateApp RPC.
+	WorkspaceServiceCreateAppProcedure = "/rezify.v1.WorkspaceService/CreateApp"
+	// CredentialServiceListCredentialsProcedure is the procedure name of the CredentialService's
+	// ListCredentials RPC.
+	CredentialServiceListCredentialsProcedure = "/rezify.v1.CredentialService/ListCredentials"
+	// CredentialServiceSetCredentialProcedure is the procedure name of the CredentialService's
+	// SetCredential RPC.
+	CredentialServiceSetCredentialProcedure = "/rezify.v1.CredentialService/SetCredential"
+	// CredentialServiceDeleteCredentialProcedure is the procedure name of the CredentialService's
+	// DeleteCredential RPC.
+	CredentialServiceDeleteCredentialProcedure = "/rezify.v1.CredentialService/DeleteCredential"
+	// CredentialServiceTestSendProcedure is the procedure name of the CredentialService's TestSend RPC.
+	CredentialServiceTestSendProcedure = "/rezify.v1.CredentialService/TestSend"
+	// KeyServiceListKeysProcedure is the procedure name of the KeyService's ListKeys RPC.
+	KeyServiceListKeysProcedure = "/rezify.v1.KeyService/ListKeys"
+	// KeyServiceCreateKeyProcedure is the procedure name of the KeyService's CreateKey RPC.
+	KeyServiceCreateKeyProcedure = "/rezify.v1.KeyService/CreateKey"
+	// KeyServiceRevokeKeyProcedure is the procedure name of the KeyService's RevokeKey RPC.
+	KeyServiceRevokeKeyProcedure = "/rezify.v1.KeyService/RevokeKey"
 )
 
 var (
@@ -595,6 +622,431 @@ func (h memberServiceHandler) setRequireTotp(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.SetRequireTotp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	workspaceServiceListAppsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("WorkspaceService").Methods().ByName("ListApps"),
+			Procedure:  WorkspaceServiceListAppsProcedure,
+		}
+	})
+	workspaceServiceCreateAppSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("WorkspaceService").Methods().ByName("CreateApp"),
+			Procedure:  WorkspaceServiceCreateAppProcedure,
+		}
+	})
+)
+
+// WorkspaceServiceClient is a client for the rezify.v1.WorkspaceService service.
+type WorkspaceServiceClient interface {
+	// ListApps returns the apps the member holds a role on (every app for an owner), each
+	// with its development and production environments.
+	ListApps(context.Context, *v1.ListAppsRequest) (*v1.ListAppsResponse, error)
+	// CreateApp adds an app with its two environments. Owners only.
+	CreateApp(context.Context, *v1.CreateAppRequest) (*v1.CreateAppResponse, error)
+}
+
+// NewWorkspaceServiceClient constructs a client for the rezify.v1.WorkspaceService service.
+// Multiple service clients may share a single connect.Client.
+func NewWorkspaceServiceClient(client *connect.Client) WorkspaceServiceClient {
+	return &workspaceServiceClient{client: client}
+}
+
+// WorkspaceServiceHandler is an implementation of the rezify.v1.WorkspaceService service.
+type WorkspaceServiceHandler interface {
+	// ListApps returns the apps the member holds a role on (every app for an owner), each
+	// with its development and production environments.
+	ListApps(context.Context, *v1.ListAppsRequest) (*v1.ListAppsResponse, error)
+	// CreateApp adds an app with its two environments. Owners only.
+	CreateApp(context.Context, *v1.CreateAppRequest) (*v1.CreateAppResponse, error)
+}
+
+// RegisterWorkspaceServiceHandler registers svc as the rezify.v1.WorkspaceService implementation on
+// server.
+func RegisterWorkspaceServiceHandler(server *connect.Server, svc WorkspaceServiceHandler) {
+	adapter := workspaceServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: workspaceServiceListAppsSpec(), Handler: adapter.listApps},
+		connect.Method{Spec: workspaceServiceCreateAppSpec(), Handler: adapter.createApp},
+	)
+}
+
+// UnimplementedWorkspaceServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedWorkspaceServiceHandler struct{}
+
+func (UnimplementedWorkspaceServiceHandler) ListApps(context.Context, *v1.ListAppsRequest) (*v1.ListAppsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WorkspaceService.ListApps is not implemented")
+}
+
+func (UnimplementedWorkspaceServiceHandler) CreateApp(context.Context, *v1.CreateAppRequest) (*v1.CreateAppResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WorkspaceService.CreateApp is not implemented")
+}
+
+type workspaceServiceClient struct {
+	client *connect.Client
+}
+
+func (c *workspaceServiceClient) ListApps(ctx context.Context, req *v1.ListAppsRequest) (*v1.ListAppsResponse, error) {
+	var res v1.ListAppsResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceListAppsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceServiceClient) CreateApp(ctx context.Context, req *v1.CreateAppRequest) (*v1.CreateAppResponse, error) {
+	var res v1.CreateAppResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceCreateAppSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type workspaceServiceHandler struct{ svc WorkspaceServiceHandler }
+
+func (h workspaceServiceHandler) listApps(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListAppsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListApps(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceServiceHandler) createApp(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateAppRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateApp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	credentialServiceListCredentialsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("CredentialService").Methods().ByName("ListCredentials"),
+			Procedure:  CredentialServiceListCredentialsProcedure,
+		}
+	})
+	credentialServiceSetCredentialSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("CredentialService").Methods().ByName("SetCredential"),
+			Procedure:  CredentialServiceSetCredentialProcedure,
+		}
+	})
+	credentialServiceDeleteCredentialSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("CredentialService").Methods().ByName("DeleteCredential"),
+			Procedure:  CredentialServiceDeleteCredentialProcedure,
+		}
+	})
+	credentialServiceTestSendSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("CredentialService").Methods().ByName("TestSend"),
+			Procedure:  CredentialServiceTestSendProcedure,
+		}
+	})
+)
+
+// CredentialServiceClient is a client for the rezify.v1.CredentialService service.
+type CredentialServiceClient interface {
+	ListCredentials(context.Context, *v1.ListCredentialsRequest) (*v1.ListCredentialsResponse, error)
+	// SetCredential checks and stores a provider's credential, replacing any earlier one.
+	SetCredential(context.Context, *v1.SetCredentialRequest) (*v1.SetCredentialResponse, error)
+	DeleteCredential(context.Context, *v1.DeleteCredentialRequest) (*v1.DeleteCredentialResponse, error)
+	// TestSend sends one test notification to a device token with the stored credential.
+	TestSend(context.Context, *v1.TestSendRequest) (*v1.TestSendResponse, error)
+}
+
+// NewCredentialServiceClient constructs a client for the rezify.v1.CredentialService service.
+// Multiple service clients may share a single connect.Client.
+func NewCredentialServiceClient(client *connect.Client) CredentialServiceClient {
+	return &credentialServiceClient{client: client}
+}
+
+// CredentialServiceHandler is an implementation of the rezify.v1.CredentialService service.
+type CredentialServiceHandler interface {
+	ListCredentials(context.Context, *v1.ListCredentialsRequest) (*v1.ListCredentialsResponse, error)
+	// SetCredential checks and stores a provider's credential, replacing any earlier one.
+	SetCredential(context.Context, *v1.SetCredentialRequest) (*v1.SetCredentialResponse, error)
+	DeleteCredential(context.Context, *v1.DeleteCredentialRequest) (*v1.DeleteCredentialResponse, error)
+	// TestSend sends one test notification to a device token with the stored credential.
+	TestSend(context.Context, *v1.TestSendRequest) (*v1.TestSendResponse, error)
+}
+
+// RegisterCredentialServiceHandler registers svc as the rezify.v1.CredentialService implementation
+// on server.
+func RegisterCredentialServiceHandler(server *connect.Server, svc CredentialServiceHandler) {
+	adapter := credentialServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: credentialServiceListCredentialsSpec(), Handler: adapter.listCredentials},
+		connect.Method{Spec: credentialServiceSetCredentialSpec(), Handler: adapter.setCredential},
+		connect.Method{Spec: credentialServiceDeleteCredentialSpec(), Handler: adapter.deleteCredential},
+		connect.Method{Spec: credentialServiceTestSendSpec(), Handler: adapter.testSend},
+	)
+}
+
+// UnimplementedCredentialServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedCredentialServiceHandler struct{}
+
+func (UnimplementedCredentialServiceHandler) ListCredentials(context.Context, *v1.ListCredentialsRequest) (*v1.ListCredentialsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.CredentialService.ListCredentials is not implemented")
+}
+
+func (UnimplementedCredentialServiceHandler) SetCredential(context.Context, *v1.SetCredentialRequest) (*v1.SetCredentialResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.CredentialService.SetCredential is not implemented")
+}
+
+func (UnimplementedCredentialServiceHandler) DeleteCredential(context.Context, *v1.DeleteCredentialRequest) (*v1.DeleteCredentialResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.CredentialService.DeleteCredential is not implemented")
+}
+
+func (UnimplementedCredentialServiceHandler) TestSend(context.Context, *v1.TestSendRequest) (*v1.TestSendResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.CredentialService.TestSend is not implemented")
+}
+
+type credentialServiceClient struct {
+	client *connect.Client
+}
+
+func (c *credentialServiceClient) ListCredentials(ctx context.Context, req *v1.ListCredentialsRequest) (*v1.ListCredentialsResponse, error) {
+	var res v1.ListCredentialsResponse
+	if err := c.client.CallUnary(ctx, credentialServiceListCredentialsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *credentialServiceClient) SetCredential(ctx context.Context, req *v1.SetCredentialRequest) (*v1.SetCredentialResponse, error) {
+	var res v1.SetCredentialResponse
+	if err := c.client.CallUnary(ctx, credentialServiceSetCredentialSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *credentialServiceClient) DeleteCredential(ctx context.Context, req *v1.DeleteCredentialRequest) (*v1.DeleteCredentialResponse, error) {
+	var res v1.DeleteCredentialResponse
+	if err := c.client.CallUnary(ctx, credentialServiceDeleteCredentialSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *credentialServiceClient) TestSend(ctx context.Context, req *v1.TestSendRequest) (*v1.TestSendResponse, error) {
+	var res v1.TestSendResponse
+	if err := c.client.CallUnary(ctx, credentialServiceTestSendSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type credentialServiceHandler struct{ svc CredentialServiceHandler }
+
+func (h credentialServiceHandler) listCredentials(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListCredentialsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListCredentials(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h credentialServiceHandler) setCredential(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetCredentialRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetCredential(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h credentialServiceHandler) deleteCredential(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteCredentialRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteCredential(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h credentialServiceHandler) testSend(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TestSendRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.TestSend(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	keyServiceListKeysSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("KeyService").Methods().ByName("ListKeys"),
+			Procedure:  KeyServiceListKeysProcedure,
+		}
+	})
+	keyServiceCreateKeySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("KeyService").Methods().ByName("CreateKey"),
+			Procedure:  KeyServiceCreateKeyProcedure,
+		}
+	})
+	keyServiceRevokeKeySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("KeyService").Methods().ByName("RevokeKey"),
+			Procedure:  KeyServiceRevokeKeyProcedure,
+		}
+	})
+)
+
+// KeyServiceClient is a client for the rezify.v1.KeyService service.
+type KeyServiceClient interface {
+	ListKeys(context.Context, *v1.ListKeysRequest) (*v1.ListKeysResponse, error)
+	// CreateKey makes a key for one environment: live for production, test for
+	// development. The service is found by name, or made.
+	CreateKey(context.Context, *v1.CreateKeyRequest) (*v1.CreateKeyResponse, error)
+	// RevokeKey stops a key at once. A key that also reaches other environments can only
+	// be revoked by an owner.
+	RevokeKey(context.Context, *v1.RevokeKeyRequest) (*v1.RevokeKeyResponse, error)
+}
+
+// NewKeyServiceClient constructs a client for the rezify.v1.KeyService service. Multiple service
+// clients may share a single connect.Client.
+func NewKeyServiceClient(client *connect.Client) KeyServiceClient {
+	return &keyServiceClient{client: client}
+}
+
+// KeyServiceHandler is an implementation of the rezify.v1.KeyService service.
+type KeyServiceHandler interface {
+	ListKeys(context.Context, *v1.ListKeysRequest) (*v1.ListKeysResponse, error)
+	// CreateKey makes a key for one environment: live for production, test for
+	// development. The service is found by name, or made.
+	CreateKey(context.Context, *v1.CreateKeyRequest) (*v1.CreateKeyResponse, error)
+	// RevokeKey stops a key at once. A key that also reaches other environments can only
+	// be revoked by an owner.
+	RevokeKey(context.Context, *v1.RevokeKeyRequest) (*v1.RevokeKeyResponse, error)
+}
+
+// RegisterKeyServiceHandler registers svc as the rezify.v1.KeyService implementation on server.
+func RegisterKeyServiceHandler(server *connect.Server, svc KeyServiceHandler) {
+	adapter := keyServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: keyServiceListKeysSpec(), Handler: adapter.listKeys},
+		connect.Method{Spec: keyServiceCreateKeySpec(), Handler: adapter.createKey},
+		connect.Method{Spec: keyServiceRevokeKeySpec(), Handler: adapter.revokeKey},
+	)
+}
+
+// UnimplementedKeyServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedKeyServiceHandler struct{}
+
+func (UnimplementedKeyServiceHandler) ListKeys(context.Context, *v1.ListKeysRequest) (*v1.ListKeysResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.KeyService.ListKeys is not implemented")
+}
+
+func (UnimplementedKeyServiceHandler) CreateKey(context.Context, *v1.CreateKeyRequest) (*v1.CreateKeyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.KeyService.CreateKey is not implemented")
+}
+
+func (UnimplementedKeyServiceHandler) RevokeKey(context.Context, *v1.RevokeKeyRequest) (*v1.RevokeKeyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.KeyService.RevokeKey is not implemented")
+}
+
+type keyServiceClient struct {
+	client *connect.Client
+}
+
+func (c *keyServiceClient) ListKeys(ctx context.Context, req *v1.ListKeysRequest) (*v1.ListKeysResponse, error) {
+	var res v1.ListKeysResponse
+	if err := c.client.CallUnary(ctx, keyServiceListKeysSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *keyServiceClient) CreateKey(ctx context.Context, req *v1.CreateKeyRequest) (*v1.CreateKeyResponse, error) {
+	var res v1.CreateKeyResponse
+	if err := c.client.CallUnary(ctx, keyServiceCreateKeySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *keyServiceClient) RevokeKey(ctx context.Context, req *v1.RevokeKeyRequest) (*v1.RevokeKeyResponse, error) {
+	var res v1.RevokeKeyResponse
+	if err := c.client.CallUnary(ctx, keyServiceRevokeKeySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type keyServiceHandler struct{ svc KeyServiceHandler }
+
+func (h keyServiceHandler) listKeys(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListKeysRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListKeys(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h keyServiceHandler) createKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateKeyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateKey(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h keyServiceHandler) revokeKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RevokeKeyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevokeKey(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -280,6 +280,24 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Tables:** `webhook_endpoints`, `webhook_secrets` (migration 00021), forced RLS; a secret's foreign key includes `env_id`, so it can only belong to an endpoint of its own environment.
 - **Not yet (📋):** `delivery.opened` (open tracking, Phase 3); the gRPC event stream (v1.x); the realtime inbox (Phase 4).
 
+### 2.9 Dashboard UI 🚧 (2.3b)
+- **App:** `dashboard/` (React 19, TypeScript, Vite, Tailwind CSS 4, Radix UI, TanStack Query, React Router). It is built into `internal/dashboardui/dist` (`make dashboard`) and embedded in the binary. The `api` role serves it for every path that is not the API (`/v1/` and each service's Connect path) or a health check. The app's own routes return `index.html`, and a missing asset is 404.
+- **Headers:**
+  - **Look and feedback:** one glass theme from shared components (`dashboard/src/ui/`): cards, dialogs for every form, skeletons while loading, toasts for action results, and an animated error page for any failure a screen does not handle (reads that fail with anything but 401/403/404 land there; a failed change raises a toast).
+  - **CSP:** `default-src 'self'`, scripts and connections from this origin only, styles from this origin plus inline (Radix injects a `<style>` for scroll locking), `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`.
+  - **Others:** `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin`.
+  - **Caching:** hashed assets cached for a year, `index.html` never.
+  - **Not built:** a binary built without the app answers 503 with how to build it.
+- **Screens so far:**
+  - **Sign-in in two steps:** the code is asked only when the account has TOTP. The first step never tells whether an account exists.
+  - **Shell:** brand watermark, an app and environment switcher remembered per browser, production marked in color, and owners can make apps.
+  - **Setup:** credentials per provider with upload, replace, remove and a test send.
+  - **API keys:** create (shown once, copy), list and revoke.
+  - **Strings:** every string goes through `t()` (English first, Bangla later).
+- **Local development:** `dev/up.sh` starts PostgreSQL in Docker and Rezify with every role, and prints a dev owner's sign-in; `dev/down.sh` removes it. `npm run dev` in `dashboard/` serves the app with live reload on :5173 and forwards API paths to :8080.
+- **CI:** a `dashboard` job runs `npm ci --ignore-scripts`, the type check and build, and `npm audit --audit-level=high`.
+- **Not yet (📋):** templates, subscribers, compose and approvals screens (2.3c); webhooks and members screens (2.3d); Playwright tests per role.
+
 ### 2.7 Dashboard members, roles and sessions ✅ (Phase 1.9; the dashboard UI is Phase 2)
 - **API:** `DashboardAuthService` (Login, Logout, GetMe, ListSessions, RevokeSession, EnrollTotp, ConfirmTotp) and `MemberService` (CreateMember, ListMembers, SetRole, RemoveRole, DisableMember, SetRequireTotp), REST under `/v1/dashboard/...`. OpenAPI: `openapi/gen/rezify/v1/dashboard.openapi.yaml` (base `openapi/base-dashboard.yaml`, `buf.gen.dashboard.yaml`).
 - **Its own server and interceptor:** no key reaches a dashboard method. **Members use the services keys use (2.3a 🚧):** a call with the session cookie and no `Authorization` header is routed to the dashboard server, which serves `SubscriberService`, `NotificationService`, `TemplateService`, `WorkflowService` and `WebhookService` with the same handlers. Its CSRF header forces a CORS preflight, so other sites cannot make such a call. Each procedure has a level in `procedurePermissions`: reads are `viewer`; subscriber writes, templates, workflows and sends are `editor`; webhook management and replay are `admin`. `environment()` checks the member's role on the environment's app (`MemberRoleForEnvironment`; owners pass) and answers the same whether the environment exists or not (owners pass every check, and so are told nothing either way). Critical workflows need an admin role (keys: `workflows:critical`). Members' sends take no idempotency key and no lane limit. The audit log records `member` as the actor. A test requires a dashboard permission for every server procedure; spec: `docs/specs/2026-11-28-dashboard-v1-design.md`.
@@ -300,7 +318,13 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Last owner:** the last active owner cannot be disabled (owners are locked while checking).
 - **Audit:** sign-ins (failed ones without the email), sign-outs, session revokes, member, role, TOTP and setting changes.
 - **Tables:** `members`, `member_roles`, `member_sessions`, `install_settings` (migration 00016), install-wide.
-- **Not yet (📋):** WebAuthn, OIDC SSO, email invitations and password reset (no email channel), members creating API keys.
+- **Dashboard-only services (2.3b 🚧):**
+  - **`WorkspaceService`:** `ListApps` returns the apps the member holds a role on (all for an owner), with their environments and public keys. `CreateApp` (owners) makes an app with both environments.
+  - **`CredentialService`** (app admins): `ListCredentials` shows provider, fingerprint and date, never the secret. `SetCredential` checks the file with the provider's parser; a bad file is refused without quoting it. `DeleteCredential`, and `TestSend`, which sends one fixed message to one token with the same provider code as the workers (the token is not stored; the outcome is audited).
+  - **`KeyService`** (app admins): `ListKeys` lists the keys reaching the environment (at most 200). `CreateKey` makes a key for one environment (the service is found by name or made; shown once; scopes, lane and expiry checked by `auth`; duplicate scopes are dropped). `RevokeKey` revokes a key only through an environment it reaches; a key reaching several environments can only be revoked by an owner. Revoking a revoked key is 404. The screen asks for a second click before revoking.
+  - **Paths:** REST under `/v1/dashboard/...` and Connect under `/rezify.v1.WorkspaceService/` (and the other two); keys get no route to any of them. Credential parsers moved from the CLI to `credentials.Parser`.
+  - **Known limit:** `TestSend` is rate limited only per address (20/s), and each call builds a fresh provider client. A per-environment limit is planned with 2.3c.
+- **Not yet (📋):** WebAuthn, OIDC SSO, email invitations and password reset (no email channel).
 - **Guide:** `docs/operations/members.md`. **Code:** `internal/members`, `internal/api/dashboard.go`, `internal/cli/admin_members.go`, `proto/rezify/v1/dashboard.proto`.
 
 ## 3. Security model (for a security page and SECURITY.md)

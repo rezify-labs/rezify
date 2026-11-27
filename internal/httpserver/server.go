@@ -25,7 +25,8 @@ type Options struct {
 	Checks      []health.Check
 	API         http.Handler // optional; serves every path under APIPrefixes
 	APIPrefixes []string
-	HSTS        bool // set when Rezify terminates TLS itself
+	HSTS        bool         // set when Rezify terminates TLS itself
+	Dashboard   http.Handler // optional; serves every other path (the embedded app)
 }
 
 // NewRouter builds the routes. Later phases mount the public API under /v1.
@@ -45,6 +46,9 @@ func NewRouter(o Options) chi.Router {
 		for _, p := range o.APIPrefixes {
 			r.Handle(p+"*", o.API)
 		}
+	}
+	if o.Dashboard != nil {
+		r.NotFound(o.Dashboard.ServeHTTP)
 	}
 	return r
 }

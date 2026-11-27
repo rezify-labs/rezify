@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/clientip"
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
@@ -41,6 +42,8 @@ const (
 
 var dashboardPrefixes = []string{
 	"/v1/dashboard/", "/" + rezifyv1connect.DashboardAuthServiceName + "/", "/" + rezifyv1connect.MemberServiceName + "/",
+	"/" + rezifyv1connect.WorkspaceServiceName + "/", "/" + rezifyv1connect.CredentialServiceName + "/",
+	"/" + rezifyv1connect.KeyServiceName + "/",
 }
 
 // permission is who may call a dashboard procedure.
@@ -80,6 +83,15 @@ var procedurePermissions = map[string]permission{
 	rezifyv1connect.MemberServiceListMembersProcedure:          permOwner,
 	rezifyv1connect.MemberServiceDisableMemberProcedure:        permOwner,
 	rezifyv1connect.MemberServiceSetRequireTotpProcedure:       permOwner,
+	rezifyv1connect.WorkspaceServiceListAppsProcedure:          permMember,
+	rezifyv1connect.WorkspaceServiceCreateAppProcedure:         permOwner,
+	rezifyv1connect.CredentialServiceListCredentialsProcedure:  permEnvAdmin,
+	rezifyv1connect.CredentialServiceSetCredentialProcedure:    permEnvAdmin,
+	rezifyv1connect.CredentialServiceDeleteCredentialProcedure: permEnvAdmin,
+	rezifyv1connect.CredentialServiceTestSendProcedure:         permEnvAdmin,
+	rezifyv1connect.KeyServiceListKeysProcedure:                permEnvAdmin,
+	rezifyv1connect.KeyServiceCreateKeyProcedure:               permEnvAdmin,
+	rezifyv1connect.KeyServiceRevokeKeyProcedure:               permEnvAdmin,
 
 	// The services keys use, served to members by role on the environment's app.
 	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:          permEnvViewer,
@@ -892,4 +904,80 @@ func memberRole(st *store.Store, member uuid.UUID) func(context.Context, uuid.UU
 		})
 		return role, err
 	}
+}
+
+// ListApps returns the apps the member holds a role on (all of them for an owner), each
+// with its environments.
+func (d *dashboard) ListApps(ctx context.Context, _ *rezifyv1.ListAppsRequest) (*rezifyv1.ListAppsResponse, error) {
+	c, err := currentMember(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rows []db.ListAppsWithEnvironmentsRow
+	var roles []db.ListMemberRolesRow
+	if err := d.st.Admin(ctx, func(q *db.Queries) error {
+		if roles, err = q.ListMemberRoles(ctx, c.memberID); err != nil {
+			return err
+		}
+		rows, err = q.ListAppsWithEnvironments(ctx)
+		return err
+	}); err != nil {
+		return nil, d.unavailable("list apps", err)
+	}
+	role := map[uuid.UUID]string{}
+	for _, r := range roles {
+		role[r.AppID] = r.Role
+	}
+	out := &rezifyv1.ListAppsResponse{}
+	var cur *rezifyv1.App
+	for _, r := range rows {
+		rl, has := role[r.AppID]
+		if !has && !c.owner {
+			continue
+		}
+		if cur == nil || cur.Id != r.AppID.String() {
+			cur = &rezifyv1.App{Id: r.AppID.String(), Name: r.AppName, Role: roleNames[rl]}
+			out.Apps = append(out.Apps, cur)
+		}
+		cur.Environments = append(cur.Environments, &rezifyv1.Environment{Id: r.EnvID.String(), Kind: r.Kind, PublicKey: r.PublicKey})
+	}
+	return out, nil
+}
+
+// CreateApp adds an app with a development and a production environment.
+func (d *dashboard) CreateApp(ctx context.Context, req *rezifyv1.CreateAppRequest) (*rezifyv1.CreateAppResponse, error) {
+	c, err := currentMember(ctx)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(req.GetName())
+	if name == "" || utf8.RuneCountInString(name) > 100 || strings.ContainsRune(name, 0) {
+		return nil, invalid("name must be 1 to 100 characters")
+	}
+	out := &rezifyv1.App{Name: name}
+	err = d.st.Admin(ctx, func(q *db.Queries) error {
+		app, err := q.CreateApp(ctx, db.CreateAppParams{ID: uuid.Must(uuid.NewV7()), Name: name})
+		if err != nil {
+			return err
+		}
+		out.Id = app.ID.String()
+		for _, kind := range []string{"development", "production"} {
+			env, err := q.CreateEnvironment(ctx, db.CreateEnvironmentParams{
+				ID: uuid.Must(uuid.NewV7()), AppID: app.ID, Kind: kind, PublicKey: auth.NewPublicKey(kind == "production"),
+			})
+			if err != nil {
+				return err
+			}
+			out.Environments = append(out.Environments, &rezifyv1.Environment{Id: env.ID.String(), Kind: env.Kind, PublicKey: env.PublicKey})
+		}
+		meta, _ := json.Marshal(map[string]any{"name": name})
+		return q.AppendAudit(ctx, db.AppendAuditParams{
+			ID: uuid.Must(uuid.NewV7()), ActorType: "member", ActorID: c.memberID.String(), Action: "app.created",
+			Target: "app:" + app.ID.String(), Meta: meta,
+		})
+	})
+	if err != nil {
+		return nil, d.unavailable("create app", err)
+	}
+	return &rezifyv1.CreateAppResponse{App: out}, nil
 }

@@ -74,6 +74,24 @@ jobs:
           node-version: "22"
       - run: npx --yes @redocly/cli@2.83.0 lint --config openapi/redocly.yaml openapi/rezify.yaml
       - run: npx --yes @redocly/cli@2.83.0 lint --config openapi/redocly-gen.yaml openapi/gen/rezify/v1/*.openapi.yaml
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: install exactly the locked packages, without running their scripts
+        run: npm ci --ignore-scripts
+        working-directory: dashboard
+      - name: type check and build
+        run: npm run build
+        working-directory: dashboard
+      - name: no known vulnerabilities (high or worse)
+        run: npm audit --audit-level=high
+        working-directory: dashboard
   dependency-review:
     # Needs the dependency graph, which GitHub offers free only on public repositories.
     if: github.event_name == 'pull_request' && !github.event.repository.private

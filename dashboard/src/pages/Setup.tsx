@@ -1,0 +1,201 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { ApiError, deleteCredential, listCredentials, setCredential, testSend, type Credential, type TestResult } from "../api";
+import { t, type Key } from "../i18n";
+import { useWorkspace } from "../workspace";
+import { Badge, btn, GlassCard, input, Pill } from "../ui/Card";
+import { Modal } from "../ui/Modal";
+import { CardSkeleton } from "../ui/Skeleton";
+import { toast } from "../ui/toast";
+
+// badge: the provider's initials on its own brand-ish color (no third-party logos).
+const providers: { id: string; name: string; hint: Key; platform: string; badge: string; tint: string }[] = [
+  { id: "fcm", name: "Firebase Cloud Messaging", hint: "setup.fcmHint", platform: "Android · iOS · Web", badge: "FCM", tint: "from-amber-400 to-orange-500" },
+  { id: "apns", name: "Apple Push Notifications", hint: "setup.apnsHint", platform: "iOS · macOS", badge: "APNs", tint: "from-zinc-700 to-zinc-900" },
+  { id: "webpush", name: "Web Push", hint: "setup.webpushHint", platform: "Browsers", badge: "WEB", tint: "from-sky-500 to-indigo-600" },
+  { id: "hms", name: "Huawei Push Kit", hint: "setup.otherHint", platform: "Huawei devices", badge: "HMS", tint: "from-rose-500 to-red-600" },
+  { id: "xiaomi", name: "Xiaomi Push", hint: "setup.otherHint", platform: "Xiaomi devices", badge: "MI", tint: "from-orange-500 to-orange-600" },
+  { id: "oppo", name: "OPPO Push", hint: "setup.otherHint", platform: "OPPO · OnePlus · realme", badge: "OP", tint: "from-emerald-500 to-green-600" },
+  { id: "vivo", name: "vivo Push", hint: "setup.otherHint", platform: "vivo devices", badge: "VV", tint: "from-blue-500 to-blue-700" },
+  { id: "honor", name: "Honor Push", hint: "setup.otherHint", platform: "Honor devices", badge: "HN", tint: "from-cyan-500 to-teal-600" },
+];
+
+
+export default function Setup() {
+  const { env } = useWorkspace();
+  const creds = useQuery({ queryKey: ["credentials", env?.id], queryFn: () => listCredentials(env!.id), enabled: !!env });
+  if (!env) return null;
+  const forbidden = creds.error instanceof ApiError && creds.error.status === 403;
+  return (
+    <div>
+      <h1 className="mb-1 text-2xl font-bold">{t("setup.title")}</h1>
+      <p className="mb-6 text-ink/90">{t("setup.intro")}</p>
+      {forbidden ? (
+        <p className="glass max-w-xl p-4 text-sm text-ink/90">{t("setup.adminOnly")}</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+          {creds.isPending
+            ? providers.map((p) => <CardSkeleton key={p.id} />)
+            : providers.map((p) => (
+            <ProviderCard key={p.id} env={env.id} provider={p} credential={creds.data?.find((c) => c.provider === p.id)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProviderCard({ env, provider, credential }: { env: string; provider: (typeof providers)[number]; credential?: Credential }) {
+  const [open, setOpen] = useState<"upload" | "test" | null>(null);
+  const queries = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => deleteCredential(env, provider.id),
+    onSuccess: () => {
+      toast.success(`${provider.name} ${t("setup.removed")}`);
+      return queries.invalidateQueries({ queryKey: ["credentials", env] });
+    },
+  });
+  return (
+    <GlassCard glow={provider.tint} active={!!credential}>
+      <div className="flex items-start gap-4">
+        <Badge text={provider.badge} tint={provider.tint} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold tracking-tight">{provider.name}</h2>
+            <Pill on={!!credential}>{credential ? t("setup.connected") : t("setup.notConnected")}</Pill>
+          </div>
+          <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-pine">{provider.platform}</p>
+        </div>
+      </div>
+      {credential ? (
+        <p className="mb-4 mt-4 truncate rounded-lg border border-white/40 bg-white/50 px-3 py-2 font-mono text-xs font-semibold text-ink" title={credential.fingerprint}>
+          {credential.fingerprint}
+          {credential.updatedAt && <span className="ml-2 font-sans text-ink/80">· {new Date(credential.updatedAt).toLocaleDateString()}</span>}
+        </p>
+      ) : (
+        <p className="mb-4 mt-4 text-sm font-medium leading-relaxed text-ink">{t(provider.hint)}</p>
+      )}
+      <div className="mt-auto flex flex-wrap gap-2 border-t border-white/40 pt-4">
+        {credential && (
+          <button onClick={() => setOpen("test")} className={btn.primary}>
+            {t("setup.test")}
+          </button>
+        )}
+        <button onClick={() => setOpen("upload")} className={credential ? btn.secondary : btn.primary}>
+          {credential ? t("setup.replace") : t("setup.upload")}
+        </button>
+        {credential && (
+          <button onClick={() => remove.mutate()} disabled={remove.isPending} className={`ml-auto ${btn.danger}`}>
+            {t("common.remove")}
+          </button>
+        )}
+      </div>
+      <Modal
+        open={open !== null}
+        onClose={() => setOpen(null)}
+        title={provider.name}
+        description={open === "test" ? t("setup.test") : credential ? t("setup.replace") : t("setup.upload")}
+        icon={<Badge text={provider.badge} tint={provider.tint} small />}
+      >
+        {open === "upload" && <p className="mt-4 text-sm text-ink/90">{t(provider.hint)}</p>}
+        {open === "upload" && <Upload env={env} provider={provider} done={() => setOpen(null)} />}
+        {open === "test" && <TestForm env={env} provider={provider.id} />}
+      </Modal>
+    </GlassCard>
+  );
+}
+
+function Upload({ env, provider, done }: { env: string; provider: (typeof providers)[number]; done: () => void }) {
+  const queries = useQueryClient();
+  const [file, setFile] = useState("");
+  const [apns, setApns] = useState({ key_id: "", team_id: "", bundle_id: "", sandbox: false });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const secret = provider.id === "apns" ? JSON.stringify({ ...apns, private_key: file }) : file;
+      await setCredential(env, provider.id, secret);
+      await queries.invalidateQueries({ queryKey: ["credentials", env] });
+      toast.success(`${provider.name} ${t("setup.saved")}`);
+      done();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function read(f?: File) {
+    setFile(f ? await f.text() : "");
+  }
+  return (
+    <form onSubmit={submit} className="mt-4">
+      {provider.id === "apns" && (
+        <div className="mb-3 grid grid-cols-3 gap-3">
+          {(["key_id", "team_id", "bundle_id"] as const).map((k) => (
+            <label key={k} className="text-sm font-medium">
+              {t(k === "key_id" ? "setup.keyId" : k === "team_id" ? "setup.teamId" : "setup.bundleId")}
+              <input className={input} required value={apns[k]} onChange={(e) => setApns({ ...apns, [k]: e.target.value.trim() })} />
+            </label>
+          ))}
+          <label className="col-span-3 flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={apns.sandbox} onChange={(e) => setApns({ ...apns, sandbox: e.target.checked })} />
+            {t("setup.sandbox")}
+          </label>
+        </div>
+      )}
+      <label className="mb-3 block text-sm font-medium">
+        {provider.id === "apns" ? t("setup.p8") : t("setup.file")}
+        <input className={input} type="file" required accept={provider.id === "apns" ? ".p8" : ".json,application/json"} onChange={(e) => read(e.target.files?.[0])} />
+      </label>
+      {error && <p className="mb-3 text-sm text-ember">{error}</p>}
+      <button disabled={busy || !file} className={btn.primary}>
+        {busy ? t("common.saving") : t("common.save")}
+      </button>
+    </form>
+  );
+}
+
+function TestForm({ env, provider }: { env: string; provider: string }) {
+  const [token, setToken] = useState("");
+  const [result, setResult] = useState<TestResult | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setResult(null);
+    try {
+      setResult(await testSend(env, provider, token.trim()));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const ok = result?.outcome === "sent";
+  const known = ["sent", "invalid", "credential", "bad_request", "retryable"];
+  return (
+    <form onSubmit={submit} className="mt-4">
+      <label className="mb-1 block text-sm font-medium">
+        {t("setup.token")}
+        <textarea className={`${input} font-mono`} rows={2} required value={token} onChange={(e) => setToken(e.target.value)} />
+      </label>
+      <p className="mb-3 text-xs text-ink/90">{t("setup.tokenHint")}</p>
+      <button disabled={busy} className={btn.primary}>
+        {busy ? t("setup.sending") : t("setup.send")}
+      </button>
+      {result && (
+        <p className={`mt-3 rounded-lg px-3 py-2 text-sm ${ok ? "bg-pine/10 text-pine" : "bg-ember/10 text-ember"}`}>
+          {known.includes(result.outcome) ? t(`setup.result.${result.outcome}` as Key) : result.outcome}
+          {result.detail && !ok && <span className="block text-xs opacity-80">{result.detail}</span>}
+        </p>
+      )}
+      {error && <p className="mt-3 text-sm text-ember">{error}</p>}
+    </form>
+  );
+}

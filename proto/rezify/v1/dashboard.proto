@@ -248,3 +248,211 @@ message SetRequireTotpRequest {
 }
 
 message SetRequireTotpResponse {}
+
+// WorkspaceService lists the apps a member can see, for the dashboard's switcher, and
+// lets an owner add apps.
+service WorkspaceService {
+  // ListApps returns the apps the member holds a role on (every app for an owner), each
+  // with its development and production environments.
+  rpc ListApps(ListAppsRequest) returns (ListAppsResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/apps"};
+  }
+
+  // CreateApp adds an app with its two environments. Owners only.
+  rpc CreateApp(CreateAppRequest) returns (CreateAppResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/apps"
+      body: "*"
+    };
+  }
+}
+
+message Environment {
+  string id = 1;
+  // "development" or "production".
+  string kind = 2;
+  // The app SDKs' key for this environment (public by design).
+  string public_key = 3;
+}
+
+message App {
+  string id = 1;
+  string name = 2;
+  // The member's role here; ROLE_UNSPECIFIED for an owner without one (owners may do
+  // everything anyway).
+  Role role = 3;
+  repeated Environment environments = 4;
+}
+
+message ListAppsRequest {}
+
+message ListAppsResponse {
+  repeated App apps = 1;
+}
+
+message CreateAppRequest {
+  // 1 to 100 characters.
+  string name = 1;
+}
+
+message CreateAppResponse {
+  App app = 1;
+}
+
+// CredentialService manages an environment's push provider credentials from the
+// dashboard (admins of the app). A credential is write-only: after upload only its
+// fingerprint is shown (spec 9.2).
+service CredentialService {
+  rpc ListCredentials(ListCredentialsRequest) returns (ListCredentialsResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/environments/{environment_id}/credentials"};
+  }
+
+  // SetCredential checks and stores a provider's credential, replacing any earlier one.
+  rpc SetCredential(SetCredentialRequest) returns (SetCredentialResponse) {
+    option (google.api.http) = {
+      put: "/v1/dashboard/environments/{environment_id}/credentials/{provider}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteCredential(DeleteCredentialRequest) returns (DeleteCredentialResponse) {
+    option (google.api.http) = {delete: "/v1/dashboard/environments/{environment_id}/credentials/{provider}"};
+  }
+
+  // TestSend sends one test notification to a device token with the stored credential.
+  rpc TestSend(TestSendRequest) returns (TestSendResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/environments/{environment_id}/credentials/{provider}/test"
+      body: "*"
+    };
+  }
+}
+
+message Credential {
+  // fcm, apns, webpush, hms, xiaomi, oppo, vivo, honor or unifiedpush.
+  string provider = 1;
+  // What identifies it without revealing it, such as "project demo" or "key ABC team XYZ".
+  string fingerprint = 2;
+  google.protobuf.Timestamp updated_at = 3;
+}
+
+message ListCredentialsRequest {
+  string environment_id = 1;
+}
+
+message ListCredentialsResponse {
+  repeated Credential credentials = 1;
+}
+
+message SetCredentialRequest {
+  string environment_id = 1;
+  string provider = 2;
+  // The file as the provider issued it (a service account JSON, a .p8 key with its ids,
+  // a VAPID key...), at most 64 KiB. Never returned.
+  string secret = 3;
+}
+
+message SetCredentialResponse {
+  Credential credential = 1;
+}
+
+message DeleteCredentialRequest {
+  string environment_id = 1;
+  string provider = 2;
+}
+
+message DeleteCredentialResponse {}
+
+message TestSendRequest {
+  string environment_id = 1;
+  string provider = 2;
+  // A device token (or a Web Push subscription as JSON). Not stored.
+  string token = 3;
+}
+
+message TestSendResponse {
+  // "sent", "invalid" (the token is gone), "bad_request", "credential" (refused) or
+  // "retryable".
+  string outcome = 1;
+  // The provider's message id, when sent.
+  string message_id = 2;
+  // A short reason the provider gave, without the token.
+  string detail = 3;
+}
+
+// KeyService manages the API keys backends use, from the dashboard (admins of the
+// app). A key is shown once, when made; only its prefix is kept for display.
+service KeyService {
+  rpc ListKeys(ListKeysRequest) returns (ListKeysResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/environments/{environment_id}/keys"};
+  }
+
+  // CreateKey makes a key for one environment: live for production, test for
+  // development. The service is found by name, or made.
+  rpc CreateKey(CreateKeyRequest) returns (CreateKeyResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/environments/{environment_id}/keys"
+      body: "*"
+    };
+  }
+
+  // RevokeKey stops a key at once. A key that also reaches other environments can only
+  // be revoked by an owner.
+  rpc RevokeKey(RevokeKeyRequest) returns (RevokeKeyResponse) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/environments/{environment_id}/keys/{key_id}/revoke"
+      body: "*"
+    };
+  }
+}
+
+message ApiKey {
+  string id = 1;
+  string service = 2;
+  // The start of the key, for recognising it (rzf_live_abcd…).
+  string prefix = 3;
+  bool live = 4;
+  repeated string scopes = 5;
+  // "any", "transactional" or "bulk".
+  string lane = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  google.protobuf.Timestamp revoked_at = 8;
+  google.protobuf.Timestamp last_used_at = 9;
+  google.protobuf.Timestamp created_at = 10;
+  // How many environments the key reaches (more than 1 only for keys made by the CLI).
+  int32 environments = 11;
+}
+
+message ListKeysRequest {
+  string environment_id = 1;
+}
+
+message ListKeysResponse {
+  repeated ApiKey keys = 1;
+}
+
+message CreateKeyRequest {
+  string environment_id = 1;
+  // The backend that will use it, such as "orders-api"; 1 to 100 characters.
+  string service = 2;
+  // notifications:send, subscribers:write, subscribers:read, templates:write,
+  // analytics:read, workflows:critical, webhooks:write.
+  repeated string scopes = 3;
+  // "any" (default), "transactional" or "bulk".
+  string lane = 4;
+  // 0 means no expiry; otherwise 1 to 3650.
+  int32 expires_in_days = 5;
+}
+
+message CreateKeyResponse {
+  ApiKey key = 1;
+  // The key itself, shown only now.
+  string secret = 2;
+}
+
+message RevokeKeyRequest {
+  string environment_id = 1;
+  string key_id = 2;
+}
+
+message RevokeKeyResponse {}

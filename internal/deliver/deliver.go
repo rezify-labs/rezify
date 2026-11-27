@@ -638,3 +638,29 @@ func Record(ctx context.Context, st *store.Store, env, notification uuid.UUID, b
 	}
 	return dropped
 }
+
+// testPlatforms is the platform a test send names for each provider.
+var testPlatforms = map[string]string{
+	"fcm": "android", "apns": "ios", "webpush": "web", "hms": "android", "xiaomi": "android",
+	"oppo": "android", "vivo": "android", "honor": "android", "unifiedpush": "web",
+}
+
+// TestSend sends one fixed message to one token with an environment's stored credential,
+// through the same provider code as every send. It returns the provider's answer; the
+// token is never logged or stored.
+func TestSend(ctx context.Context, st *store.Store, keys *secrets.KeyRing, factories map[string]provider.Factory, env uuid.UUID, name, token string) (provider.Result, error) {
+	f, ok := factories[name]
+	if !ok {
+		return provider.Result{}, fmt.Errorf("deliver: no provider %q in this build", name)
+	}
+	cred, err := credentials.New(st, keys).Load(ctx, env, name)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	s, err := f(cred)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	return s.Send(ctx, provider.Target{Token: token, Platform: testPlatforms[name], Transactional: true},
+		pipeline.Message{Title: "Rezify test", Body: "Your push setup works."}), nil
+}

@@ -111,3 +111,10 @@ UPDATE members SET totp_sealed = NULL, totp_key_version = NULL, totp_enabled_at 
 -- A member's role on the app an environment belongs to; no row when they hold none.
 SELECT r.role FROM member_roles r JOIN environments e ON e.app_id = r.app_id
 WHERE r.member_id = @member_id::uuid AND e.id = @env_id::uuid;
+
+-- name: ListAppsWithEnvironments :many
+-- Every app and its environments, for the dashboard's switcher; apps are few.
+SELECT a.id AS app_id, a.name AS app_name, e.id AS env_id, e.kind, e.public_key
+FROM apps a JOIN environments e ON e.app_id = a.id
+ORDER BY a.name, a.id, e.kind
+LIMIT 2000;

@@ -399,3 +399,22 @@ SELECT count(*) FROM push_servers;
 
 -- name: PushServerListed :one
 SELECT EXISTS (SELECT 1 FROM push_servers WHERE host = $1);
+
+-- name: ListProviderCredentials :many
+-- An environment's credentials as the dashboard shows them: never the sealed secret.
+SELECT provider, fingerprint, status, updated_at FROM provider_credentials
+WHERE env_id = @env_id::uuid ORDER BY provider;
+
+-- name: ListKeysForEnvironment :many
+-- The keys that can use an environment, newest first (keys are few; capped).
+SELECT k.id, s.name AS service_name, k.display_prefix, k.live, k.env_ids, k.scopes, k.lane,
+       k.expires_at, k.revoked_at, k.last_used_at, k.created_at
+FROM api_keys k JOIN services s ON s.id = k.service_id
+WHERE @env_id::uuid = ANY(k.env_ids)
+ORDER BY k.created_at DESC LIMIT 200;
+
+-- name: GetServiceByName :one
+SELECT * FROM services WHERE name = $1;
+
+-- name: GetAPIKeyEnvironments :one
+SELECT env_ids FROM api_keys WHERE id = $1;
