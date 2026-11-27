@@ -9,6 +9,7 @@ import { Badge, btn, GlassCard, input } from "../ui/Card";
 import { Modal } from "../ui/Modal";
 import { CardSkeleton } from "../ui/Skeleton";
 import { toast } from "../ui/toast";
+import { SecretBox } from "../ui/SecretBox";
 
 const scopes = ["notifications:send", "subscribers:write", "subscribers:read", "templates:write", "analytics:read", "workflows:critical", "webhooks:write"];
 
@@ -115,7 +116,6 @@ function NewKey({ env, close }: { env: string; close: () => void }) {
   const [lane, setLane] = useState("any");
   const [days, setDays] = useState(0);
   const [secret, setSecret] = useState("");
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -130,28 +130,7 @@ function NewKey({ env, close }: { env: string; close: () => void }) {
     }
   }
   if (secret) {
-    return (
-      <section className="mt-4 rounded-xl border-2 border-ember/40 bg-white/60 p-4">
-        <h2 className="font-semibold">{t("keys.secretTitle")}</h2>
-        <p className="mb-3 text-sm text-ink/90">{t("keys.secretHint")}</p>
-        <div className="flex gap-2">
-          <code className="flex-1 break-all rounded-lg bg-mist px-3 py-2 text-sm font-semibold">{secret}</code>
-          <button
-            onClick={async () => {
-              await navigator.clipboard.writeText(secret);
-              setCopied(true);
-              toast.success(t("keys.copiedToast"));
-            }}
-            className={btn.secondary}
-          >
-            {copied ? t("keys.copied") : t("keys.copy")}
-          </button>
-        </div>
-        <button onClick={close} className={`mt-4 ${btn.primary}`}>
-          {t("keys.done")}
-        </button>
-      </section>
-    );
+    return <SecretBox title={t("keys.secretTitle")} hint={t("keys.secretHint")} secret={secret} onDone={close} />;
   }
   return (
     <form onSubmit={submit} className="mt-4">

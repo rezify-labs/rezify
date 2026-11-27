@@ -145,6 +145,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			DashboardPerIP:          cfg.RateLimits.DashboardPerIP,
 			DashboardLoginFailures:  cfg.RateLimits.DashboardLoginFailures,
 			DashboardMemberFailures: cfg.RateLimits.DashboardMemberFailures,
+			DashboardTestSends:      cfg.RateLimits.DashboardTestSends,
 			MemberKeys:              cfg.MasterKeys,
 
 			WebhookKeys:    cfg.MasterKeys,

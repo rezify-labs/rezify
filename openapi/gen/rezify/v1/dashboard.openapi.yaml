@@ -125,6 +125,32 @@ components:
           title: environments
       title: App
       additionalProperties: false
+    rezify.v1.AppMember:
+      type: object
+      properties:
+        memberId:
+          type: string
+          title: member_id
+        email:
+          type: string
+          title: email
+        role:
+          title: role
+          $ref: '#/components/schemas/rezify.v1.Role'
+        owner:
+          type: boolean
+          title: owner
+        disabled:
+          type: boolean
+          title: disabled
+        totpEnabled:
+          type: boolean
+          title: totp_enabled
+        lastLoginAt:
+          title: last_login_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: AppMember
+      additionalProperties: false
     rezify.v1.AppRole:
       type: object
       properties:
@@ -365,6 +391,14 @@ components:
           items:
             $ref: '#/components/schemas/rezify.v1.AppRole'
           title: roles
+        totpEnrollmentRequired:
+          type: boolean
+          title: totp_enrollment_required
+          description: 'As in LoginResponse: only TOTP enrolment, GetMe and Logout work until it is confirmed.'
+        requireTotp:
+          type: boolean
+          title: require_totp
+          description: The install requires TOTP of every member (SetRequireTotp).
       title: GetMeResponse
       additionalProperties: false
     rezify.v1.GetOverviewRequest:
@@ -421,6 +455,37 @@ components:
           title: failing_webhooks
           format: int64
       title: Health
+      additionalProperties: false
+    rezify.v1.ListAppMembersRequest:
+      type: object
+      properties:
+        appId:
+          type: string
+          title: app_id
+        afterId:
+          type: string
+          title: after_id
+          description: Members after this id; empty for the first page.
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: 1 to 500; 0 means 100.
+      title: ListAppMembersRequest
+      additionalProperties: false
+    rezify.v1.ListAppMembersResponse:
+      type: object
+      properties:
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.AppMember'
+          title: members
+        nextAfterId:
+          type: string
+          title: next_after_id
+          description: Pass as after_id for the next page; empty on the last page.
+      title: ListAppMembersResponse
       additionalProperties: false
     rezify.v1.ListAppsRequest:
       type: object
@@ -826,6 +891,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.CreateAppResponse'
+  /v1/dashboard/apps/{appId}/members:
+    get:
+      tags:
+        - rezify.v1.MemberService
+      summary: ListAppMembers
+      description: ListAppMembers lists the members with a role on one app (owner, or that app's admin).
+      operationId: rezify.v1.MemberService.ListAppMembers
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: app_id
+        - name: afterId
+          in: query
+          description: Members after this id; empty for the first page.
+          schema:
+            type: string
+            title: after_id
+        - name: pageSize
+          in: query
+          description: 1 to 500; 0 means 100.
+          schema:
+            type: integer
+            title: page_size
+            format: int32
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListAppMembersResponse'
   /v1/dashboard/apps/{appId}/members/{memberId}:
     put:
       tags:

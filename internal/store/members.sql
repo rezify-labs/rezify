@@ -58,6 +58,13 @@ DELETE FROM member_roles WHERE member_id = $1 AND app_id = $2;
 -- A member holds at most one role per app; apps are few.
 SELECT app_id, role FROM member_roles WHERE member_id = $1 ORDER BY app_id LIMIT 1000;
 
+-- name: ListAppMembers :many
+-- Members holding a role on one app, keyset by member id (index member_roles_by_app).
+SELECT m.id, m.email, m.owner, m.status, (m.totp_enabled_at IS NOT NULL)::boolean AS totp_enabled, m.last_login_at, r.role
+FROM member_roles r JOIN members m ON m.id = r.member_id
+WHERE r.app_id = @app_id::uuid AND r.member_id > @after_id::uuid
+ORDER BY r.member_id LIMIT @page_size::integer;
+
 -- name: AppExists :one
 SELECT EXISTS (SELECT 1 FROM apps WHERE id = $1);
 

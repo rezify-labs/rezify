@@ -46,7 +46,7 @@ Everything for this project lives inside this folder. There is no need to search
 
 ## Rules for working here
 
-- **No commit or push without the owner's explicit OK for that commit.** Show what changed first.
+- **Claude commits, reviews and merges its own PRs** (owner OK, 2026-11-28): branch from `main`, PR into `main`, merge only after the full gate below and green CI. Never push to `main` directly.
 - **No AI attribution** in commits, PRs or comments (no `Co-Authored-By`, no "Generated with" footer).
 - Commits use the owner's personal identity (`mdarifahammedreza@gmail.com`), never a work email.
 - Every change goes through: plan → build (tests first) → test (real Postgres/Redis via testcontainers) → security review (own review plus an independent one, verify every finding) → load check (2k / 20k / 50k against the fake providers, `EXPLAIN ANALYZE` on hot queries) → PR.

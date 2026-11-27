@@ -66,6 +66,7 @@ type RateLimits struct {
 	DashboardPerIP          ratelimit.Limit
 	DashboardLoginFailures  ratelimit.Limit
 	DashboardMemberFailures ratelimit.Limit
+	DashboardTestSends      ratelimit.Limit
 }
 
 // TLS modes.
@@ -108,6 +109,7 @@ func Load(getenv func(string) string) (Config, error) {
 			DashboardPerIP:          ratelimit.Limit{Rate: 20, Burst: 200},
 			DashboardLoginFailures:  ratelimit.Limit{Rate: 0.1, Burst: 10}, // 6 a minute after 10
 			DashboardMemberFailures: ratelimit.Limit{Rate: 0.02, Burst: 5}, // about 1 a minute after 5
+			DashboardTestSends:      ratelimit.Limit{Rate: 0.2, Burst: 10}, // 12 a minute after 10
 		},
 	}
 	var errs []error
@@ -289,6 +291,7 @@ func loadProxiesAndLimits(getenv func(string) string, c *Config, errs []error) [
 		"REZIFY_RATE_LIMIT_DASHBOARD_PER_IP":          &c.RateLimits.DashboardPerIP,
 		"REZIFY_RATE_LIMIT_DASHBOARD_LOGIN_FAILURES":  &c.RateLimits.DashboardLoginFailures,
 		"REZIFY_RATE_LIMIT_DASHBOARD_MEMBER_FAILURES": &c.RateLimits.DashboardMemberFailures,
+		"REZIFY_RATE_LIMIT_DASHBOARD_TEST_SENDS":      &c.RateLimits.DashboardTestSends,
 	} {
 		v := getenv(name)
 		if v == "" {

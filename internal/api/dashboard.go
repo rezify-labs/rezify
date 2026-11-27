@@ -79,6 +79,7 @@ var procedurePermissions = map[string]permission{
 	rezifyv1connect.DashboardAuthServiceRevokeSessionProcedure: permMember,
 	rezifyv1connect.MemberServiceSetRoleProcedure:              permAppAdmin,
 	rezifyv1connect.MemberServiceRemoveRoleProcedure:           permAppAdmin,
+	rezifyv1connect.MemberServiceListAppMembersProcedure:       permAppAdmin,
 	rezifyv1connect.MemberServiceCreateMemberProcedure:         permOwner,
 	rezifyv1connect.MemberServiceListMembersProcedure:          permOwner,
 	rezifyv1connect.MemberServiceDisableMemberProcedure:        permOwner,
@@ -138,17 +139,19 @@ type memberCtxKey struct{}
 
 // memberCaller is the signed-in member, set by the dashboard interceptor.
 type memberCaller struct {
-	sessionID uuid.UUID
-	memberID  uuid.UUID
-	email     string
-	owner     bool
-	totp      bool
+	sessionID   uuid.UUID
+	memberID    uuid.UUID
+	email       string
+	owner       bool
+	totp        bool
+	requireTotp bool
 }
 
 const (
 	bucketDashIP      = "dip:"
 	bucketLoginFail   = "dloginfail:"
 	bucketLoginMember = "dloginacct:"
+	bucketTestSend    = "dtestsend:"
 )
 
 func dashboardAuthenticate(st *store.Store, lim *limits, log *slog.Logger) connect.ServerInterceptor {
@@ -216,7 +219,7 @@ func dashboardAuthenticate(st *store.Store, lim *limits, log *slog.Logger) conne
 			if perm == permOwner && !s.Owner {
 				return connect.NewError(connect.CodePermissionDenied, "only an owner may do this")
 			}
-			c := memberCaller{sessionID: s.ID, memberID: s.MemberID, email: s.Email, owner: s.Owner, totp: s.TotpEnabled}
+			c := memberCaller{sessionID: s.ID, memberID: s.MemberID, email: s.Email, owner: s.Owner, totp: s.TotpEnabled, requireTotp: s.RequireTotp}
 			ctx = context.WithValue(ctx, memberCtxKey{}, c)
 			if need, ok := envPermNeeds[perm]; ok {
 				ctx = context.WithValue(ctx, ctxKey{}, caller{member: &memberAccess{
@@ -499,7 +502,7 @@ func (d *dashboard) GetMe(ctx context.Context, _ *rezifyv1.GetMeRequest) (*rezif
 	}); err != nil {
 		return nil, d.unavailable("roles", err)
 	}
-	resp := &rezifyv1.GetMeResponse{MemberId: c.memberID.String(), Email: c.email, Owner: c.owner, TotpEnabled: c.totp}
+	resp := &rezifyv1.GetMeResponse{MemberId: c.memberID.String(), Email: c.email, Owner: c.owner, TotpEnabled: c.totp, TotpEnrollmentRequired: c.requireTotp && !c.totp, RequireTotp: c.requireTotp}
 	for _, r := range roles {
 		resp.Roles = append(resp.Roles, &rezifyv1.AppRole{AppId: r.AppID.String(), Role: roleNames[r.Role]})
 	}
@@ -792,6 +795,57 @@ func (d *dashboard) SetRole(ctx context.Context, req *rezifyv1.SetRoleRequest) (
 		return d.audit(ctx, q, c.memberID.String(), "member.role_set", "member:"+member.String(), map[string]string{"app": app.String(), "role": role})
 	})
 	return &rezifyv1.SetRoleResponse{}, d.roleErr(err)
+}
+
+func (d *dashboard) ListAppMembers(ctx context.Context, req *rezifyv1.ListAppMembersRequest) (*rezifyv1.ListAppMembersResponse, error) {
+	c, err := currentMember(ctx)
+	if err != nil {
+		return nil, err
+	}
+	app, err := uuid.Parse(req.GetAppId())
+	if err != nil {
+		return nil, invalid("app_id must be a UUID")
+	}
+	after := uuid.Nil
+	if req.GetAfterId() != "" {
+		if after, err = uuid.Parse(req.GetAfterId()); err != nil {
+			return nil, invalid("after_id must be a UUID")
+		}
+	}
+	size := req.GetPageSize()
+	if size == 0 {
+		size = 100
+	}
+	if size < 1 || size > 500 {
+		return nil, invalid("page_size must be 1 to 500")
+	}
+	var rows []db.ListAppMembersRow
+	err = d.st.Admin(ctx, func(q *db.Queries) error {
+		if err := d.appAdmin(ctx, q, c, app); err != nil {
+			return err
+		}
+		var err error
+		rows, err = q.ListAppMembers(ctx, db.ListAppMembersParams{AppID: app, AfterID: after, PageSize: size})
+		return err
+	})
+	if err != nil {
+		return nil, d.roleErr(err)
+	}
+	resp := &rezifyv1.ListAppMembersResponse{}
+	for _, r := range rows {
+		m := &rezifyv1.AppMember{
+			MemberId: r.ID.String(), Email: r.Email, Role: roleNames[r.Role], Owner: r.Owner,
+			Disabled: r.Status != "active", TotpEnabled: r.TotpEnabled,
+		}
+		if r.LastLoginAt != nil {
+			m.LastLoginAt = timestamppb.New(*r.LastLoginAt)
+		}
+		resp.Members = append(resp.Members, m)
+	}
+	if len(rows) == int(size) {
+		resp.NextAfterId = rows[len(rows)-1].ID.String()
+	}
+	return resp, nil
 }
 
 func (d *dashboard) roleErr(err error) error {

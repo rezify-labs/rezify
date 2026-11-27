@@ -59,6 +59,9 @@ const (
 	MemberServiceListMembersProcedure = "/rezify.v1.MemberService/ListMembers"
 	// MemberServiceSetRoleProcedure is the procedure name of the MemberService's SetRole RPC.
 	MemberServiceSetRoleProcedure = "/rezify.v1.MemberService/SetRole"
+	// MemberServiceListAppMembersProcedure is the procedure name of the MemberService's ListAppMembers
+	// RPC.
+	MemberServiceListAppMembersProcedure = "/rezify.v1.MemberService/ListAppMembers"
 	// MemberServiceRemoveRoleProcedure is the procedure name of the MemberService's RemoveRole RPC.
 	MemberServiceRemoveRoleProcedure = "/rezify.v1.MemberService/RemoveRole"
 	// MemberServiceDisableMemberProcedure is the procedure name of the MemberService's DisableMember
@@ -403,6 +406,13 @@ var (
 			Procedure:  MemberServiceSetRoleProcedure,
 		}
 	})
+	memberServiceListAppMembersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("MemberService").Methods().ByName("ListAppMembers"),
+			Procedure:  MemberServiceListAppMembersProcedure,
+		}
+	})
 	memberServiceRemoveRoleSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -434,6 +444,8 @@ type MemberServiceClient interface {
 	ListMembers(context.Context, *v1.ListMembersRequest) (*v1.ListMembersResponse, error)
 	// SetRole gives a member a role on an app (owner, or that app's admin).
 	SetRole(context.Context, *v1.SetRoleRequest) (*v1.SetRoleResponse, error)
+	// ListAppMembers lists the members with a role on one app (owner, or that app's admin).
+	ListAppMembers(context.Context, *v1.ListAppMembersRequest) (*v1.ListAppMembersResponse, error)
 	// RemoveRole takes a member's role on an app away (owner, or that app's admin).
 	RemoveRole(context.Context, *v1.RemoveRoleRequest) (*v1.RemoveRoleResponse, error)
 	// DisableMember stops a member from signing in and ends their sessions (owner only).
@@ -457,6 +469,8 @@ type MemberServiceHandler interface {
 	ListMembers(context.Context, *v1.ListMembersRequest) (*v1.ListMembersResponse, error)
 	// SetRole gives a member a role on an app (owner, or that app's admin).
 	SetRole(context.Context, *v1.SetRoleRequest) (*v1.SetRoleResponse, error)
+	// ListAppMembers lists the members with a role on one app (owner, or that app's admin).
+	ListAppMembers(context.Context, *v1.ListAppMembersRequest) (*v1.ListAppMembersResponse, error)
 	// RemoveRole takes a member's role on an app away (owner, or that app's admin).
 	RemoveRole(context.Context, *v1.RemoveRoleRequest) (*v1.RemoveRoleResponse, error)
 	// DisableMember stops a member from signing in and ends their sessions (owner only).
@@ -474,6 +488,7 @@ func RegisterMemberServiceHandler(server *connect.Server, svc MemberServiceHandl
 		connect.Method{Spec: memberServiceCreateMemberSpec(), Handler: adapter.createMember},
 		connect.Method{Spec: memberServiceListMembersSpec(), Handler: adapter.listMembers},
 		connect.Method{Spec: memberServiceSetRoleSpec(), Handler: adapter.setRole},
+		connect.Method{Spec: memberServiceListAppMembersSpec(), Handler: adapter.listAppMembers},
 		connect.Method{Spec: memberServiceRemoveRoleSpec(), Handler: adapter.removeRole},
 		connect.Method{Spec: memberServiceDisableMemberSpec(), Handler: adapter.disableMember},
 		connect.Method{Spec: memberServiceSetRequireTotpSpec(), Handler: adapter.setRequireTotp},
@@ -493,6 +508,10 @@ func (UnimplementedMemberServiceHandler) ListMembers(context.Context, *v1.ListMe
 
 func (UnimplementedMemberServiceHandler) SetRole(context.Context, *v1.SetRoleRequest) (*v1.SetRoleResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.MemberService.SetRole is not implemented")
+}
+
+func (UnimplementedMemberServiceHandler) ListAppMembers(context.Context, *v1.ListAppMembersRequest) (*v1.ListAppMembersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.MemberService.ListAppMembers is not implemented")
 }
 
 func (UnimplementedMemberServiceHandler) RemoveRole(context.Context, *v1.RemoveRoleRequest) (*v1.RemoveRoleResponse, error) {
@@ -530,6 +549,14 @@ func (c *memberServiceClient) ListMembers(ctx context.Context, req *v1.ListMembe
 func (c *memberServiceClient) SetRole(ctx context.Context, req *v1.SetRoleRequest) (*v1.SetRoleResponse, error) {
 	var res v1.SetRoleResponse
 	if err := c.client.CallUnary(ctx, memberServiceSetRoleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *memberServiceClient) ListAppMembers(ctx context.Context, req *v1.ListAppMembersRequest) (*v1.ListAppMembersResponse, error) {
+	var res v1.ListAppMembersResponse
+	if err := c.client.CallUnary(ctx, memberServiceListAppMembersSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -591,6 +618,18 @@ func (h memberServiceHandler) setRole(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	res, err := h.svc.SetRole(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h memberServiceHandler) listAppMembers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListAppMembersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListAppMembers(ctx, &req)
 	if err != nil {
 		return err
 	}

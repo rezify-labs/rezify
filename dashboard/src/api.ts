@@ -37,6 +37,8 @@ export type Me = {
   email: string;
   owner: boolean;
   totpEnabled: boolean;
+  totpEnrollmentRequired?: boolean;
+  requireTotp?: boolean;
   roles?: { appId: string; role: string }[];
 };
 
@@ -178,3 +180,70 @@ export type Overview = {
   health?: { pendingApprovals?: string; notifications24h?: string; failedNotifications24h?: string; failingWebhooks?: string };
 };
 export const getOverview = (env: string, range: "24h" | "7d") => api<Overview>("GET", `/v1/dashboard/environments/${env}/overview${qs({ range })}`);
+
+export type WebhookEndpoint = {
+  id: string;
+  url: string;
+  events?: string[];
+  description?: string;
+  enabled?: boolean;
+  disabledReason?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  previousSecretExpiresAt?: string;
+};
+export type WebhookDelivery = {
+  id: string;
+  eventId: string;
+  eventType: string;
+  attempt: number;
+  outcome: string;
+  statusCode?: number;
+  reason?: string;
+  durationMs?: number;
+  at: string;
+  replay?: boolean;
+};
+export const webhookEvents = ["notification.accepted", "delivery.sent", "delivery.failed", "device.invalidated"] as const;
+
+const hookBase = (env: string) => `${envBase(env)}/webhooks`;
+export const listWebhooks = (env: string) => api<{ endpoints?: WebhookEndpoint[] }>("GET", hookBase(env)).then((r) => r.endpoints ?? []);
+export const getWebhook = (env: string, id: string) => api<{ endpoint: WebhookEndpoint }>("GET", `${hookBase(env)}/${encodeURIComponent(id)}`).then((r) => r.endpoint);
+export const createWebhook = (env: string, body: { url: string; events: string[]; description: string }) =>
+  api<{ endpoint: WebhookEndpoint; secret: string }>("POST", hookBase(env), body);
+export const updateWebhook = (env: string, id: string, body: { url: string; events: string[]; description: string; enabled?: boolean }) =>
+  api<{ endpoint: WebhookEndpoint }>("PUT", `${hookBase(env)}/${encodeURIComponent(id)}`, body).then((r) => r.endpoint);
+export const deleteWebhook = (env: string, id: string) => api("DELETE", `${hookBase(env)}/${encodeURIComponent(id)}`);
+export const rotateWebhookSecret = (env: string, id: string, overlapSeconds: number) =>
+  api<{ secret: string }>("POST", `${hookBase(env)}/${encodeURIComponent(id)}/rotate-secret`, { overlapSeconds }).then((r) => r.secret);
+export const listWebhookDeliveries = (env: string, id: string, failedOnly: boolean, pageToken?: string) =>
+  api<{ deliveries?: WebhookDelivery[]; nextPageToken?: string }>(
+    "GET",
+    `${hookBase(env)}/${encodeURIComponent(id)}/deliveries${qs({ pageSize: 50, pageToken, failedOnly: failedOnly ? "true" : undefined })}`,
+  ).then((r): Page<WebhookDelivery> => ({ items: r.deliveries ?? [], next: r.nextPageToken }));
+export const replayWebhookEvent = (env: string, id: string, eventId: string) => api("POST", `${hookBase(env)}/${encodeURIComponent(id)}/replay`, { eventId });
+
+export type Role = "ROLE_ADMIN" | "ROLE_EDITOR" | "ROLE_VIEWER";
+export type AppMember = { memberId: string; email: string; role: Role; owner?: boolean; disabled?: boolean; totpEnabled?: boolean; lastLoginAt?: string };
+export type Member = { id: string; email: string; owner?: boolean; disabled?: boolean; totpEnabled?: boolean; createdAt?: string; lastLoginAt?: string };
+
+export const listAppMembers = (app: string, afterId?: string) =>
+  api<{ members?: AppMember[]; nextAfterId?: string }>("GET", `/v1/dashboard/apps/${app}/members${qs({ pageSize: 100, afterId })}`).then(
+    (r): Page<AppMember> => ({ items: r.members ?? [], next: r.nextAfterId }),
+  );
+export const setRole = (app: string, member: string, role: Role) => api("PUT", `/v1/dashboard/apps/${app}/members/${member}`, { role });
+export const removeRole = (app: string, member: string) => api("DELETE", `/v1/dashboard/apps/${app}/members/${member}`);
+export const listMembers = (afterId?: string) =>
+  api<{ members?: Member[]; nextAfterId?: string }>("GET", `/v1/dashboard/members${qs({ pageSize: 100, afterId })}`).then(
+    (r): Page<Member> => ({ items: r.members ?? [], next: r.nextAfterId }),
+  );
+export const createMember = (email: string, password: string, owner: boolean) =>
+  api<{ memberId: string }>("POST", "/v1/dashboard/members", { email, password, owner }).then((r) => r.memberId);
+export const disableMember = (id: string) => api("POST", `/v1/dashboard/members/${id}:disable`, {});
+export const setRequireTotp = (requireTotp: boolean) => api("PUT", "/v1/dashboard/settings/require-totp", { requireTotp });
+
+export type Session = { id: string; ip?: string; userAgent?: string; createdAt?: string; lastSeenAt?: string; expiresAt?: string; current?: boolean };
+export const listSessions = () => api<{ sessions?: Session[] }>("GET", "/v1/dashboard/sessions").then((r) => r.sessions ?? []);
+export const revokeSession = (id: string) => api("POST", `/v1/dashboard/sessions/${id}:revoke`, {});
+export const enrollTotp = () => api<{ provisioningUri: string }>("POST", "/v1/dashboard/totp:enroll", {}).then((r) => r.provisioningUri);
+export const confirmTotp = (code: string) => api("POST", "/v1/dashboard/totp:confirm", { code });

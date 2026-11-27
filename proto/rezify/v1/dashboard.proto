@@ -88,6 +88,11 @@ service MemberService {
     };
   }
 
+  // ListAppMembers lists the members with a role on one app (owner, or that app's admin).
+  rpc ListAppMembers(ListAppMembersRequest) returns (ListAppMembersResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/apps/{app_id}/members"};
+  }
+
   // RemoveRole takes a member's role on an app away (owner, or that app's admin).
   rpc RemoveRole(RemoveRoleRequest) returns (RemoveRoleResponse) {
     option (google.api.http) = {delete: "/v1/dashboard/apps/{app_id}/members/{member_id}"};
@@ -151,6 +156,10 @@ message GetMeResponse {
   bool owner = 3;
   bool totp_enabled = 4;
   repeated AppRole roles = 5;
+  // As in LoginResponse: only TOTP enrolment, GetMe and Logout work until it is confirmed.
+  bool totp_enrollment_required = 6;
+  // The install requires TOTP of every member (SetRequireTotp).
+  bool require_totp = 7;
 }
 
 message ListSessionsRequest {}
@@ -229,6 +238,30 @@ message SetRoleRequest {
 }
 
 message SetRoleResponse {}
+
+message ListAppMembersRequest {
+  string app_id = 1;
+  // Members after this id; empty for the first page.
+  string after_id = 2;
+  // 1 to 500; 0 means 100.
+  int32 page_size = 3;
+}
+
+message AppMember {
+  string member_id = 1;
+  string email = 2;
+  Role role = 3;
+  bool owner = 4;
+  bool disabled = 5;
+  bool totp_enabled = 6;
+  google.protobuf.Timestamp last_login_at = 7;
+}
+
+message ListAppMembersResponse {
+  repeated AppMember members = 1;
+  // Pass as after_id for the next page; empty on the last page.
+  string next_after_id = 2;
+}
 
 message RemoveRoleRequest {
   string app_id = 1;

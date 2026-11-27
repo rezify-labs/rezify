@@ -236,6 +236,58 @@ func (q *Queries) GetSession(ctx context.Context, tokenHash []byte) (GetSessionR
 	return i, err
 }
 
+const listAppMembers = `-- name: ListAppMembers :many
+SELECT m.id, m.email, m.owner, m.status, (m.totp_enabled_at IS NOT NULL)::boolean AS totp_enabled, m.last_login_at, r.role
+FROM member_roles r JOIN members m ON m.id = r.member_id
+WHERE r.app_id = $1::uuid AND r.member_id > $2::uuid
+ORDER BY r.member_id LIMIT $3::integer
+`
+
+type ListAppMembersParams struct {
+	AppID    uuid.UUID
+	AfterID  uuid.UUID
+	PageSize int32
+}
+
+type ListAppMembersRow struct {
+	ID          uuid.UUID
+	Email       string
+	Owner       bool
+	Status      string
+	TotpEnabled bool
+	LastLoginAt *time.Time
+	Role        string
+}
+
+// Members holding a role on one app, keyset by member id (index member_roles_by_app).
+func (q *Queries) ListAppMembers(ctx context.Context, arg ListAppMembersParams) ([]ListAppMembersRow, error) {
+	rows, err := q.db.Query(ctx, listAppMembers, arg.AppID, arg.AfterID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAppMembersRow
+	for rows.Next() {
+		var i ListAppMembersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Owner,
+			&i.Status,
+			&i.TotpEnabled,
+			&i.LastLoginAt,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAppsWithEnvironments = `-- name: ListAppsWithEnvironments :many
 SELECT a.id AS app_id, a.name AS app_name, e.id AS env_id, e.kind, e.public_key
 FROM apps a JOIN environments e ON e.app_id = a.id

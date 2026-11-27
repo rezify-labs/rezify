@@ -31,6 +31,7 @@ type credentialAPI struct {
 	st   *store.Store
 	keys *secrets.KeyRing // nil: credentials cannot be sealed
 	test TestSender       // nil: test sends are unavailable (no worker providers here)
+	lim  *limits
 	log  *slog.Logger
 }
 
@@ -132,6 +133,15 @@ func (c *credentialAPI) TestSend(ctx context.Context, req *rezifyv1.TestSendRequ
 	}
 	if c.test == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "test sends need the worker role in this process")
+	}
+	// Each test send builds a provider client and calls the provider, so an environment
+	// gets a few, whoever asks and from wherever.
+	if d := c.lim.check(ctx, false, bucketTestSend+env.String(), c.lim.o.DashboardTestSends); !d.Allowed {
+		info, ok := connect.CallInfoForServerContext(ctx)
+		if !ok {
+			return nil, connect.NewError(connect.CodeInternal, "internal error")
+		}
+		return nil, tooMany(info, d, "too many test sends for this environment; wait before trying again")
 	}
 	res, err := c.test(ctx, env, req.GetProvider(), req.GetToken())
 	if errors.Is(err, credentials.ErrNotFound) {

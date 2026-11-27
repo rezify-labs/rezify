@@ -28,3 +28,9 @@ dev/.state/
 /internal/dashboardui/dist/*
 !/internal/dashboardui/dist/.gitkeep
 /dashboard/node_modules/
+
+# Playwright
+/dashboard/e2e/.state/
+/dashboard/test-results/
+/dashboard/playwright-report/
+/dashboard/.vite/
