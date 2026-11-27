@@ -2,8 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 
 	"github.com/rezify-labs/rezify/internal/egress"
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
+	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -30,11 +34,12 @@ type webhookAPI struct {
 	st    *store.Store
 	svc   *webhooks.Service // nil without master keys
 	guard *egress.Guard
+	q     queue.Driver
 	log   *slog.Logger
 }
 
-func newWebhookAPI(st *store.Store, keys *secrets.KeyRing, guard *egress.Guard, log *slog.Logger) *webhookAPI {
-	w := &webhookAPI{st: st, guard: guard, log: log}
+func newWebhookAPI(st *store.Store, keys *secrets.KeyRing, guard *egress.Guard, q queue.Driver, log *slog.Logger) *webhookAPI {
+	w := &webhookAPI{st: st, guard: guard, q: q, log: log}
 	if w.guard == nil {
 		w.guard = &egress.Guard{}
 	}
@@ -245,4 +250,155 @@ func (w *webhookAPI) RotateWebhookSecret(ctx context.Context, req *rezifyv1.Rota
 		return nil, w.dbError("rotate", err)
 	}
 	return &rezifyv1.RotateWebhookSecretResponse{Secret: secret}, nil
+}
+
+const (
+	defaultLogPage = 50
+	maxLogPage     = 100
+	logRetention   = 30 * 24 * time.Hour
+)
+
+var errBadPageToken = invalid("page_token is not one this API returned")
+
+// logCursor is a page token: the last row's time and id, opaque to callers.
+func logCursor(ts time.Time, id uuid.UUID) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(ts.UnixNano(), 10) + ":" + id.String()))
+}
+
+func parseLogCursor(tok string) (time.Time, uuid.UUID, error) {
+	b, err := base64.RawURLEncoding.DecodeString(tok)
+	if err != nil {
+		return time.Time{}, uuid.Nil, errBadPageToken
+	}
+	ns, id, ok := strings.Cut(string(b), ":")
+	n, nerr := strconv.ParseInt(ns, 10, 64)
+	u, uerr := uuid.Parse(id)
+	if !ok || nerr != nil || uerr != nil {
+		return time.Time{}, uuid.Nil, errBadPageToken
+	}
+	return time.Unix(0, n), u, nil
+}
+
+func (w *webhookAPI) ListWebhookDeliveries(ctx context.Context, req *rezifyv1.ListWebhookDeliveriesRequest) (*rezifyv1.ListWebhookDeliveriesResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	id, err := endpointID(req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	size := int(req.GetPageSize())
+	switch {
+	case size == 0:
+		size = defaultLogPage
+	case size < 0 || size > maxLogPage:
+		return nil, invalid("page_size must be 1 to 100")
+	}
+	beforeTS, beforeID := time.Now().Add(time.Hour), uuid.Max
+	if tok := req.GetPageToken(); tok != "" {
+		if beforeTS, beforeID, err = parseLogCursor(tok); err != nil {
+			return nil, err
+		}
+	}
+	var rows []db.ListWebhookDeliveriesRow
+	if err := w.st.InEnv(ctx, env, func(q *db.Queries) error {
+		if _, err := q.GetWebhookEndpoint(ctx, db.GetWebhookEndpointParams{EnvID: env, ID: id}); err != nil {
+			return err
+		}
+		p := db.ListWebhookDeliveriesParams{
+			EnvID: env, EndpointID: id, Since: time.Now().Add(-logRetention), BeforeTs: beforeTS, BeforeID: beforeID,
+			MaxRows: int32(size + 1), //nolint:gosec // at most 101
+		}
+		var err error
+		if req.GetFailedOnly() {
+			var fr []db.ListFailedWebhookDeliveriesRow
+			fr, err = q.ListFailedWebhookDeliveries(ctx, db.ListFailedWebhookDeliveriesParams(p))
+			for _, r := range fr {
+				rows = append(rows, db.ListWebhookDeliveriesRow(r))
+			}
+			return err
+		}
+		rows, err = q.ListWebhookDeliveries(ctx, p)
+		return err
+	}); err != nil {
+		return nil, w.dbError("list deliveries", err)
+	}
+	out := &rezifyv1.ListWebhookDeliveriesResponse{}
+	if len(rows) > size {
+		rows = rows[:size]
+		last := rows[size-1]
+		out.NextPageToken = logCursor(last.Ts, last.ID)
+	}
+	for _, r := range rows {
+		d := &rezifyv1.WebhookDelivery{
+			Id: r.ID.String(), EventId: "evt_" + r.EventID.String(), EventType: r.EventType, Attempt: r.Attempt,
+			Outcome: r.Outcome, Reason: r.Reason, DurationMs: r.DurationMs, At: timestamppb.New(r.Ts), Replay: r.Replay,
+		}
+		if r.StatusCode != nil {
+			d.StatusCode = *r.StatusCode
+		}
+		out.Deliveries = append(out.Deliveries, d)
+	}
+	return out, nil
+}
+
+var (
+	errEventNotFound = connect.NewError(connect.CodeNotFound, "event not found")
+	errNotSubscribed = invalid("the endpoint does not subscribe to this event's type")
+)
+
+func (w *webhookAPI) ReplayWebhookEvent(ctx context.Context, req *rezifyv1.ReplayWebhookEventRequest) (*rezifyv1.ReplayWebhookEventResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	id, err := endpointID(req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	ev, err := uuid.Parse(strings.TrimPrefix(req.GetEventId(), "evt_"))
+	if err != nil {
+		return nil, errEventNotFound
+	}
+	if w.q == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "replay needs the job queue")
+	}
+	errDisabled := connect.NewError(connect.CodeFailedPrecondition, "the endpoint is disabled: enable it first")
+	err = w.st.InEnv(ctx, env, func(q *db.Queries) error {
+		ep, err := q.GetWebhookEndpoint(ctx, db.GetWebhookEndpointParams{EnvID: env, ID: id})
+		if err != nil {
+			return err
+		}
+		if !ep.Enabled {
+			return errDisabled
+		}
+		e, err := q.GetWebhookEvent(ctx, db.GetWebhookEventParams{EnvID: env, ID: ev})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errEventNotFound
+		} else if err != nil {
+			return err
+		}
+		if !slices.Contains(ep.Events, e.Type) {
+			return errNotSubscribed
+		}
+		return nil
+	})
+	if errors.Is(err, errEventNotFound) || errors.Is(err, errDisabled) || errors.Is(err, errNotSubscribed) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, w.dbError("replay", err)
+	}
+	if err := webhooks.EnqueueReplay(ctx, w.q, env, id, ev); err != nil {
+		w.log.Error("webhooks: queueing a replay failed", "err", err)
+		return nil, connect.NewError(connect.CodeUnavailable, "the job queue is unavailable; try again")
+	}
+	// Audited once queued, so the log never records a replay that was not.
+	if err := w.st.InEnv(ctx, env, func(q *db.Queries) error {
+		return auditAs(ctx, q, env, "webhook_event.replayed", "webhook_endpoint:"+id.String(), map[string]any{"event": "evt_" + ev.String()})
+	}); err != nil {
+		w.log.Error("webhooks: auditing a replay failed", "err", err)
+	}
+	return &rezifyv1.ReplayWebhookEventResponse{}, nil
 }

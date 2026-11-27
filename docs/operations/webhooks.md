@@ -60,6 +60,21 @@ Every request is a POST with a JSON body:
 - **Concurrency:** Rezify sends at most 8 requests at once to one endpoint (per worker process), so a slow endpoint delays only its own events.
 - **Redirects:** Rezify does not follow redirects. A 3xx counts as a failure.
 
+## The delivery log and replay
+
+```sh
+# The last attempts for an endpoint, newest first (pageSize 1 to 100; failedOnly=true for failures)
+curl "$REZIFY/v1/environments/$ENV/webhooks/$ID/deliveries?pageSize=20&failedOnly=true" -H "Authorization: Bearer $KEY"
+
+# Send one event to the endpoint again
+curl -X POST "$REZIFY/v1/environments/$ENV/webhooks/$ID/replay" \
+  -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"eventId": "evt_0193…"}'
+```
+
+- **What a log entry shows:** the event, the attempt number, `delivered` or `failed`, your HTTP status, the reason it failed (`status 503`, `timeout`, `connection failed`, `address not allowed`), how long the request took, and whether it was a replay. The attempt number can skip values, because short waits while your endpoint is busy count too.
+- **Not logged:** what your endpoint answered. Attempts are kept for 30 days. Pass `nextPageToken` as `pageToken` to get the next page.
+- **Replay:** sends the event again, with the same body and a fresh signature. It works for events from the last 30 days. An event older than 24 hours is tried once and not retried. A disabled endpoint must be enabled first, and the endpoint must subscribe to the event's type.
+
 ## Checking a request
 
 Each request carries two headers:

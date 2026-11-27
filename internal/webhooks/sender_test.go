@@ -2,8 +2,10 @@ package webhooks
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -429,5 +431,166 @@ func TestUnopenableSecretDoesNotBlameTheEndpoint(t *testing.T) {
 	}
 	if endpointRow(t, f).FailingSince != nil {
 		t.Fatal("the endpoint was blamed for Rezify's own key problem")
+	}
+}
+
+func logRows(t *testing.T, f senderFixture) []db.ListWebhookDeliveriesRow {
+	t.Helper()
+	ctx := context.Background()
+	var rows []db.ListWebhookDeliveriesRow
+	if err := f.st.InEnv(ctx, f.env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListWebhookDeliveries(ctx, db.ListWebhookDeliveriesParams{
+			EnvID: f.env, EndpointID: f.endpoint.ID, Since: time.Now().Add(-time.Hour),
+			BeforeTs: time.Now().Add(time.Hour), BeforeID: uuid.Max, MaxRows: 100,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// Every attempt is logged: delivered with its status, failed with its status or reason;
+// a busy deferral is not an attempt.
+func TestAttemptsAreLogged(t *testing.T) {
+	f := newSenderFixture(t)
+	ctx := context.Background()
+	id, job := f.event(t, time.Now())
+	if err := SenderHandler(f.opts)(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	f.rec.status.Store(503)
+	job.Attempt = 2
+	_ = SenderHandler(f.opts)(ctx, job)
+	rows := logRows(t, f)
+	if len(rows) != 2 {
+		t.Fatalf("%d log rows; want 2", len(rows))
+	}
+	failed, ok := rows[0], rows[1] // newest first
+	if ok.Outcome != "delivered" || ok.StatusCode == nil || *ok.StatusCode != 200 || ok.Attempt != 1 || ok.EventID != id || ok.EventType != EventNotificationAccepted {
+		t.Fatalf("delivered row %+v", ok)
+	}
+	if failed.Outcome != "failed" || failed.StatusCode == nil || *failed.StatusCode != 503 || failed.Reason != "status 503" || failed.Attempt != 2 {
+		t.Fatalf("failed row %+v", failed)
+	}
+}
+
+// Without today's log partition the attempt's row is lost, but the send is not failed
+// (and so not repeated).
+func TestMissingLogPartitionDoesNotFailTheSend(t *testing.T) {
+	f := newSenderFixture(t)
+	ctx := context.Background()
+	owner, err := pgx.Connect(ctx, storetest.OwnerURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx) //nolint:errcheck // test cleanup
+	today := "webhook_deliveries_" + time.Now().UTC().Format("2006_01_02")
+	if _, err := owner.Exec(ctx, `DROP TABLE `+today); err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Exec(ctx, `SELECT rezify_ensure_webhook_delivery_partitions(7)`) //nolint:errcheck // test cleanup
+	_, job := f.event(t, time.Now())
+	if err := SenderHandler(f.opts)(ctx, job); err != nil {
+		t.Fatalf("send failed because its log row could not be written: %v", err)
+	}
+	if len(f.rec.requests()) != 1 {
+		t.Fatal("not sent")
+	}
+}
+
+// A status outside 100-599 (Go accepts any three digits) is still logged, without the
+// code, rather than dropped by the column's check; a replay is marked as one.
+func TestOddStatusesAndReplaysAreLogged(t *testing.T) {
+	f := newSenderFixture(t)
+	ctx := context.Background()
+	f.rec.status.Store(299) // 2xx: delivered
+	_, job := f.event(t, time.Now())
+	if err := SenderHandler(f.opts)(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if got := badStatusRow(t, f, 999); got.Reason != "status 999" || got.StatusCode != nil || got.Outcome != "failed" {
+		t.Fatalf("a 999 answer was logged as %+v", got)
+	}
+	rows := logRows(t, f)
+	for _, r := range rows {
+		if r.Replay {
+			t.Fatalf("an ordinary send was logged as a replay: %+v", r)
+		}
+	}
+	id, _ := f.event(t, time.Now())
+	rj := jobFor(t, Job{EventID: id, EnvID: f.env, EndpointID: f.endpoint.ID, Replay: true}, 1)
+	if err := SenderHandler(f.opts)(ctx, rj); err != nil {
+		t.Fatal(err)
+	}
+	if rows := logRows(t, f); !rows[0].Replay {
+		t.Fatalf("a replay was not marked: %+v", rows[0])
+	}
+}
+
+// badStatusRow sends one event to a raw TCP receiver answering with status and returns
+// the logged row.
+func badStatusRow(t *testing.T, f senderFixture, status int) db.ListWebhookDeliveriesRow {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close() //nolint:errcheck // test cleanup
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close() //nolint:errcheck // test cleanup
+				buf := make([]byte, 64<<10)
+				_, _ = c.Read(buf)
+				_, _ = fmt.Fprintf(c, "HTTP/1.1 %d Odd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", status)
+			}()
+		}
+	}()
+	ctx := context.Background()
+	ep, _, err := f.svc.Create(ctx, f.env, "http://"+ln.Addr().String()+"/odd", Events, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := f.event(t, time.Now())
+	_ = SenderHandler(f.opts)(ctx, jobFor(t, Job{EventID: id, EnvID: f.env, EndpointID: ep.ID}, 1))
+	var rows []db.ListWebhookDeliveriesRow
+	if err := f.st.InEnv(ctx, f.env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListWebhookDeliveries(ctx, db.ListWebhookDeliveriesParams{
+			EnvID: f.env, EndpointID: ep.ID, Since: time.Now().Add(-time.Hour), BeforeTs: time.Now().Add(time.Hour), BeforeID: uuid.Max, MaxRows: 10,
+		})
+		return err
+	}); err != nil || len(rows) != 1 {
+		t.Fatalf("%d rows, %v; want the attempt logged", len(rows), err)
+	}
+	return rows[0]
+}
+
+// EnqueueReplay queues a job marked as a replay, once while pending.
+func TestEnqueueReplay(t *testing.T) {
+	ctx := context.Background()
+	q := memqueue.New()
+	env, ep, ev := uuid.New(), uuid.New(), uuid.New()
+	for range 2 {
+		if err := EnqueueReplay(ctx, q, env, ep, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var jobs []Job
+	cctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	_ = q.Consume(cctx, queue.ConsumeOptions{Queue: QueueWebhooks}, func(_ context.Context, j queue.Job) error {
+		d, err := decodeJob(j.Payload)
+		jobs = append(jobs, d)
+		return err
+	})
+	if len(jobs) != 1 || !jobs[0].Replay || jobs[0].EventID != ev || jobs[0].EndpointID != ep {
+		t.Fatalf("jobs %+v; want one replay of the event", jobs)
 	}
 }

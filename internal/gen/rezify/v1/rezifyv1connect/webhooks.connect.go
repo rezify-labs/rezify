@@ -42,6 +42,12 @@ const (
 	// WebhookServiceRotateWebhookSecretProcedure is the procedure name of the WebhookService's
 	// RotateWebhookSecret RPC.
 	WebhookServiceRotateWebhookSecretProcedure = "/rezify.v1.WebhookService/RotateWebhookSecret"
+	// WebhookServiceListWebhookDeliveriesProcedure is the procedure name of the WebhookService's
+	// ListWebhookDeliveries RPC.
+	WebhookServiceListWebhookDeliveriesProcedure = "/rezify.v1.WebhookService/ListWebhookDeliveries"
+	// WebhookServiceReplayWebhookEventProcedure is the procedure name of the WebhookService's
+	// ReplayWebhookEvent RPC.
+	WebhookServiceReplayWebhookEventProcedure = "/rezify.v1.WebhookService/ReplayWebhookEvent"
 )
 
 var (
@@ -87,6 +93,20 @@ var (
 			Procedure:  WebhookServiceRotateWebhookSecretProcedure,
 		}
 	})
+	webhookServiceListWebhookDeliveriesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_webhooks_proto.Services().ByName("WebhookService").Methods().ByName("ListWebhookDeliveries"),
+			Procedure:  WebhookServiceListWebhookDeliveriesProcedure,
+		}
+	})
+	webhookServiceReplayWebhookEventSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_webhooks_proto.Services().ByName("WebhookService").Methods().ByName("ReplayWebhookEvent"),
+			Procedure:  WebhookServiceReplayWebhookEventProcedure,
+		}
+	})
 )
 
 // WebhookServiceClient is a client for the rezify.v1.WebhookService service.
@@ -102,6 +122,12 @@ type WebhookServiceClient interface {
 	// RotateWebhookSecret returns a new secret, shown only this once. The previous one
 	// keeps signing for overlap_seconds (0 to 604800; unset means 86400).
 	RotateWebhookSecret(context.Context, *v1.RotateWebhookSecretRequest) (*v1.RotateWebhookSecretResponse, error)
+	// ListWebhookDeliveries returns an endpoint's attempts of the last 30 days, newest
+	// first, in pages.
+	ListWebhookDeliveries(context.Context, *v1.ListWebhookDeliveriesRequest) (*v1.ListWebhookDeliveriesResponse, error)
+	// ReplayWebhookEvent sends a kept event (30 days) to the endpoint again: the same body,
+	// freshly signed. An event older than 24 hours is tried once and not retried.
+	ReplayWebhookEvent(context.Context, *v1.ReplayWebhookEventRequest) (*v1.ReplayWebhookEventResponse, error)
 }
 
 // NewWebhookServiceClient constructs a client for the rezify.v1.WebhookService service. Multiple
@@ -123,6 +149,12 @@ type WebhookServiceHandler interface {
 	// RotateWebhookSecret returns a new secret, shown only this once. The previous one
 	// keeps signing for overlap_seconds (0 to 604800; unset means 86400).
 	RotateWebhookSecret(context.Context, *v1.RotateWebhookSecretRequest) (*v1.RotateWebhookSecretResponse, error)
+	// ListWebhookDeliveries returns an endpoint's attempts of the last 30 days, newest
+	// first, in pages.
+	ListWebhookDeliveries(context.Context, *v1.ListWebhookDeliveriesRequest) (*v1.ListWebhookDeliveriesResponse, error)
+	// ReplayWebhookEvent sends a kept event (30 days) to the endpoint again: the same body,
+	// freshly signed. An event older than 24 hours is tried once and not retried.
+	ReplayWebhookEvent(context.Context, *v1.ReplayWebhookEventRequest) (*v1.ReplayWebhookEventResponse, error)
 }
 
 // RegisterWebhookServiceHandler registers svc as the rezify.v1.WebhookService implementation on
@@ -136,6 +168,8 @@ func RegisterWebhookServiceHandler(server *connect.Server, svc WebhookServiceHan
 		connect.Method{Spec: webhookServiceUpdateWebhookEndpointSpec(), Handler: adapter.updateWebhookEndpoint},
 		connect.Method{Spec: webhookServiceDeleteWebhookEndpointSpec(), Handler: adapter.deleteWebhookEndpoint},
 		connect.Method{Spec: webhookServiceRotateWebhookSecretSpec(), Handler: adapter.rotateWebhookSecret},
+		connect.Method{Spec: webhookServiceListWebhookDeliveriesSpec(), Handler: adapter.listWebhookDeliveries},
+		connect.Method{Spec: webhookServiceReplayWebhookEventSpec(), Handler: adapter.replayWebhookEvent},
 	)
 }
 
@@ -164,6 +198,14 @@ func (UnimplementedWebhookServiceHandler) DeleteWebhookEndpoint(context.Context,
 
 func (UnimplementedWebhookServiceHandler) RotateWebhookSecret(context.Context, *v1.RotateWebhookSecretRequest) (*v1.RotateWebhookSecretResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WebhookService.RotateWebhookSecret is not implemented")
+}
+
+func (UnimplementedWebhookServiceHandler) ListWebhookDeliveries(context.Context, *v1.ListWebhookDeliveriesRequest) (*v1.ListWebhookDeliveriesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WebhookService.ListWebhookDeliveries is not implemented")
+}
+
+func (UnimplementedWebhookServiceHandler) ReplayWebhookEvent(context.Context, *v1.ReplayWebhookEventRequest) (*v1.ReplayWebhookEventResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WebhookService.ReplayWebhookEvent is not implemented")
 }
 
 type webhookServiceClient struct {
@@ -213,6 +255,22 @@ func (c *webhookServiceClient) DeleteWebhookEndpoint(ctx context.Context, req *v
 func (c *webhookServiceClient) RotateWebhookSecret(ctx context.Context, req *v1.RotateWebhookSecretRequest) (*v1.RotateWebhookSecretResponse, error) {
 	var res v1.RotateWebhookSecretResponse
 	if err := c.client.CallUnary(ctx, webhookServiceRotateWebhookSecretSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *webhookServiceClient) ListWebhookDeliveries(ctx context.Context, req *v1.ListWebhookDeliveriesRequest) (*v1.ListWebhookDeliveriesResponse, error) {
+	var res v1.ListWebhookDeliveriesResponse
+	if err := c.client.CallUnary(ctx, webhookServiceListWebhookDeliveriesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *webhookServiceClient) ReplayWebhookEvent(ctx context.Context, req *v1.ReplayWebhookEventRequest) (*v1.ReplayWebhookEventResponse, error) {
+	var res v1.ReplayWebhookEventResponse
+	if err := c.client.CallUnary(ctx, webhookServiceReplayWebhookEventSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -286,6 +344,30 @@ func (h webhookServiceHandler) rotateWebhookSecret(ctx context.Context, _ connec
 		return err
 	}
 	res, err := h.svc.RotateWebhookSecret(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h webhookServiceHandler) listWebhookDeliveries(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListWebhookDeliveriesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListWebhookDeliveries(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h webhookServiceHandler) replayWebhookEvent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReplayWebhookEventRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReplayWebhookEvent(ctx, &req)
 	if err != nil {
 		return err
 	}

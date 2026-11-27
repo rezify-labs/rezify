@@ -252,6 +252,21 @@ type TlsCache struct {
 	UpdatedAt  time.Time
 }
 
+type WebhookDelivery struct {
+	ID         uuid.UUID
+	EnvID      uuid.UUID
+	EndpointID uuid.UUID
+	EventID    uuid.UUID
+	EventType  string
+	Attempt    int32
+	Outcome    string
+	StatusCode *int32
+	Reason     string
+	DurationMs int32
+	Replay     bool
+	Ts         time.Time
+}
+
 type WebhookEndpoint struct {
 	ID             uuid.UUID
 	EnvID          uuid.UUID

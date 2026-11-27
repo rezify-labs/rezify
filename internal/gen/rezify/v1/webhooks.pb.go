@@ -762,6 +762,360 @@ func (x *RotateWebhookSecretResponse) GetSecret() string {
 	return ""
 }
 
+// One attempt to send an event to an endpoint.
+type WebhookDelivery struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// evt_ followed by the event's id, as in the Rezify-Event-Id header.
+	EventId   string `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	EventType string `protobuf:"bytes,3,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	// The queue's delivery number for this job: retries and short deferrals of a busy
+	// endpoint both raise it, so it can skip numbers. A replay starts again at 1.
+	Attempt int32 `protobuf:"varint,4,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// "delivered" (a 2xx answer) or "failed".
+	Outcome string `protobuf:"bytes,5,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// The endpoint's HTTP status; 0 when no answer came, or one outside 100-599 (the
+	// reason then says which).
+	StatusCode int32 `protobuf:"varint,6,opt,name=status_code,json=statusCode,proto3" json:"status_code,omitempty"`
+	// Why it failed: "status 503", "timeout", "connection failed", "address not allowed".
+	Reason     string                 `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`
+	DurationMs int32                  `protobuf:"varint,8,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	At         *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=at,proto3" json:"at,omitempty"`
+	// Sent through ReplayWebhookEvent.
+	Replay        bool `protobuf:"varint,10,opt,name=replay,proto3" json:"replay,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WebhookDelivery) Reset() {
+	*x = WebhookDelivery{}
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WebhookDelivery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WebhookDelivery) ProtoMessage() {}
+
+func (x *WebhookDelivery) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WebhookDelivery.ProtoReflect.Descriptor instead.
+func (*WebhookDelivery) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_webhooks_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *WebhookDelivery) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *WebhookDelivery) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *WebhookDelivery) GetEventType() string {
+	if x != nil {
+		return x.EventType
+	}
+	return ""
+}
+
+func (x *WebhookDelivery) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *WebhookDelivery) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *WebhookDelivery) GetStatusCode() int32 {
+	if x != nil {
+		return x.StatusCode
+	}
+	return 0
+}
+
+func (x *WebhookDelivery) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *WebhookDelivery) GetDurationMs() int32 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *WebhookDelivery) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *WebhookDelivery) GetReplay() bool {
+	if x != nil {
+		return x.Replay
+	}
+	return false
+}
+
+type ListWebhookDeliveriesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// 1 to 100; 0 means 50.
+	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// From a previous response's next_page_token.
+	PageToken string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// Only failed attempts.
+	FailedOnly    bool `protobuf:"varint,5,opt,name=failed_only,json=failedOnly,proto3" json:"failed_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWebhookDeliveriesRequest) Reset() {
+	*x = ListWebhookDeliveriesRequest{}
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWebhookDeliveriesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWebhookDeliveriesRequest) ProtoMessage() {}
+
+func (x *ListWebhookDeliveriesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWebhookDeliveriesRequest.ProtoReflect.Descriptor instead.
+func (*ListWebhookDeliveriesRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_webhooks_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ListWebhookDeliveriesRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *ListWebhookDeliveriesRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ListWebhookDeliveriesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListWebhookDeliveriesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+func (x *ListWebhookDeliveriesRequest) GetFailedOnly() bool {
+	if x != nil {
+		return x.FailedOnly
+	}
+	return false
+}
+
+type ListWebhookDeliveriesResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Deliveries []*WebhookDelivery     `protobuf:"bytes,1,rep,name=deliveries,proto3" json:"deliveries,omitempty"`
+	// Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWebhookDeliveriesResponse) Reset() {
+	*x = ListWebhookDeliveriesResponse{}
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWebhookDeliveriesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWebhookDeliveriesResponse) ProtoMessage() {}
+
+func (x *ListWebhookDeliveriesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWebhookDeliveriesResponse.ProtoReflect.Descriptor instead.
+func (*ListWebhookDeliveriesResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_webhooks_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ListWebhookDeliveriesResponse) GetDeliveries() []*WebhookDelivery {
+	if x != nil {
+		return x.Deliveries
+	}
+	return nil
+}
+
+func (x *ListWebhookDeliveriesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type ReplayWebhookEventRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// As in the Rezify-Event-Id header (evt_...) or the bare id.
+	EventId       string `protobuf:"bytes,3,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplayWebhookEventRequest) Reset() {
+	*x = ReplayWebhookEventRequest{}
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplayWebhookEventRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplayWebhookEventRequest) ProtoMessage() {}
+
+func (x *ReplayWebhookEventRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplayWebhookEventRequest.ProtoReflect.Descriptor instead.
+func (*ReplayWebhookEventRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_webhooks_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ReplayWebhookEventRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *ReplayWebhookEventRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ReplayWebhookEventRequest) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+type ReplayWebhookEventResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplayWebhookEventResponse) Reset() {
+	*x = ReplayWebhookEventResponse{}
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplayWebhookEventResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplayWebhookEventResponse) ProtoMessage() {}
+
+func (x *ReplayWebhookEventResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_webhooks_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplayWebhookEventResponse.ProtoReflect.Descriptor instead.
+func (*ReplayWebhookEventResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_webhooks_proto_rawDescGZIP(), []int{17}
+}
+
 var File_rezify_v1_webhooks_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_webhooks_proto_rawDesc = "" +
@@ -817,14 +1171,50 @@ const file_rezify_v1_webhooks_proto_rawDesc = "" +
 	"\x0foverlap_seconds\x18\x03 \x01(\x03H\x00R\x0eoverlapSeconds\x88\x01\x01B\x12\n" +
 	"\x10_overlap_seconds\"5\n" +
 	"\x1bRotateWebhookSecretResponse\x12\x16\n" +
-	"\x06secret\x18\x01 \x01(\tR\x06secret2\xef\a\n" +
+	"\x06secret\x18\x01 \x01(\tR\x06secret\"\xad\x02\n" +
+	"\x0fWebhookDelivery\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
+	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12\x1d\n" +
+	"\n" +
+	"event_type\x18\x03 \x01(\tR\teventType\x12\x18\n" +
+	"\aattempt\x18\x04 \x01(\x05R\aattempt\x12\x18\n" +
+	"\aoutcome\x18\x05 \x01(\tR\aoutcome\x12\x1f\n" +
+	"\vstatus_code\x18\x06 \x01(\x05R\n" +
+	"statusCode\x12\x16\n" +
+	"\x06reason\x18\a \x01(\tR\x06reason\x12\x1f\n" +
+	"\vduration_ms\x18\b \x01(\x05R\n" +
+	"durationMs\x12*\n" +
+	"\x02at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x16\n" +
+	"\x06replay\x18\n" +
+	" \x01(\bR\x06replay\"\xb2\x01\n" +
+	"\x1cListWebhookDeliveriesRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\x12\x1f\n" +
+	"\vfailed_only\x18\x05 \x01(\bR\n" +
+	"failedOnly\"\x83\x01\n" +
+	"\x1dListWebhookDeliveriesResponse\x12:\n" +
+	"\n" +
+	"deliveries\x18\x01 \x03(\v2\x1a.rezify.v1.WebhookDeliveryR\n" +
+	"deliveries\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"m\n" +
+	"\x19ReplayWebhookEventRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x19\n" +
+	"\bevent_id\x18\x03 \x01(\tR\aeventId\"\x1c\n" +
+	"\x1aReplayWebhookEventResponse2\xc7\n" +
+	"\n" +
 	"\x0eWebhookService\x12\xa1\x01\n" +
 	"\x15CreateWebhookEndpoint\x12'.rezify.v1.CreateWebhookEndpointRequest\x1a(.rezify.v1.CreateWebhookEndpointResponse\"5\x82\xd3\xe4\x93\x02/:\x01*\"*/v1/environments/{environment_id}/webhooks\x12\x9b\x01\n" +
 	"\x14ListWebhookEndpoints\x12&.rezify.v1.ListWebhookEndpointsRequest\x1a'.rezify.v1.ListWebhookEndpointsResponse\"2\x82\xd3\xe4\x93\x02,\x12*/v1/environments/{environment_id}/webhooks\x12\x9a\x01\n" +
 	"\x12GetWebhookEndpoint\x12$.rezify.v1.GetWebhookEndpointRequest\x1a%.rezify.v1.GetWebhookEndpointResponse\"7\x82\xd3\xe4\x93\x021\x12//v1/environments/{environment_id}/webhooks/{id}\x12\xa6\x01\n" +
 	"\x15UpdateWebhookEndpoint\x12'.rezify.v1.UpdateWebhookEndpointRequest\x1a(.rezify.v1.UpdateWebhookEndpointResponse\":\x82\xd3\xe4\x93\x024:\x01*\x1a//v1/environments/{environment_id}/webhooks/{id}\x12\xa3\x01\n" +
 	"\x15DeleteWebhookEndpoint\x12'.rezify.v1.DeleteWebhookEndpointRequest\x1a(.rezify.v1.DeleteWebhookEndpointResponse\"7\x82\xd3\xe4\x93\x021*//v1/environments/{environment_id}/webhooks/{id}\x12\xae\x01\n" +
-	"\x13RotateWebhookSecret\x12%.rezify.v1.RotateWebhookSecretRequest\x1a&.rezify.v1.RotateWebhookSecretResponse\"H\x82\xd3\xe4\x93\x02B:\x01*\"=/v1/environments/{environment_id}/webhooks/{id}/rotate-secretB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
+	"\x13RotateWebhookSecret\x12%.rezify.v1.RotateWebhookSecretRequest\x1a&.rezify.v1.RotateWebhookSecretResponse\"H\x82\xd3\xe4\x93\x02B:\x01*\"=/v1/environments/{environment_id}/webhooks/{id}/rotate-secret\x12\xae\x01\n" +
+	"\x15ListWebhookDeliveries\x12'.rezify.v1.ListWebhookDeliveriesRequest\x1a(.rezify.v1.ListWebhookDeliveriesResponse\"B\x82\xd3\xe4\x93\x02<\x12:/v1/environments/{environment_id}/webhooks/{id}/deliveries\x12\xa4\x01\n" +
+	"\x12ReplayWebhookEvent\x12$.rezify.v1.ReplayWebhookEventRequest\x1a%.rezify.v1.ReplayWebhookEventResponse\"A\x82\xd3\xe4\x93\x02;:\x01*\"6/v1/environments/{environment_id}/webhooks/{id}/replayB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
 
 var (
 	file_rezify_v1_webhooks_proto_rawDescOnce sync.Once
@@ -838,7 +1228,7 @@ func file_rezify_v1_webhooks_proto_rawDescGZIP() []byte {
 	return file_rezify_v1_webhooks_proto_rawDescData
 }
 
-var file_rezify_v1_webhooks_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_rezify_v1_webhooks_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_rezify_v1_webhooks_proto_goTypes = []any{
 	(*WebhookEndpoint)(nil),               // 0: rezify.v1.WebhookEndpoint
 	(*CreateWebhookEndpointRequest)(nil),  // 1: rezify.v1.CreateWebhookEndpointRequest
@@ -853,33 +1243,44 @@ var file_rezify_v1_webhooks_proto_goTypes = []any{
 	(*DeleteWebhookEndpointResponse)(nil), // 10: rezify.v1.DeleteWebhookEndpointResponse
 	(*RotateWebhookSecretRequest)(nil),    // 11: rezify.v1.RotateWebhookSecretRequest
 	(*RotateWebhookSecretResponse)(nil),   // 12: rezify.v1.RotateWebhookSecretResponse
-	(*timestamppb.Timestamp)(nil),         // 13: google.protobuf.Timestamp
+	(*WebhookDelivery)(nil),               // 13: rezify.v1.WebhookDelivery
+	(*ListWebhookDeliveriesRequest)(nil),  // 14: rezify.v1.ListWebhookDeliveriesRequest
+	(*ListWebhookDeliveriesResponse)(nil), // 15: rezify.v1.ListWebhookDeliveriesResponse
+	(*ReplayWebhookEventRequest)(nil),     // 16: rezify.v1.ReplayWebhookEventRequest
+	(*ReplayWebhookEventResponse)(nil),    // 17: rezify.v1.ReplayWebhookEventResponse
+	(*timestamppb.Timestamp)(nil),         // 18: google.protobuf.Timestamp
 }
 var file_rezify_v1_webhooks_proto_depIdxs = []int32{
-	13, // 0: rezify.v1.WebhookEndpoint.created_at:type_name -> google.protobuf.Timestamp
-	13, // 1: rezify.v1.WebhookEndpoint.updated_at:type_name -> google.protobuf.Timestamp
-	13, // 2: rezify.v1.WebhookEndpoint.previous_secret_expires_at:type_name -> google.protobuf.Timestamp
+	18, // 0: rezify.v1.WebhookEndpoint.created_at:type_name -> google.protobuf.Timestamp
+	18, // 1: rezify.v1.WebhookEndpoint.updated_at:type_name -> google.protobuf.Timestamp
+	18, // 2: rezify.v1.WebhookEndpoint.previous_secret_expires_at:type_name -> google.protobuf.Timestamp
 	0,  // 3: rezify.v1.CreateWebhookEndpointResponse.endpoint:type_name -> rezify.v1.WebhookEndpoint
 	0,  // 4: rezify.v1.ListWebhookEndpointsResponse.endpoints:type_name -> rezify.v1.WebhookEndpoint
 	0,  // 5: rezify.v1.GetWebhookEndpointResponse.endpoint:type_name -> rezify.v1.WebhookEndpoint
 	0,  // 6: rezify.v1.UpdateWebhookEndpointResponse.endpoint:type_name -> rezify.v1.WebhookEndpoint
-	1,  // 7: rezify.v1.WebhookService.CreateWebhookEndpoint:input_type -> rezify.v1.CreateWebhookEndpointRequest
-	3,  // 8: rezify.v1.WebhookService.ListWebhookEndpoints:input_type -> rezify.v1.ListWebhookEndpointsRequest
-	5,  // 9: rezify.v1.WebhookService.GetWebhookEndpoint:input_type -> rezify.v1.GetWebhookEndpointRequest
-	7,  // 10: rezify.v1.WebhookService.UpdateWebhookEndpoint:input_type -> rezify.v1.UpdateWebhookEndpointRequest
-	9,  // 11: rezify.v1.WebhookService.DeleteWebhookEndpoint:input_type -> rezify.v1.DeleteWebhookEndpointRequest
-	11, // 12: rezify.v1.WebhookService.RotateWebhookSecret:input_type -> rezify.v1.RotateWebhookSecretRequest
-	2,  // 13: rezify.v1.WebhookService.CreateWebhookEndpoint:output_type -> rezify.v1.CreateWebhookEndpointResponse
-	4,  // 14: rezify.v1.WebhookService.ListWebhookEndpoints:output_type -> rezify.v1.ListWebhookEndpointsResponse
-	6,  // 15: rezify.v1.WebhookService.GetWebhookEndpoint:output_type -> rezify.v1.GetWebhookEndpointResponse
-	8,  // 16: rezify.v1.WebhookService.UpdateWebhookEndpoint:output_type -> rezify.v1.UpdateWebhookEndpointResponse
-	10, // 17: rezify.v1.WebhookService.DeleteWebhookEndpoint:output_type -> rezify.v1.DeleteWebhookEndpointResponse
-	12, // 18: rezify.v1.WebhookService.RotateWebhookSecret:output_type -> rezify.v1.RotateWebhookSecretResponse
-	13, // [13:19] is the sub-list for method output_type
-	7,  // [7:13] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	18, // 7: rezify.v1.WebhookDelivery.at:type_name -> google.protobuf.Timestamp
+	13, // 8: rezify.v1.ListWebhookDeliveriesResponse.deliveries:type_name -> rezify.v1.WebhookDelivery
+	1,  // 9: rezify.v1.WebhookService.CreateWebhookEndpoint:input_type -> rezify.v1.CreateWebhookEndpointRequest
+	3,  // 10: rezify.v1.WebhookService.ListWebhookEndpoints:input_type -> rezify.v1.ListWebhookEndpointsRequest
+	5,  // 11: rezify.v1.WebhookService.GetWebhookEndpoint:input_type -> rezify.v1.GetWebhookEndpointRequest
+	7,  // 12: rezify.v1.WebhookService.UpdateWebhookEndpoint:input_type -> rezify.v1.UpdateWebhookEndpointRequest
+	9,  // 13: rezify.v1.WebhookService.DeleteWebhookEndpoint:input_type -> rezify.v1.DeleteWebhookEndpointRequest
+	11, // 14: rezify.v1.WebhookService.RotateWebhookSecret:input_type -> rezify.v1.RotateWebhookSecretRequest
+	14, // 15: rezify.v1.WebhookService.ListWebhookDeliveries:input_type -> rezify.v1.ListWebhookDeliveriesRequest
+	16, // 16: rezify.v1.WebhookService.ReplayWebhookEvent:input_type -> rezify.v1.ReplayWebhookEventRequest
+	2,  // 17: rezify.v1.WebhookService.CreateWebhookEndpoint:output_type -> rezify.v1.CreateWebhookEndpointResponse
+	4,  // 18: rezify.v1.WebhookService.ListWebhookEndpoints:output_type -> rezify.v1.ListWebhookEndpointsResponse
+	6,  // 19: rezify.v1.WebhookService.GetWebhookEndpoint:output_type -> rezify.v1.GetWebhookEndpointResponse
+	8,  // 20: rezify.v1.WebhookService.UpdateWebhookEndpoint:output_type -> rezify.v1.UpdateWebhookEndpointResponse
+	10, // 21: rezify.v1.WebhookService.DeleteWebhookEndpoint:output_type -> rezify.v1.DeleteWebhookEndpointResponse
+	12, // 22: rezify.v1.WebhookService.RotateWebhookSecret:output_type -> rezify.v1.RotateWebhookSecretResponse
+	15, // 23: rezify.v1.WebhookService.ListWebhookDeliveries:output_type -> rezify.v1.ListWebhookDeliveriesResponse
+	17, // 24: rezify.v1.WebhookService.ReplayWebhookEvent:output_type -> rezify.v1.ReplayWebhookEventResponse
+	17, // [17:25] is the sub-list for method output_type
+	9,  // [9:17] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_webhooks_proto_init() }
@@ -895,7 +1296,7 @@ func file_rezify_v1_webhooks_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_webhooks_proto_rawDesc), len(file_rezify_v1_webhooks_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

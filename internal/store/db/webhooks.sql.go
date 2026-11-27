@@ -141,6 +141,30 @@ func (q *Queries) DisableFailingEndpoint(ctx context.Context, arg DisableFailing
 	return result.RowsAffected(), nil
 }
 
+const dropOldWebhookDeliveryPartitions = `-- name: DropOldWebhookDeliveryPartitions :one
+SELECT rezify_drop_old_webhook_delivery_partitions($1::integer)::integer AS dropped
+`
+
+func (q *Queries) DropOldWebhookDeliveryPartitions(ctx context.Context, keepDays int32) (int32, error) {
+	row := q.db.QueryRow(ctx, dropOldWebhookDeliveryPartitions, keepDays)
+	var dropped int32
+	err := row.Scan(&dropped)
+	return dropped, err
+}
+
+const ensureWebhookDeliveryPartitions = `-- name: EnsureWebhookDeliveryPartitions :one
+
+SELECT rezify_ensure_webhook_delivery_partitions($1::integer)::integer AS created
+`
+
+// The delivery log (migration 00023).
+func (q *Queries) EnsureWebhookDeliveryPartitions(ctx context.Context, daysAhead int32) (int32, error) {
+	row := q.db.QueryRow(ctx, ensureWebhookDeliveryPartitions, daysAhead)
+	var created int32
+	err := row.Scan(&created)
+	return created, err
+}
+
 const expireWebhookSecrets = `-- name: ExpireWebhookSecrets :exec
 UPDATE webhook_secrets SET expires_at = CASE
         WHEN id = (SELECT s.id FROM webhook_secrets s
@@ -213,6 +237,43 @@ func (q *Queries) GetWebhookEvent(ctx context.Context, arg GetWebhookEventParams
 	var i GetWebhookEventRow
 	err := row.Scan(&i.Type, &i.Body, &i.CreatedAt)
 	return i, err
+}
+
+const insertWebhookDelivery = `-- name: InsertWebhookDelivery :exec
+INSERT INTO webhook_deliveries (id, env_id, endpoint_id, event_id, event_type, attempt, outcome, status_code, reason, duration_ms, replay)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::integer,
+        $7::text, $8::integer, $9::text, $10::integer, $11::boolean)
+`
+
+type InsertWebhookDeliveryParams struct {
+	ID         uuid.UUID
+	EnvID      uuid.UUID
+	EndpointID uuid.UUID
+	EventID    uuid.UUID
+	EventType  string
+	Attempt    int32
+	Outcome    string
+	StatusCode *int32
+	Reason     string
+	DurationMs int32
+	Replay     bool
+}
+
+func (q *Queries) InsertWebhookDelivery(ctx context.Context, arg InsertWebhookDeliveryParams) error {
+	_, err := q.db.Exec(ctx, insertWebhookDelivery,
+		arg.ID,
+		arg.EnvID,
+		arg.EndpointID,
+		arg.EventID,
+		arg.EventType,
+		arg.Attempt,
+		arg.Outcome,
+		arg.StatusCode,
+		arg.Reason,
+		arg.DurationMs,
+		arg.Replay,
+	)
+	return err
 }
 
 const insertWebhookEndpoint = `-- name: InsertWebhookEndpoint :one
@@ -366,6 +427,78 @@ func (q *Queries) ListExternalIDs(ctx context.Context, arg ListExternalIDsParams
 	return items, nil
 }
 
+const listFailedWebhookDeliveries = `-- name: ListFailedWebhookDeliveries :many
+SELECT id, event_id, event_type, attempt, outcome, status_code, reason, duration_ms, replay, ts
+FROM webhook_deliveries
+WHERE env_id = $1::uuid AND endpoint_id = $2::uuid AND outcome = 'failed'
+  AND ts >= $3::timestamptz AND ts <= $4::timestamptz
+  AND (ts, id) < ($4::timestamptz, $5::uuid)
+ORDER BY ts DESC, id DESC
+LIMIT $6::integer
+`
+
+type ListFailedWebhookDeliveriesParams struct {
+	EnvID      uuid.UUID
+	EndpointID uuid.UUID
+	Since      time.Time
+	BeforeTs   time.Time
+	BeforeID   uuid.UUID
+	MaxRows    int32
+}
+
+type ListFailedWebhookDeliveriesRow struct {
+	ID         uuid.UUID
+	EventID    uuid.UUID
+	EventType  string
+	Attempt    int32
+	Outcome    string
+	StatusCode *int32
+	Reason     string
+	DurationMs int32
+	Replay     bool
+	Ts         time.Time
+}
+
+// As ListWebhookDeliveries, failures only. A separate statement so the literal predicate
+// always matches the partial index webhook_deliveries_failed.
+func (q *Queries) ListFailedWebhookDeliveries(ctx context.Context, arg ListFailedWebhookDeliveriesParams) ([]ListFailedWebhookDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, listFailedWebhookDeliveries,
+		arg.EnvID,
+		arg.EndpointID,
+		arg.Since,
+		arg.BeforeTs,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFailedWebhookDeliveriesRow
+	for rows.Next() {
+		var i ListFailedWebhookDeliveriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.EventType,
+			&i.Attempt,
+			&i.Outcome,
+			&i.StatusCode,
+			&i.Reason,
+			&i.DurationMs,
+			&i.Replay,
+			&i.Ts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listValidWebhookSecrets = `-- name: ListValidWebhookSecrets :many
 SELECT id, sealed, expires_at, created_at FROM webhook_secrets
 WHERE env_id = $1::uuid AND endpoint_id = $2::uuid
@@ -400,6 +533,79 @@ func (q *Queries) ListValidWebhookSecrets(ctx context.Context, arg ListValidWebh
 			&i.Sealed,
 			&i.ExpiresAt,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWebhookDeliveries = `-- name: ListWebhookDeliveries :many
+SELECT id, event_id, event_type, attempt, outcome, status_code, reason, duration_ms, replay, ts
+FROM webhook_deliveries
+WHERE env_id = $1::uuid AND endpoint_id = $2::uuid
+  AND ts >= $3::timestamptz AND ts <= $4::timestamptz
+  AND (ts, id) < ($4::timestamptz, $5::uuid)
+ORDER BY ts DESC, id DESC
+LIMIT $6::integer
+`
+
+type ListWebhookDeliveriesParams struct {
+	EnvID      uuid.UUID
+	EndpointID uuid.UUID
+	Since      time.Time
+	BeforeTs   time.Time
+	BeforeID   uuid.UUID
+	MaxRows    int32
+}
+
+type ListWebhookDeliveriesRow struct {
+	ID         uuid.UUID
+	EventID    uuid.UUID
+	EventType  string
+	Attempt    int32
+	Outcome    string
+	StatusCode *int32
+	Reason     string
+	DurationMs int32
+	Replay     bool
+	Ts         time.Time
+}
+
+// An endpoint's attempts newest first, before a (ts, id) cursor, within the retention
+// window (@since), so only live partitions are read. Served by webhook_deliveries_by_endpoint.
+// ts <= @before_ts repeats the cursor's bound in a form that prunes later partitions.
+func (q *Queries) ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]ListWebhookDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, listWebhookDeliveries,
+		arg.EnvID,
+		arg.EndpointID,
+		arg.Since,
+		arg.BeforeTs,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWebhookDeliveriesRow
+	for rows.Next() {
+		var i ListWebhookDeliveriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.EventType,
+			&i.Attempt,
+			&i.Outcome,
+			&i.StatusCode,
+			&i.Reason,
+			&i.DurationMs,
+			&i.Replay,
+			&i.Ts,
 		); err != nil {
 			return nil, err
 		}
