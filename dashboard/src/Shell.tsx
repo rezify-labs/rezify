@@ -5,6 +5,7 @@ import { logout, type Me } from "./api";
 import { t, type Key } from "./i18n";
 import Switcher from "./Switcher";
 import { ErrorBoundary } from "./ui/ErrorPage";
+import { Backdrop } from "./ui/Backdrop";
 import { WorkspaceProvider, useWorkspace } from "./workspace";
 
 const nav: { to: string; label: Key; icon: LucideIcon }[] = [
@@ -81,6 +82,7 @@ function Frame({ me }: { me: Me }) {
         </div>
       </aside>
       <main className="relative flex-1 overflow-auto">
+        <Backdrop />
         <header className="sticky top-0 z-20 px-6 pt-4">
           <div
             className={`flex items-center gap-3 rounded-xl border px-2.5 py-2 shadow-[0_1px_2px_rgb(8_46_39/0.04),0_8px_24px_-16px_rgb(8_46_39/0.2)] backdrop-blur-xl ${
