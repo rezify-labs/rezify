@@ -48,9 +48,16 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
     onSuccess: () => queries.invalidateQueries({ queryKey: ["credentials", env] }),
   });
   return (
-    <section className={`glass flex flex-col p-5 transition hover:-translate-y-0.5 hover:shadow-lg ${credential ? "ring-1 ring-pine/25" : ""}`}>
+    <section
+      className={`group relative isolate flex flex-col overflow-hidden rounded-2xl border border-white/80 bg-gradient-to-br from-white/80 via-white/60 to-mist/70 p-5 shadow-[0_10px_40px_-12px_rgb(15_90_75/0.25),inset_0_1px_0_rgb(255_255_255/0.9)] backdrop-blur-2xl transition duration-300 hover:-translate-y-1 hover:shadow-[0_20px_50px_-12px_rgb(15_90_75/0.35),inset_0_1px_0_rgb(255_255_255/0.9)] ${
+        credential ? "ring-1 ring-pine/30" : ""
+      }`}
+    >
+      {/* soft glow of the provider's color behind the glass */}
+      <div aria-hidden="true" className={`pointer-events-none absolute -right-10 -top-12 -z-10 h-36 w-36 rounded-full bg-gradient-to-br opacity-20 blur-3xl transition-opacity duration-300 group-hover:opacity-35 ${provider.tint}`} />
+      <div aria-hidden="true" className="pointer-events-none absolute -bottom-16 -left-10 -z-10 h-32 w-32 rounded-full bg-pine/15 blur-3xl" />
       <div className="flex items-start gap-4">
-        <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-xs font-extrabold tracking-wide text-white shadow-md ${provider.tint}`}>
+        <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-xs font-extrabold tracking-wide text-white shadow-lg ring-2 ring-white/70 ${provider.tint}`}>
           {provider.badge}
         </div>
         <div className="min-w-0 flex-1">
@@ -77,7 +84,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
       ) : (
         <p className="mt-4 text-sm leading-relaxed text-ink/75">{t(provider.hint)}</p>
       )}
-      <div className="mt-4 flex flex-wrap gap-2 border-t border-ink/5 pt-4 text-sm font-semibold">
+      <div className="mt-4 flex flex-wrap gap-2 border-t border-pine/10 pt-4 text-sm font-semibold">
         {credential && (
           <button onClick={() => setOpen(open === "test" ? null : "test")} className="rounded-lg bg-pine px-3.5 py-2 text-white shadow-sm hover:bg-ink">
             {t("setup.test")}
