@@ -133,3 +133,49 @@ UPDATE held_sends SET released_at = NULL WHERE env_id = @env_id::uuid AND id = @
 -- permanently): dropped by maintenance, so the sweeper stops re-queueing them.
 WITH gone AS (DELETE FROM held_sends WHERE env_id = @env_id::uuid AND due_at < now() - interval '2 days' RETURNING 1)
 SELECT count(*) FROM gone;
+
+-- Production approvals (migration 00024).
+
+-- name: InsertPendingNotification :exec
+-- A member's production send, held: no outbox row until it is approved.
+INSERT INTO notifications (id, env_id, lane, audience, content, status, created_at)
+VALUES (@id::uuid, @env_id::uuid, @lane::text, @audience::jsonb, @content::jsonb, 'pending_approval', @created_at::timestamptz);
+
+-- name: InsertApproval :exec
+INSERT INTO notification_approvals (notification_id, env_id, notification_created_at, requested_by)
+VALUES (@notification_id::uuid, @env_id::uuid, @notification_created_at::timestamptz, @requested_by::uuid);
+
+-- name: LockPendingApproval :one
+-- The held send to decide on, locked so two deciders are ordered. No row once decided.
+SELECT notification_id, notification_created_at, requested_by, created_at FROM notification_approvals
+WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid AND decision IS NULL
+FOR UPDATE;
+
+-- name: GetApproval :one
+SELECT decision FROM notification_approvals WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid;
+
+-- name: DecideApproval :exec
+UPDATE notification_approvals SET decision = @decision::text, decided_by = sqlc.narg('decided_by')::uuid, decided_at = now()
+WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid AND decision IS NULL;
+
+-- name: SetNotificationStatusFrom :execrows
+-- Moves a notification from one status to another, only if it is still in the first.
+UPDATE notifications SET status = @to_status::text
+WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz AND status = @from_status::text;
+
+-- name: ListPendingApprovals :many
+-- An environment's held sends, oldest first (at most 100), with what they would send.
+SELECT a.notification_id, a.requested_by, a.created_at, n.lane, n.audience, n.content
+FROM notification_approvals a
+JOIN notifications n ON n.env_id = a.env_id AND n.id = a.notification_id AND n.created_at = a.notification_created_at
+WHERE a.env_id = @env_id::uuid AND a.decision IS NULL AND a.created_at > now() - interval '24 hours'
+ORDER BY a.created_at LIMIT 100;
+
+-- name: ExpirePendingApprovals :many
+-- Held sends older than 24 hours, expired (a bounded number per call).
+UPDATE notification_approvals SET decision = 'expired', decided_at = now()
+WHERE notification_id IN (
+    SELECT notification_id FROM notification_approvals
+    WHERE env_id = @env_id::uuid AND decision IS NULL AND created_at <= now() - interval '24 hours'
+    ORDER BY created_at LIMIT 500 FOR UPDATE SKIP LOCKED)
+RETURNING notification_id, notification_created_at;

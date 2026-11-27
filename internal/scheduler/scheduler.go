@@ -292,7 +292,18 @@ func SweepStalled(ctx context.Context, o Options) (int, error) {
 		var rows []db.ListStalledPlansRow
 		var failed int64
 		if err := o.Store.InEnv(ctx, env, func(q *db.Queries) error {
-			var err error
+			// Held production sends nobody decided on within 24 hours expire.
+			gone, err := q.ExpirePendingApprovals(ctx, env)
+			if err != nil {
+				return err
+			}
+			for _, g := range gone {
+				if _, err := q.SetNotificationStatusFrom(ctx, db.SetNotificationStatusFromParams{
+					EnvID: env, ID: g.NotificationID, CreatedAt: g.NotificationCreatedAt, FromStatus: "pending_approval", ToStatus: "expired",
+				}); err != nil {
+					return err
+				}
+			}
 			if failed, err = q.FailAbandonedPlans(ctx, db.FailAbandonedPlansParams{EnvID: env, GiveUpSeconds: o.GiveUpAfter.Seconds()}); err != nil {
 				return err
 			}

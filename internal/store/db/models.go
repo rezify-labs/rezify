@@ -170,6 +170,17 @@ type Notification struct {
 	PlannedAt      *time.Time
 }
 
+type NotificationApproval struct {
+	NotificationID        uuid.UUID
+	EnvID                 uuid.UUID
+	NotificationCreatedAt time.Time
+	RequestedBy           uuid.UUID
+	Decision              *string
+	DecidedBy             *uuid.UUID
+	DecidedAt             *time.Time
+	CreatedAt             time.Time
+}
+
 type NotificationIdempotency struct {
 	EnvID          uuid.UUID
 	ServiceID      uuid.UUID

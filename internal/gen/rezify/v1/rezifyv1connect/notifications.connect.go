@@ -30,6 +30,15 @@ const (
 	// NotificationServiceGetNotificationProcedure is the procedure name of the NotificationService's
 	// GetNotification RPC.
 	NotificationServiceGetNotificationProcedure = "/rezify.v1.NotificationService/GetNotification"
+	// NotificationServiceListPendingApprovalsProcedure is the procedure name of the
+	// NotificationService's ListPendingApprovals RPC.
+	NotificationServiceListPendingApprovalsProcedure = "/rezify.v1.NotificationService/ListPendingApprovals"
+	// NotificationServiceApproveNotificationProcedure is the procedure name of the
+	// NotificationService's ApproveNotification RPC.
+	NotificationServiceApproveNotificationProcedure = "/rezify.v1.NotificationService/ApproveNotification"
+	// NotificationServiceRejectNotificationProcedure is the procedure name of the NotificationService's
+	// RejectNotification RPC.
+	NotificationServiceRejectNotificationProcedure = "/rezify.v1.NotificationService/RejectNotification"
 )
 
 var (
@@ -47,12 +56,40 @@ var (
 			Procedure:  NotificationServiceGetNotificationProcedure,
 		}
 	})
+	notificationServiceListPendingApprovalsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_notifications_proto.Services().ByName("NotificationService").Methods().ByName("ListPendingApprovals"),
+			Procedure:  NotificationServiceListPendingApprovalsProcedure,
+		}
+	})
+	notificationServiceApproveNotificationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_notifications_proto.Services().ByName("NotificationService").Methods().ByName("ApproveNotification"),
+			Procedure:  NotificationServiceApproveNotificationProcedure,
+		}
+	})
+	notificationServiceRejectNotificationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_notifications_proto.Services().ByName("NotificationService").Methods().ByName("RejectNotification"),
+			Procedure:  NotificationServiceRejectNotificationProcedure,
+		}
+	})
 )
 
 // NotificationServiceClient is a client for the rezify.v1.NotificationService service.
 type NotificationServiceClient interface {
 	SendNotification(context.Context, *v1.SendNotificationRequest) (*v1.SendNotificationResponse, error)
 	GetNotification(context.Context, *v1.GetNotificationRequest) (*v1.GetNotificationResponse, error)
+	// Dashboard only: a member's send to production waits for another member with an
+	// editor or higher role on the app. The requester can never decide on their own send.
+	ListPendingApprovals(context.Context, *v1.ListPendingApprovalsRequest) (*v1.ListPendingApprovalsResponse, error)
+	// ApproveNotification accepts a held send, exactly as the API would have.
+	ApproveNotification(context.Context, *v1.ApproveNotificationRequest) (*v1.ApproveNotificationResponse, error)
+	// RejectNotification refuses a held send; nothing is sent.
+	RejectNotification(context.Context, *v1.RejectNotificationRequest) (*v1.RejectNotificationResponse, error)
 }
 
 // NewNotificationServiceClient constructs a client for the rezify.v1.NotificationService service.
@@ -65,6 +102,13 @@ func NewNotificationServiceClient(client *connect.Client) NotificationServiceCli
 type NotificationServiceHandler interface {
 	SendNotification(context.Context, *v1.SendNotificationRequest) (*v1.SendNotificationResponse, error)
 	GetNotification(context.Context, *v1.GetNotificationRequest) (*v1.GetNotificationResponse, error)
+	// Dashboard only: a member's send to production waits for another member with an
+	// editor or higher role on the app. The requester can never decide on their own send.
+	ListPendingApprovals(context.Context, *v1.ListPendingApprovalsRequest) (*v1.ListPendingApprovalsResponse, error)
+	// ApproveNotification accepts a held send, exactly as the API would have.
+	ApproveNotification(context.Context, *v1.ApproveNotificationRequest) (*v1.ApproveNotificationResponse, error)
+	// RejectNotification refuses a held send; nothing is sent.
+	RejectNotification(context.Context, *v1.RejectNotificationRequest) (*v1.RejectNotificationResponse, error)
 }
 
 // RegisterNotificationServiceHandler registers svc as the rezify.v1.NotificationService
@@ -74,6 +118,9 @@ func RegisterNotificationServiceHandler(server *connect.Server, svc Notification
 	server.Register(
 		connect.Method{Spec: notificationServiceSendNotificationSpec(), Handler: adapter.sendNotification},
 		connect.Method{Spec: notificationServiceGetNotificationSpec(), Handler: adapter.getNotification},
+		connect.Method{Spec: notificationServiceListPendingApprovalsSpec(), Handler: adapter.listPendingApprovals},
+		connect.Method{Spec: notificationServiceApproveNotificationSpec(), Handler: adapter.approveNotification},
+		connect.Method{Spec: notificationServiceRejectNotificationSpec(), Handler: adapter.rejectNotification},
 	)
 }
 
@@ -86,6 +133,18 @@ func (UnimplementedNotificationServiceHandler) SendNotification(context.Context,
 
 func (UnimplementedNotificationServiceHandler) GetNotification(context.Context, *v1.GetNotificationRequest) (*v1.GetNotificationResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.NotificationService.GetNotification is not implemented")
+}
+
+func (UnimplementedNotificationServiceHandler) ListPendingApprovals(context.Context, *v1.ListPendingApprovalsRequest) (*v1.ListPendingApprovalsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.NotificationService.ListPendingApprovals is not implemented")
+}
+
+func (UnimplementedNotificationServiceHandler) ApproveNotification(context.Context, *v1.ApproveNotificationRequest) (*v1.ApproveNotificationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.NotificationService.ApproveNotification is not implemented")
+}
+
+func (UnimplementedNotificationServiceHandler) RejectNotification(context.Context, *v1.RejectNotificationRequest) (*v1.RejectNotificationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.NotificationService.RejectNotification is not implemented")
 }
 
 type notificationServiceClient struct {
@@ -103,6 +162,30 @@ func (c *notificationServiceClient) SendNotification(ctx context.Context, req *v
 func (c *notificationServiceClient) GetNotification(ctx context.Context, req *v1.GetNotificationRequest) (*v1.GetNotificationResponse, error) {
 	var res v1.GetNotificationResponse
 	if err := c.client.CallUnary(ctx, notificationServiceGetNotificationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *notificationServiceClient) ListPendingApprovals(ctx context.Context, req *v1.ListPendingApprovalsRequest) (*v1.ListPendingApprovalsResponse, error) {
+	var res v1.ListPendingApprovalsResponse
+	if err := c.client.CallUnary(ctx, notificationServiceListPendingApprovalsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *notificationServiceClient) ApproveNotification(ctx context.Context, req *v1.ApproveNotificationRequest) (*v1.ApproveNotificationResponse, error) {
+	var res v1.ApproveNotificationResponse
+	if err := c.client.CallUnary(ctx, notificationServiceApproveNotificationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *notificationServiceClient) RejectNotification(ctx context.Context, req *v1.RejectNotificationRequest) (*v1.RejectNotificationResponse, error) {
+	var res v1.RejectNotificationResponse
+	if err := c.client.CallUnary(ctx, notificationServiceRejectNotificationSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -128,6 +211,42 @@ func (h notificationServiceHandler) getNotification(ctx context.Context, _ conne
 		return err
 	}
 	res, err := h.svc.GetNotification(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h notificationServiceHandler) listPendingApprovals(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListPendingApprovalsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListPendingApprovals(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h notificationServiceHandler) approveNotification(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ApproveNotificationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ApproveNotification(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h notificationServiceHandler) rejectNotification(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RejectNotificationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RejectNotification(ctx, &req)
 	if err != nil {
 		return err
 	}

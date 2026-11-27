@@ -574,3 +574,51 @@ func TestMaintainWebhookLogPartitions(t *testing.T) {
 		t.Fatalf("old partition kept %v, partition a week ahead made %v", oldExists, aheadExists)
 	}
 }
+
+// Held sends nobody decided on within 24 hours expire, and are never planned.
+func TestPendingApprovalsExpire(t *testing.T) {
+	st := storetest.Get(t)
+	_, prod := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	id := uuid.Must(uuid.NewV7())
+	sec, nsec := id.Time().UnixTime()
+	at := time.Unix(sec, nsec).UTC().Truncate(time.Millisecond)
+	if err := st.InEnv(ctx, prod, func(q *db.Queries) error {
+		if err := q.InsertPendingNotification(ctx, db.InsertPendingNotificationParams{ID: id, EnvID: prod, Lane: "bulk", Audience: []byte(`{"all":true}`), Content: []byte(`{"title":"x"}`), CreatedAt: at}); err != nil {
+			return err
+		}
+		return q.InsertApproval(ctx, db.InsertApprovalParams{NotificationID: id, EnvID: prod, NotificationCreatedAt: at, RequestedBy: uuid.New()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o := Options{Store: st, Queue: memqueue.New(), Log: quiet}
+	if _, err := SweepStalled(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if s := notificationStatus(t, st, prod, id); s != "pending_approval" {
+		t.Fatalf("a fresh held send became %q", s)
+	}
+	conn, err := pgx.Connect(ctx, storetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx) //nolint:errcheck // test cleanup
+	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('rezify.env_id', $1, true)", prod.String()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE notification_approvals SET created_at = now() - interval '25 hours' WHERE notification_id = $1`, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SweepStalled(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if s := notificationStatus(t, st, prod, id); s != "expired" {
+		t.Fatalf("a day-old held send is %q; want expired", s)
+	}
+	if n := len(drain(t, o.Queue)); n != 0 {
+		t.Fatalf("%d plan jobs for an expired send", n)
+	}
+}

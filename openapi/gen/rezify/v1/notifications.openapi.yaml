@@ -76,6 +76,25 @@ components:
             $ref: '#/components/schemas/google.protobuf.Any'
           description: A list of messages that carry the error details.
       description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.ApproveNotificationRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        id:
+          type: string
+          title: id
+      title: ApproveNotificationRequest
+      additionalProperties: false
+    rezify.v1.ApproveNotificationResponse:
+      type: object
+      properties:
+        notification:
+          title: notification
+          $ref: '#/components/schemas/rezify.v1.Notification'
+      title: ApproveNotificationResponse
+      additionalProperties: false
     rezify.v1.Audience:
       type: object
       not:
@@ -192,6 +211,25 @@ components:
       description: |-
         Lane separates urgent notifications (one-time codes, payments) from bulk ones.
          Transactional work is always handled first, so a broadcast never delays an OTP.
+    rezify.v1.ListPendingApprovalsRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+      title: ListPendingApprovalsRequest
+      additionalProperties: false
+    rezify.v1.ListPendingApprovalsResponse:
+      type: object
+      properties:
+        approvals:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.PendingApproval'
+          title: approvals
+          description: Oldest first; at most 100.
+      title: ListPendingApprovalsResponse
+      additionalProperties: false
     rezify.v1.LocalizedContent:
       type: object
       properties:
@@ -239,6 +277,49 @@ components:
         - NOTIFICATION_STATUS_PLANNED
         - NOTIFICATION_STATUS_FAILED
         - NOTIFICATION_STATUS_CANCELLED
+        - NOTIFICATION_STATUS_PENDING_APPROVAL
+        - NOTIFICATION_STATUS_REJECTED
+        - NOTIFICATION_STATUS_EXPIRED
+    rezify.v1.PendingApproval:
+      type: object
+      properties:
+        notification:
+          title: notification
+          $ref: '#/components/schemas/rezify.v1.Notification'
+        requestedBy:
+          type: string
+          title: requested_by
+          description: The member who asked.
+        content:
+          title: content
+          description: |-
+            What it would send, as stored: the content (rendered for a workflow without
+             subscriber variables) and the audience.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        audience:
+          title: audience
+          $ref: '#/components/schemas/google.protobuf.Struct'
+      title: PendingApproval
+      additionalProperties: false
+    rezify.v1.RejectNotificationRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        id:
+          type: string
+          title: id
+      title: RejectNotificationRequest
+      additionalProperties: false
+    rezify.v1.RejectNotificationResponse:
+      type: object
+      properties:
+        notification:
+          title: notification
+          $ref: '#/components/schemas/rezify.v1.Notification'
+      title: RejectNotificationResponse
+      additionalProperties: false
     rezify.v1.SendNotificationRequest:
       type: object
       properties:
@@ -295,6 +376,101 @@ components:
       title: SubscriberList
       additionalProperties: false
 paths:
+  /v1/environments/{environmentId}/approvals:
+    get:
+      tags:
+        - rezify.v1.NotificationService
+      summary: ListPendingApprovals
+      description: |-
+        Dashboard only: a member's send to production waits for another member with an
+         editor or higher role on the app. The requester can never decide on their own send.
+      operationId: rezify.v1.NotificationService.ListPendingApprovals
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListPendingApprovalsResponse'
+  /v1/environments/{environmentId}/approvals/{id}/approve:
+    post:
+      tags:
+        - rezify.v1.NotificationService
+      summary: ApproveNotification
+      description: ApproveNotification accepts a held send, exactly as the API would have.
+      operationId: rezify.v1.NotificationService.ApproveNotification
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ApproveNotificationResponse'
+  /v1/environments/{environmentId}/approvals/{id}/reject:
+    post:
+      tags:
+        - rezify.v1.NotificationService
+      summary: RejectNotification
+      description: RejectNotification refuses a held send; nothing is sent.
+      operationId: rezify.v1.NotificationService.RejectNotification
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.RejectNotificationResponse'
   /v1/environments/{environmentId}/notifications:
     post:
       tags:
