@@ -15,9 +15,11 @@ import (
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
+	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 	"github.com/rezify-labs/rezify/internal/store/storetest"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 )
 
 var quiet = slog.New(slog.DiscardHandler)
@@ -489,5 +491,58 @@ func TestMaintainDropsAbandonedHeldSends(t *testing.T) {
 	}
 	if left[old] || !left[recent] {
 		t.Fatalf("left %v; want only the recent row", left)
+	}
+}
+
+// webhookEndpoint registers an endpoint wanting every event in env.
+func webhookEndpoint(t *testing.T, st *store.Store, env uuid.UUID) {
+	t.Helper()
+	keys, err := secrets.ParseKeyRing("1:" + secrets.GenerateKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := webhooks.New(st, keys).Create(context.Background(), env, "https://hooks.example.com/a", webhooks.Events, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func acceptedEvent(t *testing.T, st *store.Store, env uuid.UUID, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	if err := st.InEnv(ctx, env, func(q *db.Queries) error {
+		return webhooks.EmitNotificationAccepted(ctx, q, env, uuid.New(), "bulk", "", at)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Events of every environment are dispatched; maintenance deletes those past retention.
+func TestSweepEventsAndRetention(t *testing.T) {
+	st := storetest.Get(t)
+	dev, prod := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	for _, env := range []uuid.UUID{dev, prod} {
+		webhookEndpoint(t, st, env)
+		acceptedEvent(t, st, env, time.Now())
+	}
+	acceptedEvent(t, st, dev, time.Now().Add(-31*24*time.Hour))
+	q := memqueue.New()
+	o := Options{Store: st, Queue: q, Log: quiet}
+	if n, err := SweepEvents(ctx, o); err != nil || n < 3 {
+		t.Fatalf("SweepEvents = %d, %v; want both environments' events", n, err)
+	}
+	if err := Maintain(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	var left int64
+	if err := st.InEnv(ctx, dev, func(qq *db.Queries) error {
+		n, err := qq.DeleteOldWebhookEvents(ctx, db.DeleteOldWebhookEventsParams{EnvID: dev, Before: time.Now().Add(-30 * 24 * time.Hour), MaxRows: 10})
+		left = n
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("%d events past retention survived maintenance", left)
 	}
 }

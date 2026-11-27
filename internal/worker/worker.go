@@ -32,6 +32,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/quiethours"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 )
 
 // Options configures the batch worker. Zero values take the defaults shown.
@@ -508,7 +509,9 @@ func (c *chunker) recordUnsent(ctx context.Context) error {
 			continue
 		}
 		p := db.InsertDeliveriesParams{EnvID: c.b.EnvID, NotificationID: c.b.NotificationID, Batch: int32(c.b.Seq), Provider: provider} //nolint:gosec // small
+		events := make([]webhooks.Outcome, 0, len(devs))
 		for _, u := range devs {
+			events = append(events, webhooks.Outcome{DeviceID: u.d.ID, SubscriberID: u.d.SubscriberID, Status: u.status, Class: u.class})
 			p.Ids = append(p.Ids, uuid.Must(uuid.NewV7()))
 			p.SubscriberIds = append(p.SubscriberIds, u.d.SubscriberID)
 			p.DeviceIds = append(p.DeviceIds, u.d.ID)
@@ -517,7 +520,17 @@ func (c *chunker) recordUnsent(ctx context.Context) error {
 			p.ProviderMessageIds = append(p.ProviderMessageIds, "")
 			p.Attempts = append(p.Attempts, 0)
 		}
-		if err := c.o.Store.InEnv(ctx, c.b.EnvID, func(q *db.Queries) error { return q.InsertDeliveries(ctx, p) }); err != nil {
+		if err := c.o.Store.InEnv(ctx, c.b.EnvID, func(q *db.Queries) error {
+			if err := q.InsertDeliveries(ctx, p); err != nil {
+				return err
+			}
+			if err := webhooks.EmitDeliveryEvents(ctx, q, c.b.EnvID, c.b.NotificationID, provider, events); errors.Is(err, webhooks.ErrEventsDropped) {
+				c.o.Log.Error("worker: webhook events could not be written; the outcomes are recorded", "err", err)
+			} else if err != nil {
+				return err
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 		c.unsent[provider] = nil

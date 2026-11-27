@@ -12,6 +12,50 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimUndispatchedEvents = `-- name: ClaimUndispatchedEvents :many
+UPDATE webhook_events SET dispatched_at = now()
+WHERE id IN (
+    SELECT id FROM webhook_events
+    WHERE env_id = $1::uuid AND NOT queued
+      AND (dispatched_at IS NULL OR dispatched_at < now() - make_interval(secs => $2::double precision))
+    ORDER BY created_at LIMIT $3::integer FOR UPDATE SKIP LOCKED)
+RETURNING id, type, created_at
+`
+
+type ClaimUndispatchedEventsParams struct {
+	EnvID        uuid.UUID
+	LeaseSeconds float64
+	MaxRows      int32
+}
+
+type ClaimUndispatchedEventsRow struct {
+	ID        uuid.UUID
+	Type      string
+	CreatedAt time.Time
+}
+
+// The dispatcher's next events, oldest first: never claimed, or claimed more than
+// @lease_seconds ago and still not queued. Served by webhook_events_unqueued.
+func (q *Queries) ClaimUndispatchedEvents(ctx context.Context, arg ClaimUndispatchedEventsParams) ([]ClaimUndispatchedEventsRow, error) {
+	rows, err := q.db.Query(ctx, claimUndispatchedEvents, arg.EnvID, arg.LeaseSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimUndispatchedEventsRow
+	for rows.Next() {
+		var i ClaimUndispatchedEventsRow
+		if err := rows.Scan(&i.ID, &i.Type, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countWebhookEndpoints = `-- name: CountWebhookEndpoints :one
 SELECT count(*) FROM webhook_endpoints WHERE env_id = $1::uuid
 `
@@ -38,6 +82,27 @@ func (q *Queries) DeleteExpiredWebhookSecrets(ctx context.Context, arg DeleteExp
 	return err
 }
 
+const deleteOldWebhookEvents = `-- name: DeleteOldWebhookEvents :execrows
+DELETE FROM webhook_events WHERE id IN (
+    SELECT id FROM webhook_events WHERE env_id = $1::uuid AND created_at < $2::timestamptz
+    ORDER BY created_at LIMIT $3::integer)
+`
+
+type DeleteOldWebhookEventsParams struct {
+	EnvID   uuid.UUID
+	Before  time.Time
+	MaxRows int32
+}
+
+// Retention, a bounded number of rows per call.
+func (q *Queries) DeleteOldWebhookEvents(ctx context.Context, arg DeleteOldWebhookEventsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldWebhookEvents, arg.EnvID, arg.Before, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteWebhookEndpoint = `-- name: DeleteWebhookEndpoint :execrows
 DELETE FROM webhook_endpoints WHERE env_id = $1::uuid AND id = $2::uuid
 `
@@ -49,6 +114,27 @@ type DeleteWebhookEndpointParams struct {
 
 func (q *Queries) DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteWebhookEndpoint, arg.EnvID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const disableFailingEndpoint = `-- name: DisableFailingEndpoint :execrows
+UPDATE webhook_endpoints SET enabled = false, disabled_reason = 'failing', updated_at = now()
+WHERE env_id = $1::uuid AND id = $2::uuid AND enabled
+  AND failing_since < now() - make_interval(secs => $3::double precision)
+`
+
+type DisableFailingEndpointParams struct {
+	EnvID        uuid.UUID
+	ID           uuid.UUID
+	AfterSeconds float64
+}
+
+// Disables an endpoint that has been failing for longer than @after_seconds.
+func (q *Queries) DisableFailingEndpoint(ctx context.Context, arg DisableFailingEndpointParams) (int64, error) {
+	result, err := q.db.Exec(ctx, disableFailingEndpoint, arg.EnvID, arg.ID, arg.AfterSeconds)
 	if err != nil {
 		return 0, err
 	}
@@ -80,7 +166,7 @@ func (q *Queries) ExpireWebhookSecrets(ctx context.Context, arg ExpireWebhookSec
 }
 
 const getWebhookEndpoint = `-- name: GetWebhookEndpoint :one
-SELECT id, env_id, url, events, description, enabled, disabled_reason, failing_since, created_at, updated_at FROM webhook_endpoints WHERE env_id = $1::uuid AND id = $2::uuid
+SELECT id, env_id, url, events, description, enabled, disabled_reason, failing_since, created_at, updated_at, last_failure_at FROM webhook_endpoints WHERE env_id = $1::uuid AND id = $2::uuid
 `
 
 type GetWebhookEndpointParams struct {
@@ -102,14 +188,37 @@ func (q *Queries) GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpoint
 		&i.FailingSince,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastFailureAt,
 	)
+	return i, err
+}
+
+const getWebhookEvent = `-- name: GetWebhookEvent :one
+SELECT type, body, created_at FROM webhook_events WHERE env_id = $1::uuid AND id = $2::uuid
+`
+
+type GetWebhookEventParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+type GetWebhookEventRow struct {
+	Type      string
+	Body      string
+	CreatedAt time.Time
+}
+
+func (q *Queries) GetWebhookEvent(ctx context.Context, arg GetWebhookEventParams) (GetWebhookEventRow, error) {
+	row := q.db.QueryRow(ctx, getWebhookEvent, arg.EnvID, arg.ID)
+	var i GetWebhookEventRow
+	err := row.Scan(&i.Type, &i.Body, &i.CreatedAt)
 	return i, err
 }
 
 const insertWebhookEndpoint = `-- name: InsertWebhookEndpoint :one
 INSERT INTO webhook_endpoints (id, env_id, url, events, description)
 VALUES ($1::uuid, $2::uuid, $3::text, $4::text[], $5::text)
-RETURNING id, env_id, url, events, description, enabled, disabled_reason, failing_since, created_at, updated_at
+RETURNING id, env_id, url, events, description, enabled, disabled_reason, failing_since, created_at, updated_at, last_failure_at
 `
 
 type InsertWebhookEndpointParams struct {
@@ -140,8 +249,33 @@ func (q *Queries) InsertWebhookEndpoint(ctx context.Context, arg InsertWebhookEn
 		&i.FailingSince,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastFailureAt,
 	)
 	return i, err
+}
+
+const insertWebhookEvents = `-- name: InsertWebhookEvents :exec
+INSERT INTO webhook_events (id, env_id, type, body, created_at)
+SELECT unnest($1::uuid[]), $2::uuid, unnest($3::text[]), unnest($4::text[]), $5::timestamptz
+`
+
+type InsertWebhookEventsParams struct {
+	Ids       []uuid.UUID
+	EnvID     uuid.UUID
+	Types     []string
+	Bodies    []string
+	CreatedAt time.Time
+}
+
+func (q *Queries) InsertWebhookEvents(ctx context.Context, arg InsertWebhookEventsParams) error {
+	_, err := q.db.Exec(ctx, insertWebhookEvents,
+		arg.Ids,
+		arg.EnvID,
+		arg.Types,
+		arg.Bodies,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const insertWebhookSecret = `-- name: InsertWebhookSecret :exec
@@ -166,6 +300,70 @@ func (q *Queries) InsertWebhookSecret(ctx context.Context, arg InsertWebhookSecr
 		arg.KeyVersion,
 	)
 	return err
+}
+
+const listEnabledEndpointEvents = `-- name: ListEnabledEndpointEvents :many
+SELECT id, events FROM webhook_endpoints WHERE env_id = $1::uuid AND enabled ORDER BY id
+`
+
+type ListEnabledEndpointEventsRow struct {
+	ID     uuid.UUID
+	Events []string
+}
+
+func (q *Queries) ListEnabledEndpointEvents(ctx context.Context, envID uuid.UUID) ([]ListEnabledEndpointEventsRow, error) {
+	rows, err := q.db.Query(ctx, listEnabledEndpointEvents, envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEnabledEndpointEventsRow
+	for rows.Next() {
+		var i ListEnabledEndpointEventsRow
+		if err := rows.Scan(&i.ID, &i.Events); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExternalIDs = `-- name: ListExternalIDs :many
+SELECT id, external_id FROM subscribers WHERE env_id = $1::uuid AND id = ANY($2::uuid[])
+`
+
+type ListExternalIDsParams struct {
+	EnvID uuid.UUID
+	Ids   []uuid.UUID
+}
+
+type ListExternalIDsRow struct {
+	ID         uuid.UUID
+	ExternalID string
+}
+
+// A job's subscribers (at most 500), for event data.
+func (q *Queries) ListExternalIDs(ctx context.Context, arg ListExternalIDsParams) ([]ListExternalIDsRow, error) {
+	rows, err := q.db.Query(ctx, listExternalIDs, arg.EnvID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListExternalIDsRow
+	for rows.Next() {
+		var i ListExternalIDsRow
+		if err := rows.Scan(&i.ID, &i.ExternalID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listValidWebhookSecrets = `-- name: ListValidWebhookSecrets :many
@@ -214,7 +412,7 @@ func (q *Queries) ListValidWebhookSecrets(ctx context.Context, arg ListValidWebh
 }
 
 const listWebhookEndpoints = `-- name: ListWebhookEndpoints :many
-SELECT id, env_id, url, events, description, enabled, disabled_reason, failing_since, created_at, updated_at FROM webhook_endpoints
+SELECT id, env_id, url, events, description, enabled, disabled_reason, failing_since, created_at, updated_at, last_failure_at FROM webhook_endpoints
 WHERE env_id = $1::uuid AND id > $2::uuid
 ORDER BY id LIMIT $3::integer
 `
@@ -246,6 +444,7 @@ func (q *Queries) ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpo
 			&i.FailingSince,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.LastFailureAt,
 		); err != nil {
 			return nil, err
 		}
@@ -323,6 +522,65 @@ func (q *Queries) LockWebhookEndpoints(ctx context.Context, env string) error {
 	return err
 }
 
+const markEndpointFailing = `-- name: MarkEndpointFailing :exec
+UPDATE webhook_endpoints SET
+    failing_since = CASE WHEN failing_since IS NULL OR last_failure_at IS NULL
+                              OR last_failure_at < now() - interval '25 hours'
+                         THEN now() ELSE failing_since END,
+    last_failure_at = now()
+WHERE env_id = $1::uuid AND id = $2::uuid
+`
+
+type MarkEndpointFailingParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+// The failing clock starts at the first failure after a success, or after a quiet
+// spell longer than the 24-hour retry window (25 h with margin).
+func (q *Queries) MarkEndpointFailing(ctx context.Context, arg MarkEndpointFailingParams) error {
+	_, err := q.db.Exec(ctx, markEndpointFailing, arg.EnvID, arg.ID)
+	return err
+}
+
+const markEndpointHealthy = `-- name: MarkEndpointHealthy :exec
+UPDATE webhook_endpoints SET failing_since = NULL
+WHERE env_id = $1::uuid AND id = $2::uuid AND failing_since IS NOT NULL
+`
+
+type MarkEndpointHealthyParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) MarkEndpointHealthy(ctx context.Context, arg MarkEndpointHealthyParams) error {
+	_, err := q.db.Exec(ctx, markEndpointHealthy, arg.EnvID, arg.ID)
+	return err
+}
+
+const markEventsQueued = `-- name: MarkEventsQueued :exec
+UPDATE webhook_events SET queued = true WHERE env_id = $1::uuid AND id = ANY($2::uuid[])
+`
+
+type MarkEventsQueuedParams struct {
+	EnvID uuid.UUID
+	Ids   []uuid.UUID
+}
+
+func (q *Queries) MarkEventsQueued(ctx context.Context, arg MarkEventsQueuedParams) error {
+	_, err := q.db.Exec(ctx, markEventsQueued, arg.EnvID, arg.Ids)
+	return err
+}
+
+const releaseSavepointEvents = `-- name: ReleaseSavepointEvents :exec
+RELEASE SAVEPOINT webhook_events
+`
+
+func (q *Queries) ReleaseSavepointEvents(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, releaseSavepointEvents)
+	return err
+}
+
 const rewrapWebhookSecret = `-- name: RewrapWebhookSecret :execrows
 UPDATE webhook_secrets SET sealed = $1, key_version = $2::integer
 WHERE id = $3::uuid AND sealed = $4
@@ -349,6 +607,41 @@ func (q *Queries) RewrapWebhookSecret(ctx context.Context, arg RewrapWebhookSecr
 	return result.RowsAffected(), nil
 }
 
+const rollbackToSavepointEvents = `-- name: RollbackToSavepointEvents :exec
+ROLLBACK TO SAVEPOINT webhook_events
+`
+
+func (q *Queries) RollbackToSavepointEvents(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, rollbackToSavepointEvents)
+	return err
+}
+
+const savepointEvents = `-- name: SavepointEvents :exec
+SAVEPOINT webhook_events
+`
+
+// Event writes run inside a savepoint, so a failure drops the events and keeps the
+// deliveries the same transaction records.
+func (q *Queries) SavepointEvents(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, savepointEvents)
+	return err
+}
+
+const undispatchEvents = `-- name: UndispatchEvents :exec
+UPDATE webhook_events SET dispatched_at = NULL WHERE env_id = $1::uuid AND id = ANY($2::uuid[])
+`
+
+type UndispatchEventsParams struct {
+	EnvID uuid.UUID
+	Ids   []uuid.UUID
+}
+
+// Gives back events whose jobs could not be queued.
+func (q *Queries) UndispatchEvents(ctx context.Context, arg UndispatchEventsParams) error {
+	_, err := q.db.Exec(ctx, undispatchEvents, arg.EnvID, arg.Ids)
+	return err
+}
+
 const updateWebhookEndpoint = `-- name: UpdateWebhookEndpoint :one
 UPDATE webhook_endpoints SET url = $1::text, events = $2::text[], description = $3::text,
     enabled = COALESCE($4::boolean, enabled),
@@ -358,7 +651,7 @@ UPDATE webhook_endpoints SET url = $1::text, events = $2::text[], description = 
     failing_since = CASE WHEN $4::boolean THEN NULL ELSE failing_since END,
     updated_at = now()
 WHERE env_id = $5::uuid AND id = $6::uuid
-RETURNING id, env_id, url, events, description, enabled, disabled_reason, failing_since, created_at, updated_at
+RETURNING id, env_id, url, events, description, enabled, disabled_reason, failing_since, created_at, updated_at, last_failure_at
 `
 
 type UpdateWebhookEndpointParams struct {
@@ -393,6 +686,34 @@ func (q *Queries) UpdateWebhookEndpoint(ctx context.Context, arg UpdateWebhookEn
 		&i.FailingSince,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastFailureAt,
 	)
 	return i, err
+}
+
+const wantedEventTypes = `-- name: WantedEventTypes :many
+
+SELECT DISTINCT unnest(events)::text AS type FROM webhook_endpoints WHERE env_id = $1::uuid AND enabled
+`
+
+// Events and delivery (migration 00022).
+// The event types an environment's enabled endpoints want (at most 20 endpoints).
+func (q *Queries) WantedEventTypes(ctx context.Context, envID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, wantedEventTypes, envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var type_ string
+		if err := rows.Scan(&type_); err != nil {
+			return nil, err
+		}
+		items = append(items, type_)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -48,6 +48,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/scheduler"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/tlsserve"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 	"github.com/rezify-labs/rezify/internal/worker"
 )
 
@@ -200,6 +201,18 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			}
 			return nil
 		})
+		if cfg.MasterKeys != nil {
+			g.Go(func() error {
+				err := webhooks.RunSender(gctx, webhooks.SenderOptions{
+					Store: st, Queue: q, Keys: cfg.MasterKeys, Log: log,
+					Guard: &egress.Guard{AllowPrivate: cfg.WebhookAllowPrivate},
+				})
+				if err != nil {
+					return fmt.Errorf("webhook sender: %w", err)
+				}
+				return nil
+			})
+		}
 		g.Go(func() error {
 			err := deliver.Run(gctx, deliver.Options{
 				Store: st, Queue: q, Log: log, Keys: cfg.MasterKeys, Dedupe: dedupe,

@@ -4,6 +4,7 @@
 //   - the stalled-plan sweeper re-queues notifications nobody is planning (a planner
 //     paused for backpressure, died, or its job was dead-lettered), and gives up on
 //     those it could not plan for a week;
+//   - the event dispatcher queues a webhook job per event and subscribed endpoint;
 //   - the held-send sweeper queues bulk sends whose subscribers' quiet hours have ended;
 //   - upkeep keeps notification and delivery partitions ahead, drops delivery days past
 //     retention, and prunes expired idempotency keys.
@@ -21,6 +22,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 )
 
 // LeaseName is the leader lease the scheduler instances compete for.
@@ -43,6 +45,8 @@ type Options struct {
 	GiveUpAfter        time.Duration // 7 days: an unplanned notification older than this is marked failed
 	HeldEvery          time.Duration // 10s: how often due held sends are queued
 	HeldStale          time.Duration // 10m: a held send queued this long ago and still present is queued again
+	EventsEvery        time.Duration // 1s: how often webhook events are dispatched
+	EventRetention     time.Duration // 30 days of webhook events are kept
 	DeliveryRetention  time.Duration // 30 days of delivery rows are kept
 	NotificationMonths int           // 13: months of notifications kept, besides the current one
 	Now                func() time.Time
@@ -65,6 +69,8 @@ func (o *Options) defaults() {
 	set(&o.GiveUpAfter, 7*24*time.Hour)
 	set(&o.HeldEvery, 10*time.Second)
 	set(&o.HeldStale, 10*time.Minute)
+	set(&o.EventsEvery, time.Second)
+	set(&o.EventRetention, 30*24*time.Hour)
 	set(&o.DeliveryRetention, 30*24*time.Hour)
 	if o.NotificationMonths <= 0 {
 		o.NotificationMonths = 13
@@ -111,6 +117,8 @@ func leadUntilLost(ctx context.Context, o Options, lease *store.Lease) {
 	defer stalled.Stop()
 	held := time.NewTicker(o.HeldEvery)
 	defer held.Stop()
+	events := time.NewTicker(o.EventsEvery)
+	defer events.Stop()
 	work := func(f func(context.Context, Options) error, name string) bool {
 		if held, err := lease.Acquire(ctx); err != nil || !held { // renew
 			return false
@@ -133,6 +141,10 @@ func leadUntilLost(ctx context.Context, o Options, lease *store.Lease) {
 			}
 		case <-maintain.C:
 			if !work(Maintain, "maintenance") {
+				return
+			}
+		case <-events.C:
+			if !work(func(ctx context.Context, o Options) error { _, err := SweepEvents(ctx, o); return err }, "webhook event dispatch") {
 				return
 			}
 		case <-held.C:
@@ -245,6 +257,7 @@ func Maintain(ctx context.Context, o Options) error {
 			}
 			return err
 		}))
+		errs = append(errs, pruneEvents(ctx, o, env))
 	}
 	return errors.Join(errs...)
 }
@@ -357,4 +370,52 @@ func SweepHeld(ctx context.Context, o Options) (int, error) {
 		o.Log.Info("scheduler: queued held sends", "count", total)
 	}
 	return total, errors.Join(errs...)
+}
+
+// eventsPerTick bounds the webhook jobs one sweep queues (about a second of Redis calls).
+const eventsPerTick = 5000
+
+// SweepEvents dispatches every environment's undispatched webhook events and returns
+// how many jobs it queued. It stops at the first queue error; the rest wait a second.
+func SweepEvents(ctx context.Context, o Options) (int, error) {
+	o.defaults()
+	var envs []uuid.UUID
+	if err := o.Store.Admin(ctx, func(q *db.Queries) error {
+		var err error
+		envs, err = q.ListEnvironmentIDs(ctx)
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	// A budget per tick keeps one sweep short, so the outbox and held sweeps, and the
+	// lease renewal, are never held up behind a large broadcast's events.
+	total := 0
+	for _, env := range envs {
+		if total >= eventsPerTick {
+			break
+		}
+		n, err := webhooks.Dispatch(ctx, o.Store, o.Queue, env, eventsPerTick-total)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+// pruneEvents deletes an environment's webhook events past retention, 10,000 rows per
+// statement and at most a million per run, so one run never holds locks for long.
+func pruneEvents(ctx context.Context, o Options, env uuid.UUID) error {
+	before := o.Now().Add(-o.EventRetention)
+	for range 100 {
+		var n int64
+		if err := o.Store.InEnv(ctx, env, func(q *db.Queries) error {
+			var err error
+			n, err = q.DeleteOldWebhookEvents(ctx, db.DeleteOldWebhookEventsParams{EnvID: env, Before: before, MaxRows: 10_000})
+			return err
+		}); err != nil || n < 10_000 {
+			return err
+		}
+	}
+	return nil
 }

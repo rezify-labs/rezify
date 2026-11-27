@@ -263,6 +263,17 @@ type WebhookEndpoint struct {
 	FailingSince   *time.Time
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	LastFailureAt  *time.Time
+}
+
+type WebhookEvent struct {
+	ID           uuid.UUID
+	EnvID        uuid.UUID
+	Type         string
+	Body         string
+	CreatedAt    time.Time
+	DispatchedAt *time.Time
+	Queued       bool
 }
 
 type WebhookSecret struct {
