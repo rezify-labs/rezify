@@ -125,7 +125,7 @@ function Detail({ env, s }: { env: string; s: Subscriber }) {
               {prefs.data?.preferences?.length ? (
                 <div className="flex flex-wrap gap-1 py-1">
                   {prefs.data.preferences.map((p) => (
-                    <span key={p.category + p.channel} className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${p.enabled ? "border-pine/20 text-pine" : "border-ember/30 text-ember line-through"}`}>
+                    <span key={`${p.category}/${p.channel}`} className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${p.enabled ? "border-pine/20 text-pine" : "border-ember/30 text-ember line-through"}`}>
                       {p.category} · {(p.channel ?? "").replace("CHANNEL_", "").toLowerCase()}
                     </span>
                   ))}

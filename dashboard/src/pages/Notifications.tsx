@@ -102,7 +102,7 @@ function Detail({ env, n }: { env: string; n: NotificationSummary }) {
     refetchInterval: (q) => {
       const s = (q.state.data?.status ?? n.status).replace("NOTIFICATION_STATUS_", "");
       const recent = Date.now() - new Date(n.createdAt).getTime() < 15 * 60_000;
-      return recent && !["FAILED", "REJECTED", "EXPIRED", "PENDING_APPROVAL"].includes(s) ? 2000 : false;
+      return recent && !["FAILED", "CANCELLED", "REJECTED", "EXPIRED", "PENDING_APPROVAL"].includes(s) ? 2000 : false;
     },
   });
   const counts: [string, string | undefined, string][] = [
