@@ -95,6 +95,8 @@ var procedurePermissions = map[string]permission{
 
 	// The services keys use, served to members by role on the environment's app.
 	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:          permEnvViewer,
+	rezifyv1connect.SubscriberServiceListSubscribersProcedure:        permEnvViewer,
+	rezifyv1connect.SubscriberServiceListDevicesProcedure:            permEnvViewer,
 	rezifyv1connect.SubscriberServiceGetPreferencesProcedure:         permEnvViewer,
 	rezifyv1connect.SubscriberServiceUpsertSubscriberProcedure:       permEnvEditor,
 	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:         permEnvEditor,

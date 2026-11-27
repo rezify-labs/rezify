@@ -418,3 +418,19 @@ SELECT * FROM services WHERE name = $1;
 
 -- name: GetAPIKeyEnvironments :one
 SELECT env_ids FROM api_keys WHERE id = $1;
+
+-- name: ListSubscribersPage :many
+-- By external id in the "C" collation (index subscribers_external_c), after @after, with
+-- ids in [@lo, @hi) when @hi is not empty: the range of one prefix.
+SELECT * FROM subscribers
+WHERE env_id = @env_id::uuid
+  AND (external_id COLLATE "C") > @after::text
+  AND (external_id COLLATE "C") >= @lo::text
+  AND (@hi::text = '' OR (external_id COLLATE "C") < @hi::text)
+ORDER BY (external_id COLLATE "C") LIMIT @n::integer;
+
+-- name: ListSubscriberDevices :many
+-- A subscriber's active devices (index devices_page), newest seen first.
+SELECT id, platform, provider, active, last_seen_at, app_version, manufacturer FROM devices
+WHERE env_id = @env_id::uuid AND subscriber_id = @subscriber_id::uuid AND active
+ORDER BY last_seen_at DESC LIMIT 100;

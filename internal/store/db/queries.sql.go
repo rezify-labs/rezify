@@ -1592,6 +1592,56 @@ func (q *Queries) ListStalledPlans(ctx context.Context, arg ListStalledPlansPara
 	return items, nil
 }
 
+const listSubscriberDevices = `-- name: ListSubscriberDevices :many
+SELECT id, platform, provider, active, last_seen_at, app_version, manufacturer FROM devices
+WHERE env_id = $1::uuid AND subscriber_id = $2::uuid AND active
+ORDER BY last_seen_at DESC LIMIT 100
+`
+
+type ListSubscriberDevicesParams struct {
+	EnvID        uuid.UUID
+	SubscriberID uuid.UUID
+}
+
+type ListSubscriberDevicesRow struct {
+	ID           uuid.UUID
+	Platform     string
+	Provider     string
+	Active       bool
+	LastSeenAt   time.Time
+	AppVersion   *string
+	Manufacturer *string
+}
+
+// A subscriber's active devices (index devices_page), newest seen first.
+func (q *Queries) ListSubscriberDevices(ctx context.Context, arg ListSubscriberDevicesParams) ([]ListSubscriberDevicesRow, error) {
+	rows, err := q.db.Query(ctx, listSubscriberDevices, arg.EnvID, arg.SubscriberID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubscriberDevicesRow
+	for rows.Next() {
+		var i ListSubscriberDevicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Platform,
+			&i.Provider,
+			&i.Active,
+			&i.LastSeenAt,
+			&i.AppVersion,
+			&i.Manufacturer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubscribersByExternalIDs = `-- name: ListSubscribersByExternalIDs :many
 SELECT id, locale, timezone, quiet_start, quiet_end FROM subscribers WHERE env_id = $1 AND external_id = ANY($2::text[])
 `
@@ -1670,6 +1720,62 @@ func (q *Queries) ListSubscribersInRange(ctx context.Context, arg ListSubscriber
 			&i.ID,
 			&i.Locale,
 			&i.Timezone,
+			&i.QuietStart,
+			&i.QuietEnd,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSubscribersPage = `-- name: ListSubscribersPage :many
+SELECT id, env_id, external_id, locale, timezone, attributes, created_at, updated_at, quiet_start, quiet_end FROM subscribers
+WHERE env_id = $1::uuid
+  AND (external_id COLLATE "C") > $2::text
+  AND (external_id COLLATE "C") >= $3::text
+  AND ($4::text = '' OR (external_id COLLATE "C") < $4::text)
+ORDER BY (external_id COLLATE "C") LIMIT $5::integer
+`
+
+type ListSubscribersPageParams struct {
+	EnvID uuid.UUID
+	After string
+	Lo    string
+	Hi    string
+	N     int32
+}
+
+// By external id in the "C" collation (index subscribers_external_c), after @after, with
+// ids in [@lo, @hi) when @hi is not empty: the range of one prefix.
+func (q *Queries) ListSubscribersPage(ctx context.Context, arg ListSubscribersPageParams) ([]Subscriber, error) {
+	rows, err := q.db.Query(ctx, listSubscribersPage,
+		arg.EnvID,
+		arg.After,
+		arg.Lo,
+		arg.Hi,
+		arg.N,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Subscriber
+	for rows.Next() {
+		var i Subscriber
+		if err := rows.Scan(
+			&i.ID,
+			&i.EnvID,
+			&i.ExternalID,
+			&i.Locale,
+			&i.Timezone,
+			&i.Attributes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 			&i.QuietStart,
 			&i.QuietEnd,
 		); err != nil {

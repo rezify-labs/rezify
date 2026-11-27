@@ -125,6 +125,12 @@ components:
         lastSeenAt:
           title: last_seen_at
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        appVersion:
+          type: string
+          title: app_version
+        manufacturer:
+          type: string
+          title: manufacturer
       title: Device
       additionalProperties: false
     rezify.v1.GetPreferencesRequest:
@@ -171,6 +177,63 @@ components:
           title: subscriber
           $ref: '#/components/schemas/rezify.v1.Subscriber'
       title: GetSubscriberResponse
+      additionalProperties: false
+    rezify.v1.ListDevicesRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        externalId:
+          type: string
+          title: external_id
+      title: ListDevicesRequest
+      additionalProperties: false
+    rezify.v1.ListDevicesResponse:
+      type: object
+      properties:
+        devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Device'
+          title: devices
+          description: At most 100.
+      title: ListDevicesResponse
+      additionalProperties: false
+    rezify.v1.ListSubscribersRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        prefix:
+          type: string
+          title: prefix
+          description: Only external ids starting with this (case-sensitive). At most 255 characters.
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: 1 to 100; 0 means 50.
+        pageToken:
+          type: string
+          title: page_token
+          description: From a previous response's next_page_token.
+      title: ListSubscribersRequest
+      additionalProperties: false
+    rezify.v1.ListSubscribersResponse:
+      type: object
+      properties:
+        subscribers:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Subscriber'
+          title: subscribers
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Empty on the last page.
+      title: ListSubscribersResponse
       additionalProperties: false
     rezify.v1.Platform:
       type: string
@@ -469,6 +532,54 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.DeactivateDeviceResponse'
+  /v1/environments/{environmentId}/subscribers:
+    get:
+      tags:
+        - rezify.v1.SubscriberService
+      summary: ListSubscribers
+      description: |-
+        ListSubscribers lists subscribers by external id, optionally those whose id starts
+         with a prefix.
+      operationId: rezify.v1.SubscriberService.ListSubscribers
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: prefix
+          in: query
+          description: Only external ids starting with this (case-sensitive). At most 255 characters.
+          schema:
+            type: string
+            title: prefix
+        - name: pageSize
+          in: query
+          description: 1 to 100; 0 means 50.
+          schema:
+            type: integer
+            title: page_size
+            format: int32
+        - name: pageToken
+          in: query
+          description: From a previous response's next_page_token.
+          schema:
+            type: string
+            title: page_token
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListSubscribersResponse'
   /v1/environments/{environmentId}/subscribers/{externalId}:
     get:
       tags:
@@ -556,6 +667,41 @@ paths:
               schema:
                 title: subscriber
                 $ref: '#/components/schemas/rezify.v1.Subscriber'
+  /v1/environments/{environmentId}/subscribers/{externalId}/devices:
+    get:
+      tags:
+        - rezify.v1.SubscriberService
+      summary: ListDevices
+      description: |-
+        ListDevices lists a subscriber's active devices, most recently seen first. Tokens are
+         never returned.
+      operationId: rezify.v1.SubscriberService.ListDevices
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: externalId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: external_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListDevicesResponse'
   /v1/environments/{environmentId}/subscribers/{externalId}/preferences:
     get:
       tags:

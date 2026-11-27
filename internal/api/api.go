@@ -53,6 +53,8 @@ var Prefixes = []string{
 var procedureScopes = map[string]string{
 	rezifyv1connect.SubscriberServiceUpsertSubscriberProcedure:   auth.ScopeSubscribersWrite,
 	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:      auth.ScopeSubscribersRead,
+	rezifyv1connect.SubscriberServiceListSubscribersProcedure:    auth.ScopeSubscribersRead,
+	rezifyv1connect.SubscriberServiceListDevicesProcedure:        auth.ScopeSubscribersRead,
 	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:     auth.ScopeSubscribersWrite,
 	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:   auth.ScopeSubscribersWrite,
 	rezifyv1connect.SubscriberServiceSetPreferencesProcedure:     auth.ScopeSubscribersWrite,
