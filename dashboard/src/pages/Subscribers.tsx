@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Search, Smartphone, Users } from "lucide-react";
-import { listDevices, listSubscribers, type Subscriber } from "../api";
+import { getPreferences, listDevices, listSubscribers, type Subscriber } from "../api";
 import { t } from "../i18n";
 import { useWorkspace } from "../workspace";
 import { btn, GlassCard } from "../ui/Card";
@@ -88,6 +88,8 @@ export default function Subscribers() {
 
 function Detail({ env, s }: { env: string; s: Subscriber }) {
   const devices = useQuery({ queryKey: ["devices", env, s.externalId], queryFn: () => listDevices(env, s.externalId) });
+  const prefs = useQuery({ queryKey: ["preferences", env, s.externalId], queryFn: () => getPreferences(env, s.externalId) });
+  const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
   const row = (k: string, v?: string) => (
     <div className="flex justify-between gap-4 py-1.5 text-sm">
       <span className="text-ink/60">{k}</span>
@@ -104,6 +106,36 @@ function Detail({ env, s }: { env: string; s: Subscriber }) {
       <div>
         <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-pine">{t("sub.attributes")}</h3>
         <pre className="max-h-40 overflow-auto rounded-lg border border-pine/10 bg-white/70 p-3 font-mono text-xs text-ink">{JSON.stringify(s.attributes ?? {}, null, 2)}</pre>
+      </div>
+      <div>
+        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-pine">{t("sub.preferences")}</h3>
+        <div data-testid="preferences" className="rounded-lg border border-pine/10 bg-white/70 px-3 py-2 text-sm">
+          {prefs.isPending ? (
+            <RowSkeleton />
+          ) : (
+            <>
+              <p className="py-1">
+                <span className="text-ink/60">{t("sub.quietHours")}: </span>
+                <span className="font-medium">
+                  {prefs.data?.quietHours
+                    ? `${hhmm(prefs.data.quietHours.startMinute ?? 0)}–${hhmm(prefs.data.quietHours.endMinute ?? 0)} ${prefs.data.quietHours.timezone ?? s.timezone ?? ""}`
+                    : t("sub.none_")}
+                </span>
+              </p>
+              {prefs.data?.preferences?.length ? (
+                <div className="flex flex-wrap gap-1 py-1">
+                  {prefs.data.preferences.map((p) => (
+                    <span key={`${p.category}/${p.channel}`} className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${p.enabled ? "border-pine/20 text-pine" : "border-ember/30 text-ember line-through"}`}>
+                      {p.category} · {(p.channel ?? "").replace("CHANNEL_", "").toLowerCase()}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="py-1 text-ink/70">{t("sub.allEnabled")}</p>
+              )}
+            </>
+          )}
+        </div>
       </div>
       <div>
         <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-pine">{t("sub.devices")}</h3>
