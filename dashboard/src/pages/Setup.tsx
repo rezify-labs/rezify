@@ -1,18 +1,19 @@
-import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
 import { ApiError, deleteCredential, listCredentials, setCredential, testSend, type Credential, type TestResult } from "../api";
 import { t, type Key } from "../i18n";
 import { useWorkspace } from "../workspace";
 
-const providers: { id: string; name: string; hint: Key }[] = [
-  { id: "fcm", name: "Firebase Cloud Messaging", hint: "setup.fcmHint" },
-  { id: "apns", name: "Apple Push Notifications", hint: "setup.apnsHint" },
-  { id: "webpush", name: "Web Push", hint: "setup.webpushHint" },
-  { id: "hms", name: "Huawei Push Kit", hint: "setup.otherHint" },
-  { id: "xiaomi", name: "Xiaomi Push", hint: "setup.otherHint" },
-  { id: "oppo", name: "OPPO Push", hint: "setup.otherHint" },
-  { id: "vivo", name: "vivo Push", hint: "setup.otherHint" },
-  { id: "honor", name: "Honor Push", hint: "setup.otherHint" },
+// badge: the provider's initials on its own brand-ish color (no third-party logos).
+const providers: { id: string; name: string; hint: Key; platform: string; badge: string; tint: string }[] = [
+  { id: "fcm", name: "Firebase Cloud Messaging", hint: "setup.fcmHint", platform: "Android · iOS · Web", badge: "FCM", tint: "from-amber-400 to-orange-500" },
+  { id: "apns", name: "Apple Push Notifications", hint: "setup.apnsHint", platform: "iOS · macOS", badge: "APNs", tint: "from-zinc-700 to-zinc-900" },
+  { id: "webpush", name: "Web Push", hint: "setup.webpushHint", platform: "Browsers", badge: "WEB", tint: "from-sky-500 to-indigo-600" },
+  { id: "hms", name: "Huawei Push Kit", hint: "setup.otherHint", platform: "Huawei devices", badge: "HMS", tint: "from-rose-500 to-red-600" },
+  { id: "xiaomi", name: "Xiaomi Push", hint: "setup.otherHint", platform: "Xiaomi devices", badge: "MI", tint: "from-orange-500 to-orange-600" },
+  { id: "oppo", name: "OPPO Push", hint: "setup.otherHint", platform: "OPPO · OnePlus · realme", badge: "OP", tint: "from-emerald-500 to-green-600" },
+  { id: "vivo", name: "vivo Push", hint: "setup.otherHint", platform: "vivo devices", badge: "VV", tint: "from-blue-500 to-blue-700" },
+  { id: "honor", name: "Honor Push", hint: "setup.otherHint", platform: "Honor devices", badge: "HN", tint: "from-cyan-500 to-teal-600" },
 ];
 
 const input = "mt-1 w-full rounded-lg border border-pine/20 bg-white px-3 py-2 text-sm outline-none focus:border-pine focus:ring-2 focus:ring-pine/20";
@@ -47,33 +48,52 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
     onSuccess: () => queries.invalidateQueries({ queryKey: ["credentials", env] }),
   });
   return (
-    <section className="glass p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-semibold">{provider.name}</h2>
-          {credential ? (
-            <p className="text-sm text-pine">
-              ● {t("setup.connected")} · <span className="text-ink/75">{credential.fingerprint}</span>
-            </p>
-          ) : (
-            <p className="text-sm text-ink/80">○ {t("setup.notConnected")}</p>
-          )}
+    <section className={`glass flex flex-col p-5 transition hover:-translate-y-0.5 hover:shadow-lg ${credential ? "ring-1 ring-pine/25" : ""}`}>
+      <div className="flex items-start gap-4">
+        <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br text-xs font-extrabold tracking-wide text-white shadow-md ${provider.tint}`}>
+          {provider.badge}
         </div>
-        <div className="flex flex-wrap gap-2 text-sm">
-          {credential && (
-            <button onClick={() => setOpen(open === "test" ? null : "test")} className="rounded-lg bg-pine px-3 py-1.5 font-medium text-white hover:bg-ink">
-              {t("setup.test")}
-            </button>
-          )}
-          <button onClick={() => setOpen(open === "upload" ? null : "upload")} className="rounded-lg border border-pine/20 px-3 py-1.5 text-pine hover:bg-mist">
-            {credential ? t("setup.replace") : t("setup.upload")}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold tracking-tight">{provider.name}</h2>
+            {credential ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-pine/10 px-2.5 py-0.5 text-xs font-bold text-pine">
+                <span className="h-1.5 w-1.5 rounded-full bg-pine" /> {t("setup.connected")}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-ink/5 px-2.5 py-0.5 text-xs font-semibold text-ink/70">
+                <span className="h-1.5 w-1.5 rounded-full bg-ink/30" /> {t("setup.notConnected")}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs font-semibold uppercase tracking-wider text-ink/60">{provider.platform}</p>
+        </div>
+      </div>
+      {credential ? (
+        <p className="mt-4 truncate rounded-lg bg-white/60 px-3 py-2 font-mono text-xs text-ink/80" title={credential.fingerprint}>
+          {credential.fingerprint}
+          {credential.updatedAt && <span className="ml-2 font-sans text-ink/60">· {new Date(credential.updatedAt).toLocaleDateString()}</span>}
+        </p>
+      ) : (
+        <p className="mt-4 text-sm leading-relaxed text-ink/75">{t(provider.hint)}</p>
+      )}
+      <div className="mt-4 flex flex-wrap gap-2 border-t border-ink/5 pt-4 text-sm font-semibold">
+        {credential && (
+          <button onClick={() => setOpen(open === "test" ? null : "test")} className="rounded-lg bg-pine px-3.5 py-2 text-white shadow-sm hover:bg-ink">
+            {t("setup.test")}
           </button>
-          {credential && (
-            <button onClick={() => remove.mutate()} className="rounded-lg px-3 py-1.5 text-ember hover:bg-ember/10">
-              {t("common.remove")}
-            </button>
-          )}
-        </div>
+        )}
+        <button
+          onClick={() => setOpen(open === "upload" ? null : "upload")}
+          className={credential ? "rounded-lg border border-pine/25 bg-white/60 px-3.5 py-2 text-pine hover:bg-white" : "rounded-lg bg-pine px-3.5 py-2 text-white shadow-sm hover:bg-ink"}
+        >
+          {credential ? t("setup.replace") : t("setup.upload")}
+        </button>
+        {credential && (
+          <button onClick={() => remove.mutate()} className="ml-auto rounded-lg px-3 py-2 text-ember hover:bg-ember/10">
+            {t("common.remove")}
+          </button>
+        )}
       </div>
       {open === "upload" && <Upload env={env} provider={provider} done={() => setOpen(null)} />}
       {open === "test" && <TestForm env={env} provider={provider.id} />}
@@ -108,7 +128,6 @@ function Upload({ env, provider, done }: { env: string; provider: (typeof provid
   }
   return (
     <form onSubmit={submit} className="mt-4 border-t border-pine/10 pt-4">
-      <p className="mb-3 text-sm text-ink/80">{t(provider.hint)}</p>
       {provider.id === "apns" && (
         <div className="mb-3 grid grid-cols-3 gap-3">
           {(["key_id", "team_id", "bundle_id"] as const).map((k) => (

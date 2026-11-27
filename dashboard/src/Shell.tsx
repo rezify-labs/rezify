@@ -39,7 +39,7 @@ function Frame({ me }: { me: Me }) {
       <aside className="flex w-60 shrink-0 flex-col bg-ink text-mist">
         <div className="flex items-center gap-2 px-5 py-5">
           <img src="/favicon.svg" alt="" className="h-7 w-7" />
-          <span className="text-lg font-semibold">{t("app.name")}</span>
+          <span className="text-xl font-extrabold tracking-tight">{t("app.name")}</span>
         </div>
         <nav className="flex-1 px-3">
           {nav.map((n) => (
@@ -48,7 +48,7 @@ function Frame({ me }: { me: Me }) {
               to={n.to}
               end={n.to === "/"}
               className={({ isActive }) =>
-                `mb-0.5 block rounded-lg px-3 py-2 text-[15px] font-medium ${isActive ? "bg-pine text-white" : "text-mist hover:bg-white/10"}`
+                `mb-0.5 block rounded-lg px-3 py-2 text-[15px] font-bold tracking-tight ${isActive ? "bg-pine text-white" : "text-mist hover:bg-white/10"}`
               }
             >
               {t(n.label)}

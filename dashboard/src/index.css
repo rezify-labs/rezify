@@ -6,7 +6,7 @@
   --color-pine: #0f5a4b;
   --color-mist: #f2f7f5;
   --color-ember: #ff6a3d;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 body {
