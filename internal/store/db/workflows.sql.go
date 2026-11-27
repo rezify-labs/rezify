@@ -84,7 +84,7 @@ func (q *Queries) GetTemplateVersion(ctx context.Context, arg GetTemplateVersion
 }
 
 const getWorkflow = `-- name: GetWorkflow :one
-SELECT id, env_id, key, category, lane, critical, template_key, created_at, updated_at FROM workflows WHERE env_id = $1 AND key = $2
+SELECT id, env_id, key, category, lane, critical, template_key, created_at, updated_at, cap_count, cap_window_seconds FROM workflows WHERE env_id = $1 AND key = $2
 `
 
 type GetWorkflowParams struct {
@@ -105,12 +105,14 @@ func (q *Queries) GetWorkflow(ctx context.Context, arg GetWorkflowParams) (Workf
 		&i.TemplateKey,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CapCount,
+		&i.CapWindowSeconds,
 	)
 	return i, err
 }
 
 const getWorkflowForSend = `-- name: GetWorkflowForSend :one
-SELECT w.key, w.category, w.lane, w.critical, t.version AS template_version, t.content, t.uses_subscriber
+SELECT w.key, w.category, w.lane, w.critical, w.cap_count, w.cap_window_seconds, t.version AS template_version, t.content, t.uses_subscriber
 FROM workflows w
 JOIN LATERAL (SELECT version, content, uses_subscriber FROM templates
               WHERE env_id = w.env_id AND key = w.template_key ORDER BY version DESC LIMIT 1) t ON true
@@ -123,13 +125,15 @@ type GetWorkflowForSendParams struct {
 }
 
 type GetWorkflowForSendRow struct {
-	Key             string
-	Category        string
-	Lane            string
-	Critical        bool
-	TemplateVersion int32
-	Content         json.RawMessage
-	UsesSubscriber  bool
+	Key              string
+	Category         string
+	Lane             string
+	Critical         bool
+	CapCount         *int32
+	CapWindowSeconds *int32
+	TemplateVersion  int32
+	Content          json.RawMessage
+	UsesSubscriber   bool
 }
 
 // A workflow and its template's latest version, read once per notification accepted.
@@ -141,6 +145,8 @@ func (q *Queries) GetWorkflowForSend(ctx context.Context, arg GetWorkflowForSend
 		&i.Category,
 		&i.Lane,
 		&i.Critical,
+		&i.CapCount,
+		&i.CapWindowSeconds,
 		&i.TemplateVersion,
 		&i.Content,
 		&i.UsesSubscriber,
@@ -352,23 +358,27 @@ func (q *Queries) UpsertPreferences(ctx context.Context, arg UpsertPreferencesPa
 }
 
 const upsertWorkflow = `-- name: UpsertWorkflow :one
-INSERT INTO workflows (id, env_id, key, category, lane, critical, template_key)
-VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::boolean, $7::text)
+INSERT INTO workflows (id, env_id, key, category, lane, critical, template_key, cap_count, cap_window_seconds)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::boolean, $7::text,
+    $8::integer, $9::integer)
 ON CONFLICT (env_id, key) DO UPDATE SET category = EXCLUDED.category, lane = EXCLUDED.lane,
-    critical = EXCLUDED.critical, template_key = EXCLUDED.template_key, updated_at = now()
-WHERE NOT workflows.critical OR $8::boolean
-RETURNING id, env_id, key, category, lane, critical, template_key, created_at, updated_at
+    critical = EXCLUDED.critical, template_key = EXCLUDED.template_key, cap_count = EXCLUDED.cap_count,
+    cap_window_seconds = EXCLUDED.cap_window_seconds, updated_at = now()
+WHERE NOT workflows.critical OR $10::boolean
+RETURNING id, env_id, key, category, lane, critical, template_key, created_at, updated_at, cap_count, cap_window_seconds
 `
 
 type UpsertWorkflowParams struct {
-	ID          uuid.UUID
-	EnvID       uuid.UUID
-	Key         string
-	Category    string
-	Lane        string
-	Critical    bool
-	TemplateKey string
-	MayCritical bool
+	ID               uuid.UUID
+	EnvID            uuid.UUID
+	Key              string
+	Category         string
+	Lane             string
+	Critical         bool
+	TemplateKey      string
+	CapCount         *int32
+	CapWindowSeconds *int32
+	MayCritical      bool
 }
 
 // A workflow that is critical is changed only when may_critical: decided in this one
@@ -383,6 +393,8 @@ func (q *Queries) UpsertWorkflow(ctx context.Context, arg UpsertWorkflowParams) 
 		arg.Lane,
 		arg.Critical,
 		arg.TemplateKey,
+		arg.CapCount,
+		arg.CapWindowSeconds,
 		arg.MayCritical,
 	)
 	var i Workflow
@@ -396,6 +408,8 @@ func (q *Queries) UpsertWorkflow(ctx context.Context, arg UpsertWorkflowParams) 
 		&i.TemplateKey,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CapCount,
+		&i.CapWindowSeconds,
 	)
 	return i, err
 }

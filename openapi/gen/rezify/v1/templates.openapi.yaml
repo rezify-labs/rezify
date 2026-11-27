@@ -88,6 +88,25 @@ components:
       description: |-
         Content is what the notification says. Each subscriber gets the variant for their
          locale (bn-BD, then bn, then this default). Each variant must fit in about 3.5 KB.
+    rezify.v1.FrequencyCap:
+      type: object
+      properties:
+        count:
+          type: integer
+          title: count
+          format: int32
+          description: 1 to 100.
+        windowSeconds:
+          type: integer
+          title: window_seconds
+          format: int32
+          description: 60 (a minute) to 604800 (7 days).
+      title: FrequencyCap
+      additionalProperties: false
+      description: |-
+        At most count sends in any window_seconds, per subscriber and category. Every capped
+         workflow of a category shares one count, each checking it against its own window.
+         Subscribers at the cap are skipped, not delayed.
     rezify.v1.GetTemplateRequest:
       type: object
       properties:
@@ -246,6 +265,12 @@ components:
         templateKey:
           type: string
           title: template_key
+        frequencyCap:
+          title: frequency_cap
+          description: |-
+            Optional. Limits how often one subscriber receives this category from capped
+             workflows. Not allowed on a critical workflow.
+          $ref: '#/components/schemas/rezify.v1.FrequencyCap'
       title: Workflow
       additionalProperties: false
 paths:

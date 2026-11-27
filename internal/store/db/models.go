@@ -239,13 +239,15 @@ type TlsCache struct {
 }
 
 type Workflow struct {
-	ID          uuid.UUID
-	EnvID       uuid.UUID
-	Key         string
-	Category    string
-	Lane        string
-	Critical    bool
-	TemplateKey string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID               uuid.UUID
+	EnvID            uuid.UUID
+	Key              string
+	Category         string
+	Lane             string
+	Critical         bool
+	TemplateKey      string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	CapCount         *int32
+	CapWindowSeconds *int32
 }

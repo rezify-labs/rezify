@@ -58,6 +58,7 @@ type options struct {
 	sample   float64
 	template string
 	optedOut float64
+	capped   bool
 }
 
 func main() {
@@ -74,6 +75,7 @@ func main() {
 	flag.StringVar(&o.out, "out", "", "directory for logs and the report (default bin/load-SCENARIO-TIME)")
 	flag.Float64Var(&o.sample, "explain-sample", 0.02, "share of Rezify's queries whose plans are logged (explain)")
 	flag.Float64Var(&o.optedOut, "opted-out", 0, "with -template: share of subscribers (0..1) who opted out of the workflow's category; they must be recorded as skipped")
+	flag.BoolVar(&o.capped, "capped", false, "with -template: the workflow has a frequency cap of 1 a day; a second broadcast must skip every phone")
 	flag.StringVar(&o.template, "template", "", "broadcast through a workflow: payload (rendered once per locale) or subscriber (per subscriber); empty sends inline content")
 	flag.Parse()
 	if o.out == "" {

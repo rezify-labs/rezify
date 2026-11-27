@@ -185,6 +185,17 @@ func (t *templates) SaveWorkflow(ctx context.Context, req *rezifyv1.SaveWorkflow
 	if w.GetCritical() && lane != "transactional" {
 		return nil, invalid("a critical workflow must be transactional")
 	}
+	var capCount, capWindow *int32
+	if fc := w.GetFrequencyCap(); fc != nil {
+		if fc.GetCount() < 1 || fc.GetCount() > 100 || fc.GetWindowSeconds() < 60 || fc.GetWindowSeconds() > 604800 {
+			return nil, invalid("workflow.frequency_cap needs a count of 1 to 100 and window_seconds of 60 to 604800")
+		}
+		if w.GetCritical() {
+			return nil, invalid("a critical workflow ignores frequency caps: it cannot have one")
+		}
+		c, s := fc.GetCount(), fc.GetWindowSeconds()
+		capCount, capWindow = &c, &s
+	}
 	who, _ := ctx.Value(ctxKey{}).(caller)
 	mayCritical := slices.Contains(who.principal.Scopes, auth.ScopeWorkflowsCritical)
 	errCritical := connect.NewError(connect.CodePermissionDenied, "critical workflows need the "+auth.ScopeWorkflowsCritical+" scope")
@@ -203,6 +214,7 @@ func (t *templates) SaveWorkflow(ctx context.Context, req *rezifyv1.SaveWorkflow
 		if _, err := q.UpsertWorkflow(ctx, db.UpsertWorkflowParams{
 			ID: uuid.Must(uuid.NewV7()), EnvID: env, Key: req.GetKey(), Category: w.GetCategory(), Lane: lane,
 			Critical: w.GetCritical(), TemplateKey: w.GetTemplateKey(), MayCritical: mayCritical,
+			CapCount: capCount, CapWindowSeconds: capWindow,
 		}); errors.Is(err, pgx.ErrNoRows) {
 			return errCritical
 		} else if err != nil {
@@ -210,6 +222,7 @@ func (t *templates) SaveWorkflow(ctx context.Context, req *rezifyv1.SaveWorkflow
 		}
 		return auditAs(ctx, q, env, "workflow.saved", "workflow:"+req.GetKey(), map[string]any{
 			"category": w.GetCategory(), "lane": lane, "critical": w.GetCritical(), "template": w.GetTemplateKey(),
+			"cap_count": capCount, "cap_window_seconds": capWindow,
 		})
 	})
 	if errors.Is(err, errCritical) {
@@ -245,7 +258,9 @@ func (t *templates) GetWorkflow(ctx context.Context, req *rezifyv1.GetWorkflowRe
 	if w.Lane == "transactional" {
 		lane = rezifyv1.Lane_LANE_TRANSACTIONAL
 	}
-	return &rezifyv1.GetWorkflowResponse{Workflow: &rezifyv1.Workflow{
-		Key: w.Key, Category: w.Category, Lane: lane, Critical: w.Critical, TemplateKey: w.TemplateKey,
-	}}, nil
+	out := &rezifyv1.Workflow{Key: w.Key, Category: w.Category, Lane: lane, Critical: w.Critical, TemplateKey: w.TemplateKey}
+	if w.CapCount != nil && w.CapWindowSeconds != nil {
+		out.FrequencyCap = &rezifyv1.FrequencyCap{Count: *w.CapCount, WindowSeconds: *w.CapWindowSeconds}
+	}
+	return &rezifyv1.GetWorkflowResponse{Workflow: out}, nil
 }

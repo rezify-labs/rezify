@@ -321,8 +321,11 @@ type Workflow struct {
 	Lane Lane `protobuf:"varint,3,opt,name=lane,proto3,enum=rezify.v1.Lane" json:"lane,omitempty"`
 	// Sent whatever the subscriber's preferences, caps and quiet hours: an OTP or a
 	// security alert. Must be transactional.
-	Critical      bool   `protobuf:"varint,4,opt,name=critical,proto3" json:"critical,omitempty"`
-	TemplateKey   string `protobuf:"bytes,5,opt,name=template_key,json=templateKey,proto3" json:"template_key,omitempty"`
+	Critical    bool   `protobuf:"varint,4,opt,name=critical,proto3" json:"critical,omitempty"`
+	TemplateKey string `protobuf:"bytes,5,opt,name=template_key,json=templateKey,proto3" json:"template_key,omitempty"`
+	// Optional. Limits how often one subscriber receives this category from capped
+	// workflows. Not allowed on a critical workflow.
+	FrequencyCap  *FrequencyCap `protobuf:"bytes,6,opt,name=frequency_cap,json=frequencyCap,proto3" json:"frequency_cap,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -392,6 +395,70 @@ func (x *Workflow) GetTemplateKey() string {
 	return ""
 }
 
+func (x *Workflow) GetFrequencyCap() *FrequencyCap {
+	if x != nil {
+		return x.FrequencyCap
+	}
+	return nil
+}
+
+// At most count sends in any window_seconds, per subscriber and category. Every capped
+// workflow of a category shares one count, each checking it against its own window.
+// Subscribers at the cap are skipped, not delayed.
+type FrequencyCap struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 1 to 100.
+	Count int32 `protobuf:"varint,1,opt,name=count,proto3" json:"count,omitempty"`
+	// 60 (a minute) to 604800 (7 days).
+	WindowSeconds int32 `protobuf:"varint,2,opt,name=window_seconds,json=windowSeconds,proto3" json:"window_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FrequencyCap) Reset() {
+	*x = FrequencyCap{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FrequencyCap) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FrequencyCap) ProtoMessage() {}
+
+func (x *FrequencyCap) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FrequencyCap.ProtoReflect.Descriptor instead.
+func (*FrequencyCap) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *FrequencyCap) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *FrequencyCap) GetWindowSeconds() int32 {
+	if x != nil {
+		return x.WindowSeconds
+	}
+	return 0
+}
+
 type SaveWorkflowRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
@@ -403,7 +470,7 @@ type SaveWorkflowRequest struct {
 
 func (x *SaveWorkflowRequest) Reset() {
 	*x = SaveWorkflowRequest{}
-	mi := &file_rezify_v1_templates_proto_msgTypes[6]
+	mi := &file_rezify_v1_templates_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -415,7 +482,7 @@ func (x *SaveWorkflowRequest) String() string {
 func (*SaveWorkflowRequest) ProtoMessage() {}
 
 func (x *SaveWorkflowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rezify_v1_templates_proto_msgTypes[6]
+	mi := &file_rezify_v1_templates_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -428,7 +495,7 @@ func (x *SaveWorkflowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveWorkflowRequest.ProtoReflect.Descriptor instead.
 func (*SaveWorkflowRequest) Descriptor() ([]byte, []int) {
-	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{6}
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SaveWorkflowRequest) GetEnvironmentId() string {
@@ -460,7 +527,7 @@ type SaveWorkflowResponse struct {
 
 func (x *SaveWorkflowResponse) Reset() {
 	*x = SaveWorkflowResponse{}
-	mi := &file_rezify_v1_templates_proto_msgTypes[7]
+	mi := &file_rezify_v1_templates_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -472,7 +539,7 @@ func (x *SaveWorkflowResponse) String() string {
 func (*SaveWorkflowResponse) ProtoMessage() {}
 
 func (x *SaveWorkflowResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rezify_v1_templates_proto_msgTypes[7]
+	mi := &file_rezify_v1_templates_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -485,7 +552,7 @@ func (x *SaveWorkflowResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveWorkflowResponse.ProtoReflect.Descriptor instead.
 func (*SaveWorkflowResponse) Descriptor() ([]byte, []int) {
-	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{7}
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{8}
 }
 
 type GetWorkflowRequest struct {
@@ -498,7 +565,7 @@ type GetWorkflowRequest struct {
 
 func (x *GetWorkflowRequest) Reset() {
 	*x = GetWorkflowRequest{}
-	mi := &file_rezify_v1_templates_proto_msgTypes[8]
+	mi := &file_rezify_v1_templates_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -510,7 +577,7 @@ func (x *GetWorkflowRequest) String() string {
 func (*GetWorkflowRequest) ProtoMessage() {}
 
 func (x *GetWorkflowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rezify_v1_templates_proto_msgTypes[8]
+	mi := &file_rezify_v1_templates_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -523,7 +590,7 @@ func (x *GetWorkflowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkflowRequest.ProtoReflect.Descriptor instead.
 func (*GetWorkflowRequest) Descriptor() ([]byte, []int) {
-	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{8}
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetWorkflowRequest) GetEnvironmentId() string {
@@ -549,7 +616,7 @@ type GetWorkflowResponse struct {
 
 func (x *GetWorkflowResponse) Reset() {
 	*x = GetWorkflowResponse{}
-	mi := &file_rezify_v1_templates_proto_msgTypes[9]
+	mi := &file_rezify_v1_templates_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -561,7 +628,7 @@ func (x *GetWorkflowResponse) String() string {
 func (*GetWorkflowResponse) ProtoMessage() {}
 
 func (x *GetWorkflowResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rezify_v1_templates_proto_msgTypes[9]
+	mi := &file_rezify_v1_templates_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -574,7 +641,7 @@ func (x *GetWorkflowResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkflowResponse.ProtoReflect.Descriptor instead.
 func (*GetWorkflowResponse) Descriptor() ([]byte, []int) {
-	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{9}
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetWorkflowResponse) GetWorkflow() *Workflow {
@@ -607,13 +674,17 @@ const file_rezify_v1_templates_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"F\n" +
 	"\x13GetTemplateResponse\x12/\n" +
-	"\btemplate\x18\x01 \x01(\v2\x13.rezify.v1.TemplateR\btemplate\"\x9c\x01\n" +
+	"\btemplate\x18\x01 \x01(\v2\x13.rezify.v1.TemplateR\btemplate\"\xda\x01\n" +
 	"\bWorkflow\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1a\n" +
 	"\bcategory\x18\x02 \x01(\tR\bcategory\x12#\n" +
 	"\x04lane\x18\x03 \x01(\x0e2\x0f.rezify.v1.LaneR\x04lane\x12\x1a\n" +
 	"\bcritical\x18\x04 \x01(\bR\bcritical\x12!\n" +
-	"\ftemplate_key\x18\x05 \x01(\tR\vtemplateKey\"\x7f\n" +
+	"\ftemplate_key\x18\x05 \x01(\tR\vtemplateKey\x12<\n" +
+	"\rfrequency_cap\x18\x06 \x01(\v2\x17.rezify.v1.FrequencyCapR\ffrequencyCap\"K\n" +
+	"\fFrequencyCap\x12\x14\n" +
+	"\x05count\x18\x01 \x01(\x05R\x05count\x12%\n" +
+	"\x0ewindow_seconds\x18\x02 \x01(\x05R\rwindowSeconds\"\x7f\n" +
 	"\x13SaveWorkflowRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12/\n" +
@@ -643,7 +714,7 @@ func file_rezify_v1_templates_proto_rawDescGZIP() []byte {
 	return file_rezify_v1_templates_proto_rawDescData
 }
 
-var file_rezify_v1_templates_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_rezify_v1_templates_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_rezify_v1_templates_proto_goTypes = []any{
 	(*SaveTemplateRequest)(nil),   // 0: rezify.v1.SaveTemplateRequest
 	(*SaveTemplateResponse)(nil),  // 1: rezify.v1.SaveTemplateResponse
@@ -651,35 +722,37 @@ var file_rezify_v1_templates_proto_goTypes = []any{
 	(*Template)(nil),              // 3: rezify.v1.Template
 	(*GetTemplateResponse)(nil),   // 4: rezify.v1.GetTemplateResponse
 	(*Workflow)(nil),              // 5: rezify.v1.Workflow
-	(*SaveWorkflowRequest)(nil),   // 6: rezify.v1.SaveWorkflowRequest
-	(*SaveWorkflowResponse)(nil),  // 7: rezify.v1.SaveWorkflowResponse
-	(*GetWorkflowRequest)(nil),    // 8: rezify.v1.GetWorkflowRequest
-	(*GetWorkflowResponse)(nil),   // 9: rezify.v1.GetWorkflowResponse
-	(*Content)(nil),               // 10: rezify.v1.Content
-	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
-	(Lane)(0),                     // 12: rezify.v1.Lane
+	(*FrequencyCap)(nil),          // 6: rezify.v1.FrequencyCap
+	(*SaveWorkflowRequest)(nil),   // 7: rezify.v1.SaveWorkflowRequest
+	(*SaveWorkflowResponse)(nil),  // 8: rezify.v1.SaveWorkflowResponse
+	(*GetWorkflowRequest)(nil),    // 9: rezify.v1.GetWorkflowRequest
+	(*GetWorkflowResponse)(nil),   // 10: rezify.v1.GetWorkflowResponse
+	(*Content)(nil),               // 11: rezify.v1.Content
+	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
+	(Lane)(0),                     // 13: rezify.v1.Lane
 }
 var file_rezify_v1_templates_proto_depIdxs = []int32{
-	10, // 0: rezify.v1.SaveTemplateRequest.content:type_name -> rezify.v1.Content
-	10, // 1: rezify.v1.Template.content:type_name -> rezify.v1.Content
-	11, // 2: rezify.v1.Template.created_at:type_name -> google.protobuf.Timestamp
+	11, // 0: rezify.v1.SaveTemplateRequest.content:type_name -> rezify.v1.Content
+	11, // 1: rezify.v1.Template.content:type_name -> rezify.v1.Content
+	12, // 2: rezify.v1.Template.created_at:type_name -> google.protobuf.Timestamp
 	3,  // 3: rezify.v1.GetTemplateResponse.template:type_name -> rezify.v1.Template
-	12, // 4: rezify.v1.Workflow.lane:type_name -> rezify.v1.Lane
-	5,  // 5: rezify.v1.SaveWorkflowRequest.workflow:type_name -> rezify.v1.Workflow
-	5,  // 6: rezify.v1.GetWorkflowResponse.workflow:type_name -> rezify.v1.Workflow
-	0,  // 7: rezify.v1.TemplateService.SaveTemplate:input_type -> rezify.v1.SaveTemplateRequest
-	2,  // 8: rezify.v1.TemplateService.GetTemplate:input_type -> rezify.v1.GetTemplateRequest
-	6,  // 9: rezify.v1.WorkflowService.SaveWorkflow:input_type -> rezify.v1.SaveWorkflowRequest
-	8,  // 10: rezify.v1.WorkflowService.GetWorkflow:input_type -> rezify.v1.GetWorkflowRequest
-	1,  // 11: rezify.v1.TemplateService.SaveTemplate:output_type -> rezify.v1.SaveTemplateResponse
-	4,  // 12: rezify.v1.TemplateService.GetTemplate:output_type -> rezify.v1.GetTemplateResponse
-	7,  // 13: rezify.v1.WorkflowService.SaveWorkflow:output_type -> rezify.v1.SaveWorkflowResponse
-	9,  // 14: rezify.v1.WorkflowService.GetWorkflow:output_type -> rezify.v1.GetWorkflowResponse
-	11, // [11:15] is the sub-list for method output_type
-	7,  // [7:11] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	13, // 4: rezify.v1.Workflow.lane:type_name -> rezify.v1.Lane
+	6,  // 5: rezify.v1.Workflow.frequency_cap:type_name -> rezify.v1.FrequencyCap
+	5,  // 6: rezify.v1.SaveWorkflowRequest.workflow:type_name -> rezify.v1.Workflow
+	5,  // 7: rezify.v1.GetWorkflowResponse.workflow:type_name -> rezify.v1.Workflow
+	0,  // 8: rezify.v1.TemplateService.SaveTemplate:input_type -> rezify.v1.SaveTemplateRequest
+	2,  // 9: rezify.v1.TemplateService.GetTemplate:input_type -> rezify.v1.GetTemplateRequest
+	7,  // 10: rezify.v1.WorkflowService.SaveWorkflow:input_type -> rezify.v1.SaveWorkflowRequest
+	9,  // 11: rezify.v1.WorkflowService.GetWorkflow:input_type -> rezify.v1.GetWorkflowRequest
+	1,  // 12: rezify.v1.TemplateService.SaveTemplate:output_type -> rezify.v1.SaveTemplateResponse
+	4,  // 13: rezify.v1.TemplateService.GetTemplate:output_type -> rezify.v1.GetTemplateResponse
+	8,  // 14: rezify.v1.WorkflowService.SaveWorkflow:output_type -> rezify.v1.SaveWorkflowResponse
+	10, // 15: rezify.v1.WorkflowService.GetWorkflow:output_type -> rezify.v1.GetWorkflowResponse
+	12, // [12:16] is the sub-list for method output_type
+	8,  // [8:12] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_templates_proto_init() }
@@ -694,7 +767,7 @@ func file_rezify_v1_templates_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_templates_proto_rawDesc), len(file_rezify_v1_templates_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

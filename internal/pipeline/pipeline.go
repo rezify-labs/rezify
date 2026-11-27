@@ -317,10 +317,18 @@ type Content struct {
 	Category        string `json:"category,omitempty"`
 	Critical        bool   `json:"critical,omitempty"`
 	TemplateVersion int    `json:"template_version,omitempty"`
+	// Cap is the workflow's frequency cap when the notification was accepted.
+	Cap *FrequencyCap `json:"cap,omitempty"`
 	// Templated: the text fields are template source that reads the subscriber, so the
 	// provider worker renders them per subscriber with Payload (see Renderer).
 	Templated bool            `json:"templated,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
+}
+
+// FrequencyCap allows Count sends of a category to one subscriber in any WindowSeconds.
+type FrequencyCap struct {
+	Count         int `json:"count"`
+	WindowSeconds int `json:"window_seconds"`
 }
 
 // Variant is a locale's version of the title, body and image.
