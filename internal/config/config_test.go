@@ -236,3 +236,15 @@ func TestTestProviderURLIsLoopbackOnly(t *testing.T) {
 		t.Fatal("set by default")
 	}
 }
+
+func TestWebhookAllowPrivate(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "false": false, "true": true} {
+		c, err := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_WEBHOOK_ALLOW_PRIVATE": v}))
+		if err != nil || c.WebhookAllowPrivate != want {
+			t.Errorf("%q: %v, %v; want %v", v, c.WebhookAllowPrivate, err, want)
+		}
+	}
+	if _, err := Load(env(map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_WEBHOOK_ALLOW_PRIVATE": "yes"})); err == nil || !strings.Contains(err.Error(), "REZIFY_WEBHOOK_ALLOW_PRIVATE") {
+		t.Fatalf("an invalid value: %v", err)
+	}
+}

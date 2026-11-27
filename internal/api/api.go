@@ -23,6 +23,7 @@ import (
 
 	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/clientip"
+	"github.com/rezify-labs/rezify/internal/egress"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
@@ -42,7 +43,7 @@ var Prefixes = []string{
 	"/v1/", "/" + rezifyv1connect.SubscriberServiceName + "/", "/" + rezifyv1connect.ClientServiceName + "/",
 	"/" + rezifyv1connect.NotificationServiceName + "/", "/" + rezifyv1connect.DashboardAuthServiceName + "/",
 	"/" + rezifyv1connect.MemberServiceName + "/", "/" + rezifyv1connect.TemplateServiceName + "/",
-	"/" + rezifyv1connect.WorkflowServiceName + "/",
+	"/" + rezifyv1connect.WorkflowServiceName + "/", "/" + rezifyv1connect.WebhookServiceName + "/",
 }
 
 // procedureScopes is the scope each procedure needs. A procedure missing here is denied
@@ -60,6 +61,12 @@ var procedureScopes = map[string]string{
 	rezifyv1connect.TemplateServiceGetTemplateProcedure:          auth.ScopeTemplatesWrite,
 	rezifyv1connect.WorkflowServiceSaveWorkflowProcedure:         auth.ScopeTemplatesWrite,
 	rezifyv1connect.WorkflowServiceGetWorkflowProcedure:          auth.ScopeTemplatesWrite,
+	rezifyv1connect.WebhookServiceCreateWebhookEndpointProcedure: auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceListWebhookEndpointsProcedure:  auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceGetWebhookEndpointProcedure:    auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceUpdateWebhookEndpointProcedure: auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceDeleteWebhookEndpointProcedure: auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceRotateWebhookSecretProcedure:   auth.ScopeWebhooksWrite,
 }
 
 // ScopeFor reports the scope a procedure requires.
@@ -105,6 +112,10 @@ type Options struct {
 	// PushServers lists the UnifiedPush push servers an admin has allowed, and false
 	// while the list is not known yet. nil allows none: UnifiedPush devices are refused.
 	PushServers func() ([]string, bool)
+	// WebhookKeys seals webhook endpoints' signing secrets. nil refuses new endpoints.
+	WebhookKeys *secrets.KeyRing
+	// WebhookGuard checks endpoint URLs (spec 9.7). nil means the default guard.
+	WebhookGuard *egress.Guard
 }
 
 // New builds the API handler.
@@ -129,6 +140,7 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	tpl := &templates{st: st, log: log}
 	rezifyv1connect.RegisterTemplateServiceHandler(server, tpl)
 	rezifyv1connect.RegisterWorkflowServiceHandler(server, tpl)
+	rezifyv1connect.RegisterWebhookServiceHandler(server, newWebhookAPI(st, o.WebhookKeys, o.WebhookGuard, log))
 	serverAPI, err := protocols(server)
 	if err != nil {
 		return nil, err

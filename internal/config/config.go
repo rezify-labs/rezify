@@ -44,6 +44,9 @@ type Config struct {
 	// TestProviderURL points every HTTP push provider at a fake (load tests). It is
 	// loopback-only, so device tokens can never be sent to another host.
 	TestProviderURL string
+	// WebhookAllowPrivate lets webhook endpoints use plain http and private addresses:
+	// local development and tests only (REZIFY_WEBHOOK_ALLOW_PRIVATE=true).
+	WebhookAllowPrivate bool
 }
 
 // RateLimits are the API's request limits. A zero Limit is switched off.
@@ -134,6 +137,13 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.QueueDriver == QueueRedis && c.RedisURL == "" {
 		errs = append(errs, errors.New("REZIFY_REDIS_URL is required when REZIFY_QUEUE_DRIVER is redis"))
+	}
+	switch v := getenv("REZIFY_WEBHOOK_ALLOW_PRIVATE"); v {
+	case "", "false":
+	case "true":
+		c.WebhookAllowPrivate = true
+	default:
+		errs = append(errs, errors.New("REZIFY_WEBHOOK_ALLOW_PRIVATE must be true or false"))
 	}
 	if v := getenv("REZIFY_TEST_PROVIDER_URL"); v != "" {
 		if loopbackURL(v) {

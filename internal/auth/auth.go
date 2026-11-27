@@ -43,9 +43,12 @@ const (
 	// ScopeWorkflowsCritical saves critical workflows, which ignore subscribers'
 	// preferences: kept apart from templates:write so a key that edits copy cannot.
 	ScopeWorkflowsCritical = "workflows:critical"
+	// ScopeWebhooksWrite manages event webhook endpoints, which receive every event of
+	// an environment.
+	ScopeWebhooksWrite = "webhooks:write"
 )
 
-var knownScopes = []string{ScopeSend, ScopeSubscribersWrite, ScopeSubscribersRead, ScopeTemplatesWrite, ScopeAnalyticsRead, ScopeWorkflowsCritical}
+var knownScopes = []string{ScopeSend, ScopeSubscribersWrite, ScopeSubscribersRead, ScopeTemplatesWrite, ScopeAnalyticsRead, ScopeWorkflowsCritical, ScopeWebhooksWrite}
 
 // ErrUnauthenticated is the only error a caller sees for a bad key. Unknown, revoked,
 // expired and malformed keys are indistinguishable from outside.

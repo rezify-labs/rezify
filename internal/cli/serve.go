@@ -25,6 +25,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/config"
 	"github.com/rezify-labs/rezify/internal/deliver"
+	"github.com/rezify-labs/rezify/internal/egress"
 	"github.com/rezify-labs/rezify/internal/freqcap"
 	"github.com/rezify-labs/rezify/internal/health"
 	"github.com/rezify-labs/rezify/internal/httpserver"
@@ -142,6 +143,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			DashboardLoginFailures:  cfg.RateLimits.DashboardLoginFailures,
 			DashboardMemberFailures: cfg.RateLimits.DashboardMemberFailures,
 			MemberKeys:              cfg.MasterKeys,
+
+			WebhookKeys:  cfg.MasterKeys,
+			WebhookGuard: &egress.Guard{AllowPrivate: cfg.WebhookAllowPrivate},
 		})
 		if err != nil {
 			return err
@@ -173,6 +177,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
 	if runWorker {
+		if cfg.WebhookAllowPrivate {
+			log.Warn("REZIFY_WEBHOOK_ALLOW_PRIVATE is set: webhook endpoints may use plain http and private addresses; never use it in production")
+		}
 		if cfg.TestProviderURL != "" {
 			log.Warn("REZIFY_TEST_PROVIDER_URL is set: FCM, HMS, Xiaomi, OPPO, vivo and Honor send to fake providers; never use it in production", "url", cfg.TestProviderURL)
 		}

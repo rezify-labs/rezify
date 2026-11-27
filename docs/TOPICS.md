@@ -36,6 +36,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_AUTH_FAILURES` | `2,20` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_KEY` | `1000,2000` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
+| `REZIFY_WEBHOOK_ALLOW_PRIVATE` | `false` | Development and tests only: lets webhook endpoints use plain `http` and private or loopback addresses (2.6) |
 | `REZIFY_TEST_PROVIDER_URL` | unset | Load tests only: points FCM, HMS, Xiaomi, OPPO, vivo and Honor at fake providers. Loopback addresses only; `serve` warns while it is set |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 | `REZIFY_RATE_LIMIT_DASHBOARD_PER_IP` / `_DASHBOARD_LOGIN_FAILURES` / `_DASHBOARD_MEMBER_FAILURES` | `20,200` / `0.1,10` / `0.02,5` | Dashboard calls per address; sign-in attempts and TOTP codes per address and per account (the names keep "failures" for the limits' purpose). See 2.7 |
@@ -170,7 +171,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 ### 2.2 Authentication and scopes ✅
 - **Header:** `Authorization: Bearer rzf_live_…|rzf_test_…`. The scheme is case-insensitive; a bare key is not accepted.
 - **Live and test keys:** `rzf_live_` keys work only on production environments, and `rzf_test_` keys only on development ones.
-- **Scopes:** `notifications:send`, `subscribers:write`, `subscribers:read`, `templates:write`, `analytics:read`, `workflows:critical` (saves critical workflows, or changes one; 2.8).
+- **Scopes:** `notifications:send`, `subscribers:write`, `subscribers:read`, `templates:write`, `analytics:read`, `workflows:critical` (saves critical workflows, or changes one; 2.8), `webhooks:write` (manages event webhook endpoints; 2.6).
 - **Deny by default:** every method must declare a scope.
 - **Code:** `internal/auth`, `internal/api/api.go` (`procedureScopes`, `environment()`).
 
@@ -263,8 +264,16 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Not yet (📋):** delay, digest and fallback steps; promotion from development to production; template editing in the dashboard.
 - **Guide:** `docs/operations/templates.md`. **Code:** `internal/template`, `internal/pipeline/render.go`, `internal/api/templates.go`, `internal/deliver` (`messages`), `proto/rezify/v1/templates.proto`.
 
-### 2.6 Event webhooks, gRPC event stream, realtime inbox 📋
-Design: spec section 4.1.
+### 2.6 Event webhooks, gRPC event stream, realtime inbox (endpoints 🚧 Phase 2.2a; events, delivery, log 📋)
+Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
+- **API:** `WebhookService`, scope `webhooks:write`: `POST/GET /v1/environments/{env}/webhooks`, `GET/PUT/DELETE …/webhooks/{id}`, `POST …/webhooks/{id}/rotate-secret`. OpenAPI: `openapi/gen/rezify/v1/webhooks.openapi.yaml`. Code: `internal/api/webhooks.go`, `internal/webhooks`.
+- **Endpoints:** at most 20 per environment (advisory lock and count); `https` only, at most 2,048 bytes, no user info or fragment; 1 to 4 events of `notification.accepted`, `delivery.sent`, `delivery.failed`, `device.invalidated`; description up to 200 characters. Update replaces the URL, events and description, and sets `enabled` only when given; disabling records `disabledReason: owner`, re-enabling clears it and any failure state. Any port is allowed on a public address. Unknown or malformed ids are 404 without echoing them.
+- **Secrets:** `rzf_whsec_` + 256 random bits, returned only by create and rotate, sealed with the master keys (AAD: environment and secret row), in `webhook_secrets`. Rotation keeps the previous secret signing for `overlapSeconds` (0 to 7 days, default 24 h); a second rotation ends any older one at once, so at most two sign; rotations of one endpoint are serialised by a row lock. `GetWebhookEndpoint` shows when the previous one stops. `rezify keys rotate` re-wraps them. Without master keys, create and rotate are refused.
+- **Signature (used from 2.2b):** `Rezify-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`, one `v1` per valid secret; `webhooks.Verify` is the receiver's check (5-minute tolerance).
+- **Egress guard** (`internal/egress`, spec 9.7): refuses loopback, private, link-local and cloud metadata, CGNAT, unspecified, multicast, broadcast and reserved, documentation, benchmarking, 6to4 relay, Teredo, ORCHID, discard, site-local, IPv4-compatible and IPv4-translated, and IPv4-mapped, NAT64 and 6to4 forms of blocked IPv4; a name with any blocked answer is refused. Checked when an endpoint is saved (the lookup bounded to 5 s) and again at every connection (one lookup, then a connection to the checked address), no redirects, no proxy, 10 s per request, 64 KB of a response read; one client per guard, so connections are reused. `REZIFY_WEBHOOK_ALLOW_PRIVATE=true` turns it off for development, and `serve` warns while it is set.
+- **Audit:** `webhook_endpoint.created`, `.updated`, `.deleted`, `webhook_secret.rotated`; URLs are recorded without their query, which may hold a receiver's token.
+- **Tables:** `webhook_endpoints`, `webhook_secrets` (migration 00021), forced RLS; a secret's foreign key includes `env_id`, so it can only belong to an endpoint of its own environment.
+- **Not yet (📋):** events, delivery, retries and auto-disable (2.2b); delivery log and replay (2.2c); the gRPC event stream (v1.x); the realtime inbox (Phase 4).
 
 ### 2.7 Dashboard members, roles and sessions ✅ (Phase 1.9; the dashboard UI is Phase 2)
 - **API:** `DashboardAuthService` (Login, Logout, GetMe, ListSessions, RevokeSession, EnrollTotp, ConfirmTotp) and `MemberService` (CreateMember, ListMembers, SetRole, RemoveRole, DisableMember, SetRequireTotp), REST under `/v1/dashboard/...`. OpenAPI: `openapi/gen/rezify/v1/dashboard.openapi.yaml` (base `openapi/base-dashboard.yaml`, `buf.gen.dashboard.yaml`).
