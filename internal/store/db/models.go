@@ -252,6 +252,29 @@ type TlsCache struct {
 	UpdatedAt  time.Time
 }
 
+type WebhookEndpoint struct {
+	ID             uuid.UUID
+	EnvID          uuid.UUID
+	Url            string
+	Events         []string
+	Description    string
+	Enabled        bool
+	DisabledReason *string
+	FailingSince   *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type WebhookSecret struct {
+	ID         uuid.UUID
+	EnvID      uuid.UUID
+	EndpointID uuid.UUID
+	Sealed     []byte
+	KeyVersion int32
+	ExpiresAt  *time.Time
+	CreatedAt  time.Time
+}
+
 type Workflow struct {
 	ID               uuid.UUID
 	EnvID            uuid.UUID

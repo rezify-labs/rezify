@@ -1,0 +1,493 @@
+openapi: 3.1.0
+info:
+  title: rezify.v1
+  version: 0.1.0
+  description: "API documentation for rezify.v1"
+  license:
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: "{baseUrl}"
+    description: Your Rezify install.
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8080
+security:
+  - serviceKey: []
+components:
+  securitySchemes:
+    serviceKey:
+      type: http
+      scheme: bearer
+      description: Service API key (rzf_live_... or rzf_test_...).
+  schemas:
+    google.protobuf.Any:
+      type: object
+      properties:
+        '@type':
+          type: string
+          description: A URL/resource name that uniquely identifies the type of the serialized message.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    google.rpc.Status:
+      type: object
+      properties:
+        code:
+          type: integer
+          format: int32
+          description: The status code, which should be an enum value of google.rpc.Code.
+        message:
+          type: string
+          description: A developer-facing error message.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Any'
+          description: A list of messages that carry the error details.
+      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
+    rezify.v1.CreateWebhookEndpointRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        url:
+          type: string
+          title: url
+        events:
+          type: array
+          items:
+            type: string
+          title: events
+        description:
+          type: string
+          title: description
+      title: CreateWebhookEndpointRequest
+      additionalProperties: false
+    rezify.v1.CreateWebhookEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/rezify.v1.WebhookEndpoint'
+        secret:
+          type: string
+          title: secret
+      title: CreateWebhookEndpointResponse
+      additionalProperties: false
+    rezify.v1.DeleteWebhookEndpointRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        id:
+          type: string
+          title: id
+      title: DeleteWebhookEndpointRequest
+      additionalProperties: false
+    rezify.v1.DeleteWebhookEndpointResponse:
+      type: object
+      title: DeleteWebhookEndpointResponse
+      additionalProperties: false
+    rezify.v1.GetWebhookEndpointRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        id:
+          type: string
+          title: id
+      title: GetWebhookEndpointRequest
+      additionalProperties: false
+    rezify.v1.GetWebhookEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/rezify.v1.WebhookEndpoint'
+      title: GetWebhookEndpointResponse
+      additionalProperties: false
+    rezify.v1.ListWebhookEndpointsRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+      title: ListWebhookEndpointsRequest
+      additionalProperties: false
+    rezify.v1.ListWebhookEndpointsResponse:
+      type: object
+      properties:
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.WebhookEndpoint'
+          title: endpoints
+          description: Every endpoint of the environment (at most 20), oldest first.
+      title: ListWebhookEndpointsResponse
+      additionalProperties: false
+    rezify.v1.RotateWebhookSecretRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        id:
+          type: string
+          title: id
+        overlapSeconds:
+          type:
+            - string
+            - "null"
+          title: overlap_seconds
+          format: int64
+      title: RotateWebhookSecretRequest
+      additionalProperties: false
+    rezify.v1.RotateWebhookSecretResponse:
+      type: object
+      properties:
+        secret:
+          type: string
+          title: secret
+      title: RotateWebhookSecretResponse
+      additionalProperties: false
+    rezify.v1.UpdateWebhookEndpointRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        id:
+          type: string
+          title: id
+        url:
+          type: string
+          title: url
+        events:
+          type: array
+          items:
+            type: string
+          title: events
+        description:
+          type: string
+          title: description
+        enabled:
+          type:
+            - boolean
+            - "null"
+          title: enabled
+          description: Unset keeps the current state.
+      title: UpdateWebhookEndpointRequest
+      additionalProperties: false
+    rezify.v1.UpdateWebhookEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          $ref: '#/components/schemas/rezify.v1.WebhookEndpoint'
+      title: UpdateWebhookEndpointResponse
+      additionalProperties: false
+    rezify.v1.WebhookEndpoint:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        url:
+          type: string
+          title: url
+          description: https only; at most 2048 bytes; it must not resolve to a private address.
+        events:
+          type: array
+          items:
+            type: string
+          title: events
+          description: notification.accepted, delivery.sent, delivery.failed, device.invalidated.
+        description:
+          type: string
+          title: description
+          description: At most 200 characters.
+        enabled:
+          type: boolean
+          title: enabled
+        disabledReason:
+          type: string
+          title: disabled_reason
+          description: '"owner" (disabled through the API) or "failing" (3 days of failed deliveries).'
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updatedAt:
+          title: updated_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        previousSecretExpiresAt:
+          title: previous_secret_expires_at
+          description: When the previous secret stops signing, while a rotation's overlap lasts.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: WebhookEndpoint
+      additionalProperties: false
+paths:
+  /v1/environments/{environmentId}/webhooks:
+    get:
+      tags:
+        - rezify.v1.WebhookService
+      summary: ListWebhookEndpoints
+      operationId: rezify.v1.WebhookService.ListWebhookEndpoints
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListWebhookEndpointsResponse'
+    post:
+      tags:
+        - rezify.v1.WebhookService
+      summary: CreateWebhookEndpoint
+      description: CreateWebhookEndpoint returns the endpoint and its secret, shown only this once.
+      operationId: rezify.v1.WebhookService.CreateWebhookEndpoint
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  title: url
+                events:
+                  type: array
+                  items:
+                    type: string
+                  title: events
+                description:
+                  type: string
+                  title: description
+              title: CreateWebhookEndpointRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.CreateWebhookEndpointResponse'
+  /v1/environments/{environmentId}/webhooks/{id}:
+    get:
+      tags:
+        - rezify.v1.WebhookService
+      summary: GetWebhookEndpoint
+      operationId: rezify.v1.WebhookService.GetWebhookEndpoint
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.GetWebhookEndpointResponse'
+    put:
+      tags:
+        - rezify.v1.WebhookService
+      summary: UpdateWebhookEndpoint
+      description: |-
+        UpdateWebhookEndpoint replaces the URL, events and description, and sets enabled
+         when given. Enabling an endpoint the worker disabled for failing clears that state.
+      operationId: rezify.v1.WebhookService.UpdateWebhookEndpoint
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  title: url
+                events:
+                  type: array
+                  items:
+                    type: string
+                  title: events
+                description:
+                  type: string
+                  title: description
+                enabled:
+                  type:
+                    - boolean
+                    - "null"
+                  title: enabled
+                  description: Unset keeps the current state.
+              title: UpdateWebhookEndpointRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.UpdateWebhookEndpointResponse'
+    delete:
+      tags:
+        - rezify.v1.WebhookService
+      summary: DeleteWebhookEndpoint
+      operationId: rezify.v1.WebhookService.DeleteWebhookEndpoint
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: id
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.DeleteWebhookEndpointResponse'
+  /v1/environments/{environmentId}/webhooks/{id}/rotate-secret:
+    post:
+      tags:
+        - rezify.v1.WebhookService
+      summary: RotateWebhookSecret
+      description: |-
+        RotateWebhookSecret returns a new secret, shown only this once. The previous one
+         keeps signing for overlap_seconds (0 to 604800; unset means 86400).
+      operationId: rezify.v1.WebhookService.RotateWebhookSecret
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            title: id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                overlapSeconds:
+                  type:
+                    - string
+                    - "null"
+                  title: overlap_seconds
+                  format: int64
+              title: RotateWebhookSecretRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.RotateWebhookSecretResponse'
+tags:
+  - name: rezify.v1.WebhookService
+    description: |-
+      WebhookService manages the endpoints that receive an environment's events (spec 4.1).
+       Needs the webhooks:write scope.
+
+       Each request carries Rezify-Event-Id and
+       Rezify-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + "." + body)>, one
+       v1 per valid secret. Reject a timestamp more than 5 minutes off, and deduplicate on
+       the event id.

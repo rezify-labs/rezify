@@ -2,7 +2,7 @@ version: "2"
 sql:
   - engine: postgresql
     schema: internal/store/migrations
-    queries: [internal/store/queries.sql, internal/store/members.sql, internal/store/workflows.sql]
+    queries: [internal/store/queries.sql, internal/store/members.sql, internal/store/workflows.sql, internal/store/webhooks.sql]
     gen:
       go:
         package: db

@@ -1,0 +1,133 @@
+syntax = "proto3";
+
+package rezify.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1";
+
+// WebhookService manages the endpoints that receive an environment's events (spec 4.1).
+// Needs the webhooks:write scope.
+//
+// Each request carries Rezify-Event-Id and
+// Rezify-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, t + "." + body)>, one
+// v1 per valid secret. Reject a timestamp more than 5 minutes off, and deduplicate on
+// the event id.
+service WebhookService {
+  // CreateWebhookEndpoint returns the endpoint and its secret, shown only this once.
+  rpc CreateWebhookEndpoint(CreateWebhookEndpointRequest) returns (CreateWebhookEndpointResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/webhooks"
+      body: "*"
+    };
+  }
+
+  rpc ListWebhookEndpoints(ListWebhookEndpointsRequest) returns (ListWebhookEndpointsResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/webhooks"};
+  }
+
+  rpc GetWebhookEndpoint(GetWebhookEndpointRequest) returns (GetWebhookEndpointResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/webhooks/{id}"};
+  }
+
+  // UpdateWebhookEndpoint replaces the URL, events and description, and sets enabled
+  // when given. Enabling an endpoint the worker disabled for failing clears that state.
+  rpc UpdateWebhookEndpoint(UpdateWebhookEndpointRequest) returns (UpdateWebhookEndpointResponse) {
+    option (google.api.http) = {
+      put: "/v1/environments/{environment_id}/webhooks/{id}"
+      body: "*"
+    };
+  }
+
+  rpc DeleteWebhookEndpoint(DeleteWebhookEndpointRequest) returns (DeleteWebhookEndpointResponse) {
+    option (google.api.http) = {delete: "/v1/environments/{environment_id}/webhooks/{id}"};
+  }
+
+  // RotateWebhookSecret returns a new secret, shown only this once. The previous one
+  // keeps signing for overlap_seconds (0 to 604800; unset means 86400).
+  rpc RotateWebhookSecret(RotateWebhookSecretRequest) returns (RotateWebhookSecretResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/webhooks/{id}/rotate-secret"
+      body: "*"
+    };
+  }
+}
+
+message WebhookEndpoint {
+  string id = 1;
+  // https only; at most 2048 bytes; it must not resolve to a private address.
+  string url = 2;
+  // notification.accepted, delivery.sent, delivery.failed, device.invalidated.
+  repeated string events = 3;
+  // At most 200 characters.
+  string description = 4;
+  bool enabled = 5;
+  // "owner" (disabled through the API) or "failing" (3 days of failed deliveries).
+  string disabled_reason = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  // When the previous secret stops signing, while a rotation's overlap lasts.
+  google.protobuf.Timestamp previous_secret_expires_at = 9;
+}
+
+message CreateWebhookEndpointRequest {
+  string environment_id = 1;
+  string url = 2;
+  repeated string events = 3;
+  string description = 4;
+}
+
+message CreateWebhookEndpointResponse {
+  WebhookEndpoint endpoint = 1;
+  string secret = 2;
+}
+
+message ListWebhookEndpointsRequest {
+  string environment_id = 1;
+}
+
+message ListWebhookEndpointsResponse {
+  // Every endpoint of the environment (at most 20), oldest first.
+  repeated WebhookEndpoint endpoints = 1;
+}
+
+message GetWebhookEndpointRequest {
+  string environment_id = 1;
+  string id = 2;
+}
+
+message GetWebhookEndpointResponse {
+  WebhookEndpoint endpoint = 1;
+}
+
+message UpdateWebhookEndpointRequest {
+  string environment_id = 1;
+  string id = 2;
+  string url = 3;
+  repeated string events = 4;
+  string description = 5;
+  // Unset keeps the current state.
+  optional bool enabled = 6;
+}
+
+message UpdateWebhookEndpointResponse {
+  WebhookEndpoint endpoint = 1;
+}
+
+message DeleteWebhookEndpointRequest {
+  string environment_id = 1;
+  string id = 2;
+}
+
+message DeleteWebhookEndpointResponse {}
+
+message RotateWebhookSecretRequest {
+  string environment_id = 1;
+  string id = 2;
+  optional int64 overlap_seconds = 3;
+}
+
+message RotateWebhookSecretResponse {
+  string secret = 1;
+}

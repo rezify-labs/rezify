@@ -15,11 +15,12 @@ import (
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/tlsserve"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 )
 
 const keysUsage = `usage:
   rezify keys generate   Print a new random master key
-  rezify keys rotate     Re-wrap stored credentials, TLS cache, identity verification and TOTP secrets under the current master key
+  rezify keys rotate     Re-wrap stored credentials, TLS cache, identity verification, TOTP and webhook secrets under the current master key
 
 Rotation: put the new key first, e.g. REZIFY_MASTER_KEYS="2:<new>,1:<old>", restart,
 run "rezify keys rotate", then remove the old key once it reports nothing left`
@@ -68,5 +69,9 @@ func rotateKeys(ctx context.Context, stdout io.Writer) error {
 	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d member TOTP secret(s)\n", j); werr != nil {
 		return werr
 	}
-	return errors.Join(err, terr, ierr, merr)
+	w, werr2 := webhooks.New(st, cfg.MasterKeys).Rewrap(ctx, "cli")
+	if _, werr := fmt.Fprintf(stdout, "re-wrapped %d webhook secret(s)\n", w); werr != nil {
+		return werr
+	}
+	return errors.Join(err, terr, ierr, merr, werr2)
 }
