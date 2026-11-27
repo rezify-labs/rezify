@@ -26,9 +26,9 @@ export default function Setup() {
   return (
     <div>
       <h1 className="mb-1 text-2xl font-bold">{t("setup.title")}</h1>
-      <p className="mb-6 text-ink/80">{t("setup.intro")}</p>
+      <p className="mb-6 text-ink/90">{t("setup.intro")}</p>
       {forbidden ? (
-        <p className="glass max-w-xl p-4 text-sm text-ink/80">{t("setup.adminOnly")}</p>
+        <p className="glass max-w-xl p-4 text-sm text-ink/90">{t("setup.adminOnly")}</p>
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
           {providers.map((p) => (
@@ -77,12 +77,12 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
         </div>
       </div>
       {credential ? (
-        <p className="mt-4 truncate rounded-lg border border-white/40 bg-white/25 px-3 py-2 font-mono text-xs text-ink/80" title={credential.fingerprint}>
+        <p className="mt-4 truncate rounded-lg border border-white/40 bg-white/25 px-3 py-2 font-mono text-xs text-ink/90" title={credential.fingerprint}>
           {credential.fingerprint}
           {credential.updatedAt && <span className="ml-2 font-sans text-ink/60">· {new Date(credential.updatedAt).toLocaleDateString()}</span>}
         </p>
       ) : (
-        <p className="mt-4 text-sm leading-relaxed text-ink/75">{t(provider.hint)}</p>
+        <p className="mt-4 text-sm leading-relaxed text-ink/90">{t(provider.hint)}</p>
       )}
       <div className="mt-4 flex flex-wrap gap-2 border-t border-white/40 pt-4 text-sm font-semibold">
         {credential && (
@@ -187,7 +187,7 @@ function TestForm({ env, provider }: { env: string; provider: string }) {
         {t("setup.token")}
         <textarea className={`${input} font-mono`} rows={2} required value={token} onChange={(e) => setToken(e.target.value)} />
       </label>
-      <p className="mb-3 text-xs text-ink/75">{t("setup.tokenHint")}</p>
+      <p className="mb-3 text-xs text-ink/90">{t("setup.tokenHint")}</p>
       <button disabled={busy} className="rounded-lg bg-pine px-4 py-2 text-sm font-medium text-white hover:bg-ink disabled:opacity-50">
         {busy ? t("setup.sending") : t("setup.send")}
       </button>

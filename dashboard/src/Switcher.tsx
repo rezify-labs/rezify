@@ -31,7 +31,7 @@ export default function Switcher({ me }: { me: Me }) {
             key={k}
             onClick={() => ws.setKind(k)}
             className={`rounded-md px-3 py-1 ${
-              ws.env?.kind === k ? (k === "production" ? "bg-ember text-white" : "bg-pine text-white") : "text-ink/80 hover:bg-mist"
+              ws.env?.kind === k ? (k === "production" ? "bg-ember text-white" : "bg-pine text-white") : "text-ink/90 hover:bg-mist"
             }`}
           >
             {t(k === "production" ? "env.production" : "env.development")}
@@ -71,7 +71,7 @@ function NewApp() {
         <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/30 backdrop-blur-sm" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-sm -translate-x-1/2 -translate-y-1/2 glass !bg-white/80 p-6 shadow-xl">
           <Dialog.Title className="text-lg font-semibold">{t("workspace.newAppTitle")}</Dialog.Title>
-          <Dialog.Description className="mb-4 text-sm text-ink/80">{t("workspace.newAppHint")}</Dialog.Description>
+          <Dialog.Description className="mb-4 text-sm text-ink/90">{t("workspace.newAppHint")}</Dialog.Description>
           <form onSubmit={submit}>
             <label className="mb-4 block text-sm font-medium">
               {t("workspace.name")}
@@ -86,7 +86,7 @@ function NewApp() {
             </label>
             {error && <p className="mb-3 text-sm text-ember">{error}</p>}
             <div className="flex justify-end gap-2">
-              <Dialog.Close className="rounded-lg px-3 py-2 text-sm text-ink/80 hover:bg-mist">{t("common.cancel")}</Dialog.Close>
+              <Dialog.Close className="rounded-lg px-3 py-2 text-sm text-ink/90 hover:bg-mist">{t("common.cancel")}</Dialog.Close>
               <button className="rounded-lg bg-pine px-4 py-2 text-sm font-medium text-white hover:bg-ink">{t("common.create")}</button>
             </div>
           </form>

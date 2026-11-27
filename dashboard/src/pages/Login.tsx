@@ -62,8 +62,8 @@ export default function Login() {
         ) : (
           <>
             <h1 className="mb-1 text-xl font-semibold">{t("login.totpTitle")}</h1>
-            <p className="mb-6 text-sm text-ink/80">{t("login.totpHint")}</p>
-            <p className="mb-4 truncate text-sm text-ink/75">{email}</p>
+            <p className="mb-6 text-sm text-ink/90">{t("login.totpHint")}</p>
+            <p className="mb-4 truncate text-sm text-ink/90">{email}</p>
             <label className="mb-6 block text-sm font-medium">
               {t("login.totp")}
               <input
