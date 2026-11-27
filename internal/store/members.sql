@@ -106,3 +106,8 @@ UPDATE members SET password_hash = $2 WHERE id = $1;
 -- name: ResetMemberTOTP :execrows
 -- Recovery from the CLI for a member who lost their authenticator.
 UPDATE members SET totp_sealed = NULL, totp_key_version = NULL, totp_enabled_at = NULL, totp_last_step = 0 WHERE id = $1;
+
+-- name: MemberRoleForEnvironment :one
+-- A member's role on the app an environment belongs to; no row when they hold none.
+SELECT r.role FROM member_roles r JOIN environments e ON e.app_id = r.app_id
+WHERE r.member_id = @member_id::uuid AND e.id = @env_id::uuid;

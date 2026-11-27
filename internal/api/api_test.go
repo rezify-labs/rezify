@@ -91,6 +91,8 @@ func TestEveryProcedureDeclaresAScope(t *testing.T) {
 	_ = rezifyv1.File_rezify_v1_client_proto
 	_ = rezifyv1.File_rezify_v1_dashboard_proto
 	_ = rezifyv1.File_rezify_v1_templates_proto
+	_ = rezifyv1.File_rezify_v1_webhooks_proto
+	_ = rezifyv1.File_rezify_v1_notifications_proto
 	checked := 0
 	protoregistry.GlobalFiles.RangeFilesByPackage("rezify.v1", func(fd protoreflect.FileDescriptor) bool {
 		services := fd.Services()
@@ -101,14 +103,12 @@ func TestEveryProcedureDeclaresAScope(t *testing.T) {
 				checked++
 				proc := "/" + string(s.FullName()) + "/" + string(methods.Get(j).Name())
 				_, scoped := api.ScopeFor(proc)
-				n := 0
-				for _, is := range []bool{scoped, api.IsClientProcedure(proc), api.IsDashboardProcedure(proc)} {
-					if is {
-						n++
-					}
-				}
-				if n != 1 {
-					t.Errorf("%s must be exactly one of: a server method with a scope, a client method, a dashboard method with a permission", proc)
+				client, dash := api.IsClientProcedure(proc), api.IsDashboardProcedure(proc)
+				// Server methods are served to members too (each with a permission, checked
+				// in TestEveryServerProcedureHasADashboardPermission); client methods are
+				// apps' alone.
+				if client && (scoped || dash) || !client && !scoped && !dash {
+					t.Errorf("%s must be a client method only, or a server and/or dashboard method with a scope or permission", proc)
 				}
 			}
 		}

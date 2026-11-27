@@ -104,7 +104,7 @@ func toEndpoint(e db.WebhookEndpoint, previousExpires *time.Time) *rezifyv1.Webh
 
 func actor(ctx context.Context) string {
 	who, _ := ctx.Value(ctxKey{}).(caller)
-	return who.principal.ServiceID.String()
+	return actorRef(who)
 }
 
 func (w *webhookAPI) CreateWebhookEndpoint(ctx context.Context, req *rezifyv1.CreateWebhookEndpointRequest) (*rezifyv1.CreateWebhookEndpointResponse, error) {

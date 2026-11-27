@@ -198,6 +198,9 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 	if len(key) > maxIdempotencyLn || hasNUL(key) {
 		return nil, invalid("idempotency_key must be at most 255 characters")
 	}
+	if who.member != nil && key != "" {
+		return nil, invalid("idempotency_key is for API keys; the dashboard sends each request once")
+	}
 	aud, err := audience(req.GetAudience())
 	if err != nil {
 		return nil, err
@@ -226,7 +229,7 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 		return nil, invalid("payload needs a workflow")
 	}
 	// Every check that needs no rendering comes first: a refused request costs nothing.
-	if who.principal.Lane != "any" && who.principal.Lane != lane {
+	if who.member == nil && who.principal.Lane != "any" && who.principal.Lane != lane {
 		return nil, connect.NewError(connect.CodePermissionDenied, "this key may only send "+who.principal.Lane+" notifications")
 	}
 	// Lanes are shared by every environment and transactional work always goes first:
@@ -253,6 +256,10 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 		kind, status = "batch", "planned"
 	}
 	row := db.Notification{ID: id, EnvID: env, Lane: lane, Status: status, CreatedAt: at}
+	var serviceID, keyID *uuid.UUID // none for a member's send
+	if who.member == nil {
+		serviceID, keyID = &who.principal.ServiceID, &who.principal.KeyID
+	}
 	duplicate := false
 	insert := func() error {
 		duplicate = false
@@ -280,7 +287,7 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 				}
 			}
 			if err := insert(ctx, db.InsertNotificationParams{
-				ID: id, EnvID: env, ServiceID: &who.principal.ServiceID, ApiKeyID: &who.principal.KeyID, Lane: lane,
+				ID: id, EnvID: env, ServiceID: serviceID, ApiKeyID: keyID, Lane: lane,
 				Audience: audJSON, Content: contentJSON, IdempotencyKey: optional(key), CreatedAt: at,
 			}); err != nil {
 				return err

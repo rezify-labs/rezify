@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
-	"slices"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -39,9 +38,10 @@ func (t *templates) dbError(op string, err error) error {
 
 func auditAs(ctx context.Context, q *db.Queries, env uuid.UUID, action, target string, meta map[string]any) error {
 	who, _ := ctx.Value(ctxKey{}).(caller)
+	kind, id := who.actor()
 	m, _ := json.Marshal(meta)
 	return q.AppendAudit(ctx, db.AppendAuditParams{
-		ID: uuid.Must(uuid.NewV7()), ActorType: "service", ActorID: who.principal.ServiceID.String(),
+		ID: uuid.Must(uuid.NewV7()), ActorType: kind, ActorID: id,
 		Action: action, Target: target, EnvID: &env, Meta: m,
 	})
 }
@@ -87,7 +87,7 @@ func (t *templates) SaveTemplate(ctx context.Context, req *rezifyv1.SaveTemplate
 	}
 	body, _ := json.Marshal(c)
 	who, _ := ctx.Value(ctxKey{}).(caller)
-	mayCritical := slices.Contains(who.principal.Scopes, auth.ScopeWorkflowsCritical)
+	mayCritical := mayCritical(ctx, env)
 	var version int32
 	for try := 0; ; try++ {
 		err = t.st.InEnv(ctx, env, func(q *db.Queries) error {
@@ -108,7 +108,7 @@ func (t *templates) SaveTemplate(ctx context.Context, req *rezifyv1.SaveTemplate
 			var err error
 			version, err = q.InsertTemplateVersion(ctx, db.InsertTemplateVersionParams{
 				ID: uuid.Must(uuid.NewV7()), EnvID: env, Key: req.GetKey(), Content: body, UsesSubscriber: uses,
-				CreatedBy: "service:" + who.principal.ServiceID.String(),
+				CreatedBy: actorRef(who),
 			})
 			if err != nil {
 				return err
@@ -196,9 +196,8 @@ func (t *templates) SaveWorkflow(ctx context.Context, req *rezifyv1.SaveWorkflow
 		c, s := fc.GetCount(), fc.GetWindowSeconds()
 		capCount, capWindow = &c, &s
 	}
-	who, _ := ctx.Value(ctxKey{}).(caller)
-	mayCritical := slices.Contains(who.principal.Scopes, auth.ScopeWorkflowsCritical)
-	errCritical := connect.NewError(connect.CodePermissionDenied, "critical workflows need the "+auth.ScopeWorkflowsCritical+" scope")
+	mayCritical := mayCritical(ctx, env)
+	errCritical := connect.NewError(connect.CodePermissionDenied, "critical workflows need the "+auth.ScopeWorkflowsCritical+" scope, or an admin role on the app")
 	if w.GetCritical() && !mayCritical {
 		return nil, errCritical
 	}
@@ -263,4 +262,10 @@ func (t *templates) GetWorkflow(ctx context.Context, req *rezifyv1.GetWorkflowRe
 		out.FrequencyCap = &rezifyv1.FrequencyCap{Count: *w.CapCount, WindowSeconds: *w.CapWindowSeconds}
 	}
 	return &rezifyv1.GetWorkflowResponse{Workflow: out}, nil
+}
+
+// actorRef is the caller as one string, such as "service:<id>" or "member:<id>".
+func actorRef(c caller) string {
+	kind, id := c.actor()
+	return kind + ":" + id
 }

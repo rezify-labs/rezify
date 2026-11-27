@@ -52,7 +52,17 @@ const (
 	permMember                         // a session that has met the install's TOTP rule
 	permAppAdmin                       // permMember; the handler checks the app's admin role (or owner)
 	permOwner                          // an install owner
+	// Environment-scoped: a session that has met the TOTP rule, and environment() checks
+	// the member's role on the environment's app (owners pass).
+	permEnvViewer
+	permEnvEditor
+	permEnvAdmin
 )
+
+// envPermission is the role a member needs on an app for each level.
+var envRoleRank = map[string]int{"viewer": 1, "editor": 2, "admin": 3}
+
+var envPermNeeds = map[permission]int{permEnvViewer: 1, permEnvEditor: 2, permEnvAdmin: 3}
 
 // procedurePermissions is who may call each dashboard procedure. A procedure missing
 // here is denied to everyone.
@@ -70,6 +80,28 @@ var procedurePermissions = map[string]permission{
 	rezifyv1connect.MemberServiceListMembersProcedure:          permOwner,
 	rezifyv1connect.MemberServiceDisableMemberProcedure:        permOwner,
 	rezifyv1connect.MemberServiceSetRequireTotpProcedure:       permOwner,
+
+	// The services keys use, served to members by role on the environment's app.
+	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:      permEnvViewer,
+	rezifyv1connect.SubscriberServiceGetPreferencesProcedure:     permEnvViewer,
+	rezifyv1connect.SubscriberServiceUpsertSubscriberProcedure:   permEnvEditor,
+	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:     permEnvEditor,
+	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:   permEnvEditor,
+	rezifyv1connect.SubscriberServiceSetPreferencesProcedure:     permEnvEditor,
+	rezifyv1connect.NotificationServiceGetNotificationProcedure:  permEnvViewer,
+	rezifyv1connect.NotificationServiceSendNotificationProcedure: permEnvEditor,
+	rezifyv1connect.TemplateServiceGetTemplateProcedure:          permEnvViewer,
+	rezifyv1connect.TemplateServiceSaveTemplateProcedure:         permEnvEditor,
+	rezifyv1connect.WorkflowServiceGetWorkflowProcedure:          permEnvViewer,
+	rezifyv1connect.WorkflowServiceSaveWorkflowProcedure:         permEnvEditor, // critical ones need admin (mayCritical)
+	rezifyv1connect.WebhookServiceListWebhookEndpointsProcedure:  permEnvViewer,
+	rezifyv1connect.WebhookServiceGetWebhookEndpointProcedure:    permEnvViewer,
+	rezifyv1connect.WebhookServiceListWebhookDeliveriesProcedure: permEnvViewer,
+	rezifyv1connect.WebhookServiceCreateWebhookEndpointProcedure: permEnvAdmin,
+	rezifyv1connect.WebhookServiceUpdateWebhookEndpointProcedure: permEnvAdmin,
+	rezifyv1connect.WebhookServiceDeleteWebhookEndpointProcedure: permEnvAdmin,
+	rezifyv1connect.WebhookServiceRotateWebhookSecretProcedure:   permEnvAdmin,
+	rezifyv1connect.WebhookServiceReplayWebhookEventProcedure:    permEnvAdmin,
 }
 
 // IsDashboardProcedure reports whether a procedure is a dashboard method.
@@ -161,7 +193,13 @@ func dashboardAuthenticate(st *store.Store, lim *limits, log *slog.Logger) conne
 				return connect.NewError(connect.CodePermissionDenied, "only an owner may do this")
 			}
 			c := memberCaller{sessionID: s.ID, memberID: s.MemberID, email: s.Email, owner: s.Owner, totp: s.TotpEnabled}
-			return next(context.WithValue(ctx, memberCtxKey{}, c), spec, stream)
+			ctx = context.WithValue(ctx, memberCtxKey{}, c)
+			if need, ok := envPermNeeds[perm]; ok {
+				ctx = context.WithValue(ctx, ctxKey{}, caller{member: &memberAccess{
+					id: s.MemberID, owner: s.Owner, need: need, roleFor: memberRole(st, s.MemberID),
+				}})
+			}
+			return next(ctx, spec, stream)
 		}
 	}
 }
@@ -818,4 +856,37 @@ func (d *dashboard) SetRequireTotp(ctx context.Context, req *rezifyv1.SetRequire
 		return nil, d.unavailable("settings", err)
 	}
 	return &rezifyv1.SetRequireTotpResponse{}, nil
+}
+
+// memberAccess is a member calling a service keys also use: environment() checks their
+// role on the environment's app against need.
+type memberAccess struct {
+	id      uuid.UUID
+	owner   bool
+	need    int // envRoleRank of the least role the procedure needs
+	roleFor func(ctx context.Context, env uuid.UUID) (string, error)
+}
+
+// rank is the member's role rank on env's app; an owner outranks every role.
+func (m *memberAccess) rank(ctx context.Context, env uuid.UUID) (int, error) {
+	if m.owner {
+		return len(envRoleRank) + 1, nil
+	}
+	role, err := m.roleFor(ctx, env)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return envRoleRank[role], err
+}
+
+func memberRole(st *store.Store, member uuid.UUID) func(context.Context, uuid.UUID) (string, error) {
+	return func(ctx context.Context, env uuid.UUID) (string, error) {
+		var role string
+		err := st.Admin(ctx, func(q *db.Queries) error {
+			var err error
+			role, err = q.MemberRoleForEnvironment(ctx, db.MemberRoleForEnvironmentParams{MemberID: member, EnvID: env})
+			return err
+		})
+		return role, err
+	}
 }
