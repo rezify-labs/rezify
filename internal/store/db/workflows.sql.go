@@ -115,6 +115,22 @@ func (q *Queries) DeleteHeldSend(ctx context.Context, arg DeleteHeldSendParams) 
 	return err
 }
 
+const deleteOldApprovals = `-- name: DeleteOldApprovals :execrows
+DELETE FROM notification_approvals WHERE notification_id IN (
+    SELECT notification_id FROM notification_approvals
+    WHERE env_id = $1::uuid AND decision IS NOT NULL AND decided_at < now() - interval '30 days'
+    LIMIT 10000)
+`
+
+// Decided held sends are kept 30 days for the record, then deleted (bounded per call).
+func (q *Queries) DeleteOldApprovals(ctx context.Context, envID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldApprovals, envID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const expirePendingApprovals = `-- name: ExpirePendingApprovals :many
 UPDATE notification_approvals SET decision = 'expired', decided_at = now()
 WHERE notification_id IN (
@@ -605,6 +621,7 @@ func (q *Queries) ListSubscribersForRender(ctx context.Context, arg ListSubscrib
 const lockPendingApproval = `-- name: LockPendingApproval :one
 SELECT notification_id, notification_created_at, requested_by, created_at FROM notification_approvals
 WHERE env_id = $1::uuid AND notification_id = $2::uuid AND decision IS NULL
+  AND created_at > now() - interval '24 hours'
 FOR UPDATE
 `
 
@@ -620,7 +637,8 @@ type LockPendingApprovalRow struct {
 	CreatedAt             time.Time
 }
 
-// The held send to decide on, locked so two deciders are ordered. No row once decided.
+// The held send to decide on, locked so two deciders are ordered. No row once decided
+// or past its 24 hours (on the database's clock, as the list and the expiry use).
 func (q *Queries) LockPendingApproval(ctx context.Context, arg LockPendingApprovalParams) (LockPendingApprovalRow, error) {
 	row := q.db.QueryRow(ctx, lockPendingApproval, arg.EnvID, arg.NotificationID)
 	var i LockPendingApprovalRow
@@ -718,7 +736,9 @@ func (q *Queries) ReleaseDueHeldSends(ctx context.Context, arg ReleaseDueHeldSen
 }
 
 const setNotificationStatusFrom = `-- name: SetNotificationStatusFrom :execrows
-UPDATE notifications SET status = $1::text
+UPDATE notifications SET status = $1::text,
+    planned_at = CASE WHEN $1::text = 'planned' THEN now() ELSE planned_at END,
+    plan_seq = CASE WHEN $1::text = 'planned' THEN 1 ELSE plan_seq END
 WHERE env_id = $2::uuid AND id = $3::uuid AND created_at = $4::timestamptz AND status = $5::text
 `
 
@@ -731,6 +751,7 @@ type SetNotificationStatusFromParams struct {
 }
 
 // Moves a notification from one status to another, only if it is still in the first.
+// Moving to planned (an approved list send) records it as InsertPlannedNotification does.
 func (q *Queries) SetNotificationStatusFrom(ctx context.Context, arg SetNotificationStatusFromParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setNotificationStatusFrom,
 		arg.ToStatus,

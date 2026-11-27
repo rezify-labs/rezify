@@ -10,8 +10,8 @@ ALTER TABLE notifications DROP CONSTRAINT notifications_status_check;
 ALTER TABLE notifications ADD CONSTRAINT notifications_status_check
     CHECK (status IN ('accepted', 'planning', 'planned', 'failed', 'cancelled', 'pending_approval', 'rejected', 'expired')) NOT VALID;
 
--- One row per held send: who asked, and the decision once made. Small and short-lived,
--- so the pending list never touches the notifications partitions' indexes.
+-- One row per held send: who asked, and the decision once made, kept 30 days after it.
+-- Small, so the pending list never touches the notifications partitions' indexes.
 CREATE TABLE notification_approvals (
     notification_id         uuid PRIMARY KEY,
     env_id                  uuid NOT NULL REFERENCES environments (id) ON DELETE CASCADE,
@@ -32,7 +32,7 @@ CREATE POLICY env_isolation ON notification_approvals
     USING (env_id = NULLIF(current_setting('rezify.env_id', true), '')::uuid)
     WITH CHECK (env_id = NULLIF(current_setting('rezify.env_id', true), '')::uuid);
 
-GRANT SELECT, INSERT, UPDATE ON notification_approvals TO rezify_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON notification_approvals TO rezify_runtime;
 
 -- +goose Down
 DROP TABLE notification_approvals;

@@ -1,15 +1,19 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/rezify-labs/rezify/internal/api"
 	"github.com/rezify-labs/rezify/internal/auth"
+	"github.com/rezify-labs/rezify/internal/store/storetest"
 )
 
 // A member's send to production waits for another member; development sends and API
@@ -67,6 +71,22 @@ func TestProductionSendsNeedASecondMember(t *testing.T) {
 	}
 	if r := rpc(bob, "ApproveNotification", ref); r.status != http.StatusBadRequest {
 		t.Fatalf("approving twice: %d %s", r.status, r.body)
+	}
+	// Approved, a list send is stored as a direct one would be (planned, batch 1).
+	var seq int32
+	var plannedAt *time.Time
+	conn, err := pgx.Connect(context.Background(), storetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background()) //nolint:errcheck // test cleanup
+	if err := pgx.BeginFunc(context.Background(), conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), "SELECT set_config('rezify.env_id', $1, true)", f.prod.String()); err != nil {
+			return err
+		}
+		return tx.QueryRow(context.Background(), `SELECT plan_seq, planned_at FROM notifications WHERE id = $1`, id).Scan(&seq, &plannedAt)
+	}); err != nil || seq != 1 || plannedAt == nil {
+		t.Fatalf("approved list send: plan_seq %d, planned_at %v (%v)", seq, plannedAt, err)
 	}
 
 	// Rejection: the send never goes out.

@@ -146,9 +146,11 @@ INSERT INTO notification_approvals (notification_id, env_id, notification_create
 VALUES (@notification_id::uuid, @env_id::uuid, @notification_created_at::timestamptz, @requested_by::uuid);
 
 -- name: LockPendingApproval :one
--- The held send to decide on, locked so two deciders are ordered. No row once decided.
+-- The held send to decide on, locked so two deciders are ordered. No row once decided
+-- or past its 24 hours (on the database's clock, as the list and the expiry use).
 SELECT notification_id, notification_created_at, requested_by, created_at FROM notification_approvals
 WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid AND decision IS NULL
+  AND created_at > now() - interval '24 hours'
 FOR UPDATE;
 
 -- name: GetApproval :one
@@ -160,7 +162,10 @@ WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid AND de
 
 -- name: SetNotificationStatusFrom :execrows
 -- Moves a notification from one status to another, only if it is still in the first.
-UPDATE notifications SET status = @to_status::text
+-- Moving to planned (an approved list send) records it as InsertPlannedNotification does.
+UPDATE notifications SET status = @to_status::text,
+    planned_at = CASE WHEN @to_status::text = 'planned' THEN now() ELSE planned_at END,
+    plan_seq = CASE WHEN @to_status::text = 'planned' THEN 1 ELSE plan_seq END
 WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::timestamptz AND status = @from_status::text;
 
 -- name: ListPendingApprovals :many
@@ -179,3 +184,10 @@ WHERE notification_id IN (
     WHERE env_id = @env_id::uuid AND decision IS NULL AND created_at <= now() - interval '24 hours'
     ORDER BY created_at LIMIT 500 FOR UPDATE SKIP LOCKED)
 RETURNING notification_id, notification_created_at;
+
+-- name: DeleteOldApprovals :execrows
+-- Decided held sends are kept 30 days for the record, then deleted (bounded per call).
+DELETE FROM notification_approvals WHERE notification_id IN (
+    SELECT notification_id FROM notification_approvals
+    WHERE env_id = @env_id::uuid AND decision IS NOT NULL AND decided_at < now() - interval '30 days'
+    LIMIT 10000);

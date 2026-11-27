@@ -548,9 +548,6 @@ func (n *notifications) decide(ctx context.Context, envID, id string, approve bo
 		if a.RequestedBy == who.member.id {
 			return errOwnSend
 		}
-		if time.Since(a.CreatedAt) >= approvalWindow {
-			return errNotPending // the scheduler expires it
-		}
 		if row, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: nid, CreatedAt: a.NotificationCreatedAt}); err != nil {
 			return err
 		}
@@ -599,9 +596,6 @@ func (n *notifications) decide(ctx context.Context, envID, id string, approve bo
 	}
 	return toNotification(row), nil
 }
-
-// approvalWindow is how long a held send waits for a decision.
-const approvalWindow = 24 * time.Hour
 
 func (n *notifications) ApproveNotification(ctx context.Context, req *rezifyv1.ApproveNotificationRequest) (*rezifyv1.ApproveNotificationResponse, error) {
 	out, err := n.decide(ctx, req.GetEnvironmentId(), req.GetId(), true)

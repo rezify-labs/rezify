@@ -259,6 +259,9 @@ func Maintain(ctx context.Context, o Options) error {
 			if _, err := q.PruneIdempotencyKeys(ctx, db.PruneIdempotencyKeysParams{EnvID: env, Before: before}); err != nil {
 				return err
 			}
+			if _, err := q.DeleteOldApprovals(ctx, env); err != nil {
+				return err
+			}
 			n, err := q.DeleteAbandonedHeldSends(ctx, env)
 			if n > 0 {
 				o.Log.Error("scheduler: dropped held sends that could not be sent for two days", "env", env, "rows", n)
@@ -291,8 +294,9 @@ func SweepStalled(ctx context.Context, o Options) (int, error) {
 	for _, env := range envs {
 		var rows []db.ListStalledPlansRow
 		var failed int64
+		// Held production sends nobody decided on within 24 hours expire, in their own
+		// transaction: a failure here never holds up plan recovery below.
 		if err := o.Store.InEnv(ctx, env, func(q *db.Queries) error {
-			// Held production sends nobody decided on within 24 hours expire.
 			gone, err := q.ExpirePendingApprovals(ctx, env)
 			if err != nil {
 				return err
@@ -303,7 +307,19 @@ func SweepStalled(ctx context.Context, o Options) (int, error) {
 				}); err != nil {
 					return err
 				}
+				if err := q.AppendAudit(ctx, db.AppendAuditParams{
+					ID: uuid.Must(uuid.NewV7()), ActorType: "system", ActorID: "scheduler", Action: "notification.expired",
+					Target: "notification:" + g.NotificationID.String(), EnvID: &env, Meta: []byte(`{}`),
+				}); err != nil {
+					return err
+				}
 			}
+			return nil
+		}); err != nil {
+			errs = append(errs, err)
+		}
+		if err := o.Store.InEnv(ctx, env, func(q *db.Queries) error {
+			var err error
 			if failed, err = q.FailAbandonedPlans(ctx, db.FailAbandonedPlansParams{EnvID: env, GiveUpSeconds: o.GiveUpAfter.Seconds()}); err != nil {
 				return err
 			}
