@@ -17,13 +17,12 @@
 }
 
 body {
-  @apply font-medium text-ink antialiased;
+  @apply text-ink antialiased;
   background:
-    radial-gradient(38rem 30rem at 90% 0%, rgb(15 90 75 / 0.28), transparent 65%),
-    radial-gradient(30rem 26rem at 30% 15%, rgb(45 180 150 / 0.18), transparent 65%),
-    radial-gradient(34rem 28rem at 70% 75%, rgb(255 106 61 / 0.16), transparent 65%),
-    radial-gradient(30rem 26rem at 15% 100%, rgb(15 90 75 / 0.20), transparent 65%),
-    linear-gradient(135deg, #e3f1ec 0%, #f2f7f5 50%, #fbeee8 100%);
+    radial-gradient(55rem 32rem at 85% -5%, rgb(45 180 150 / 0.32), transparent 65%),
+    radial-gradient(45rem 30rem at 0% 100%, rgb(15 90 75 / 0.24), transparent 65%),
+    radial-gradient(35rem 24rem at 100% 100%, rgb(255 106 61 / 0.09), transparent 65%),
+    linear-gradient(160deg, #d6ebe3 0%, #c4e1d6 50%, #b5d8cb 100%);
   background-attachment: fixed;
 }
 
@@ -43,3 +42,4 @@ body {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+

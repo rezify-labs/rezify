@@ -26,6 +26,19 @@ service NotificationService {
     };
   }
 
+  // ListNotifications lists notifications, newest first.
+  rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/notifications"};
+  }
+
+  // EstimateAudience counts who an audience reaches now, without sending.
+  rpc EstimateAudience(EstimateAudienceRequest) returns (EstimateAudienceResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/notifications:estimate"
+      body: "*"
+    };
+  }
+
   // Dashboard only: a member's send to production waits for another member with an
   // editor or higher role on the app. The requester can never decide on their own send.
   rpc ListPendingApprovals(ListPendingApprovalsRequest) returns (ListPendingApprovalsResponse) {
@@ -187,4 +200,44 @@ message RejectNotificationRequest {
 
 message RejectNotificationResponse {
   Notification notification = 1;
+}
+
+message ListNotificationsRequest {
+  string environment_id = 1;
+  // 1 to 100; 0 means 50.
+  int32 page_size = 2;
+  // From a previous response's next_page_token.
+  string page_token = 3;
+}
+
+message NotificationSummary {
+  string id = 1;
+  NotificationStatus status = 2;
+  Lane lane = 3;
+  google.protobuf.Timestamp created_at = 4;
+  // The default title as sent (template source for a send that reads the subscriber).
+  string title = 5;
+  // Every subscriber, or this many listed external ids.
+  bool audience_all = 6;
+  int32 audience_count = 7;
+}
+
+message ListNotificationsResponse {
+  repeated NotificationSummary notifications = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+message EstimateAudienceRequest {
+  string environment_id = 1;
+  Audience audience = 2;
+}
+
+message EstimateAudienceResponse {
+  // Subscribers the audience names that exist.
+  int64 subscribers = 1;
+  // Their active devices. Not counted for an audience of all subscribers.
+  int64 devices = 2;
+  // True when there are more subscribers than counted (at most 1,000,000 are counted).
+  bool more = 3;
 }

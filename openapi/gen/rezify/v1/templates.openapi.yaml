@@ -29,6 +29,20 @@ components:
           description: A URL/resource name that uniquely identifies the type of the serialized message.
       additionalProperties: true
       description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.ListValue:
+      type: array
+      items:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: A JSON array whose elements may be any JSON value.
+    google.protobuf.NullValue:
+      type: "null"
+      title: NullValue
+      description: The JSON `null` value.
+    google.protobuf.Struct:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/google.protobuf.Value'
+      description: A JSON object whose property values may be any JSON value.
     google.protobuf.Timestamp:
       type: string
       examples:
@@ -36,6 +50,16 @@ components:
         - "2024-12-25T12:00:00Z"
       format: date-time
       description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
+    google.protobuf.Value:
+      oneOf:
+        - type: "null"
+        - type: number
+        - type: string
+        - type: boolean
+        - type: array
+        - type: object
+          additionalProperties: true
+      description: 'Any JSON value: `null`, number, string, boolean, array, or object.'
     google.rpc.Status:
       type: object
       properties:
@@ -159,6 +183,98 @@ components:
       description: |-
         Lane separates urgent notifications (one-time codes, payments) from bulk ones.
          Transactional work is always handled first, so a broadcast never delays an OTP.
+    rezify.v1.ListTemplateVersionsRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        key:
+          type: string
+          title: key
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: 1 to 100; 0 means 50.
+        pageToken:
+          type: string
+          title: page_token
+      title: ListTemplateVersionsRequest
+      additionalProperties: false
+    rezify.v1.ListTemplateVersionsResponse:
+      type: object
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.TemplateVersion'
+          title: versions
+        nextPageToken:
+          type: string
+          title: next_page_token
+      title: ListTemplateVersionsResponse
+      additionalProperties: false
+    rezify.v1.ListTemplatesRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: 1 to 100; 0 means 50.
+        pageToken:
+          type: string
+          title: page_token
+          description: From a previous response's next_page_token.
+      title: ListTemplatesRequest
+      additionalProperties: false
+    rezify.v1.ListTemplatesResponse:
+      type: object
+      properties:
+        templates:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.TemplateSummary'
+          title: templates
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Empty on the last page.
+      title: ListTemplatesResponse
+      additionalProperties: false
+    rezify.v1.ListWorkflowsRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: 1 to 100; 0 means 50.
+        pageToken:
+          type: string
+          title: page_token
+      title: ListWorkflowsRequest
+      additionalProperties: false
+    rezify.v1.ListWorkflowsResponse:
+      type: object
+      properties:
+        workflows:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.Workflow'
+          title: workflows
+        nextPageToken:
+          type: string
+          title: next_page_token
+      title: ListWorkflowsResponse
+      additionalProperties: false
     rezify.v1.LocalizedContent:
       type: object
       properties:
@@ -172,6 +288,53 @@ components:
           type: string
           title: image_url
       title: LocalizedContent
+      additionalProperties: false
+    rezify.v1.RenderPreviewRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        content:
+          title: content
+          description: Template source, as SaveTemplate takes it.
+          $ref: '#/components/schemas/rezify.v1.Content'
+        payload:
+          title: payload
+          description: A sample send payload.
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        subscriber:
+          title: subscriber
+          description: 'A sample subscriber: their attributes, plus external_id.'
+          $ref: '#/components/schemas/google.protobuf.Struct'
+        locale:
+          type: string
+          title: locale
+          description: Which localized variant to render; empty for the default.
+      title: RenderPreviewRequest
+      additionalProperties: false
+    rezify.v1.RenderPreviewResponse:
+      type: object
+      properties:
+        title:
+          type: string
+          title: title
+        body:
+          type: string
+          title: body
+        imageUrl:
+          type: string
+          title: image_url
+        data:
+          type: object
+          title: data
+          additionalProperties:
+            type: string
+            title: value
+        usesSubscriber:
+          type: boolean
+          title: uses_subscriber
+      title: RenderPreviewResponse
       additionalProperties: false
     rezify.v1.SaveTemplateRequest:
       type: object
@@ -240,6 +403,46 @@ components:
           $ref: '#/components/schemas/google.protobuf.Timestamp'
       title: Template
       additionalProperties: false
+    rezify.v1.TemplateSummary:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        version:
+          type: integer
+          title: version
+          format: int32
+          description: The latest version.
+        title:
+          type: string
+          title: title
+          description: The latest version's default title, as template source.
+        usesSubscriber:
+          type: boolean
+          title: uses_subscriber
+        updatedAt:
+          title: updated_at
+          description: When the latest version was saved.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: TemplateSummary
+      additionalProperties: false
+    rezify.v1.TemplateVersion:
+      type: object
+      properties:
+        version:
+          type: integer
+          title: version
+          format: int32
+        createdBy:
+          type: string
+          title: created_by
+          description: 'Who saved it: "member:<id>" or "service:<id>".'
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: TemplateVersion
+      additionalProperties: false
     rezify.v1.Workflow:
       type: object
       properties:
@@ -274,6 +477,46 @@ components:
       title: Workflow
       additionalProperties: false
 paths:
+  /v1/environments/{environmentId}/templates:
+    get:
+      tags:
+        - rezify.v1.TemplateService
+      summary: ListTemplates
+      description: ListTemplates lists templates by key, each with its latest version.
+      operationId: rezify.v1.TemplateService.ListTemplates
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: pageSize
+          in: query
+          description: 1 to 100; 0 means 50.
+          schema:
+            type: integer
+            title: page_size
+            format: int32
+        - name: pageToken
+          in: query
+          description: From a previous response's next_page_token.
+          schema:
+            type: string
+            title: page_token
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListTemplatesResponse'
   /v1/environments/{environmentId}/templates/{key}:
     get:
       tags:
@@ -358,6 +601,144 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.SaveTemplateResponse'
+  /v1/environments/{environmentId}/templates/{key}/versions:
+    get:
+      tags:
+        - rezify.v1.TemplateService
+      summary: ListTemplateVersions
+      description: ListTemplateVersions lists one template's versions, newest first.
+      operationId: rezify.v1.TemplateService.ListTemplateVersions
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+            title: key
+        - name: pageSize
+          in: query
+          description: 1 to 100; 0 means 50.
+          schema:
+            type: integer
+            title: page_size
+            format: int32
+        - name: pageToken
+          in: query
+          schema:
+            type: string
+            title: page_token
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListTemplateVersionsResponse'
+  /v1/environments/{environmentId}/templates:preview:
+    post:
+      tags:
+        - rezify.v1.TemplateService
+      summary: RenderPreview
+      description: |-
+        RenderPreview renders content as one subscriber would receive it, without sending
+         or storing anything.
+      operationId: rezify.v1.TemplateService.RenderPreview
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  title: content
+                  description: Template source, as SaveTemplate takes it.
+                  $ref: '#/components/schemas/rezify.v1.Content'
+                payload:
+                  title: payload
+                  description: A sample send payload.
+                  $ref: '#/components/schemas/google.protobuf.Struct'
+                subscriber:
+                  title: subscriber
+                  description: 'A sample subscriber: their attributes, plus external_id.'
+                  $ref: '#/components/schemas/google.protobuf.Struct'
+                locale:
+                  type: string
+                  title: locale
+                  description: Which localized variant to render; empty for the default.
+              title: RenderPreviewRequest
+              additionalProperties: false
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.RenderPreviewResponse'
+  /v1/environments/{environmentId}/workflows:
+    get:
+      tags:
+        - rezify.v1.WorkflowService
+      summary: ListWorkflows
+      description: ListWorkflows lists workflows by key.
+      operationId: rezify.v1.WorkflowService.ListWorkflows
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: pageSize
+          in: query
+          description: 1 to 100; 0 means 50.
+          schema:
+            type: integer
+            title: page_size
+            format: int32
+        - name: pageToken
+          in: query
+          schema:
+            type: string
+            title: page_token
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ListWorkflowsResponse'
   /v1/environments/{environmentId}/workflows/{key}:
     get:
       tags:

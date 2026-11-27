@@ -100,3 +100,81 @@ export const listKeys = (env: string) => api<{ keys?: ApiKey[] }>("GET", keyBase
 export const createKey = (env: string, body: { service: string; scopes: string[]; lane: string; expiresInDays: number }) =>
   api<{ key: ApiKey; secret: string }>("POST", keyBase(env), body);
 export const revokeKey = (env: string, id: string) => api("POST", `${keyBase(env)}/${id}/revoke`, {});
+
+export type Content = { title?: string; body?: string; imageUrl?: string; data?: Record<string, string>; localized?: Record<string, { title?: string; body?: string; imageUrl?: string }> };
+export type TemplateSummary = { key: string; version: number; title?: string; usesSubscriber?: boolean; updatedAt?: string };
+export type TemplateVersion = { version: number; createdBy: string; createdAt: string };
+export type Template = { key: string; version: number; content?: Content; usesSubscriber?: boolean; createdAt?: string };
+export type Workflow = { key: string; category: string; lane?: string; critical?: boolean; templateKey: string; frequencyCap?: { count: number; windowSeconds: number } };
+export type Preview = { title?: string; body?: string; imageUrl?: string; data?: Record<string, string>; usesSubscriber?: boolean };
+export type Page<T> = { items: T[]; next?: string };
+
+const envBase = (env: string) => `/v1/environments/${env}`;
+const qs = (p: Record<string, string | number | undefined>) =>
+  "?" + Object.entries(p).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join("&");
+
+// allPages follows next tokens, up to a bound, for screens that show a whole list.
+export async function allPages<T>(get: (token?: string) => Promise<Page<T>>, maxPages = 20): Promise<Page<T>> {
+  const items: T[] = [];
+  let next: string | undefined;
+  for (let i = 0; i < maxPages; i++) {
+    const p = await get(next);
+    items.push(...p.items);
+    next = p.next || undefined;
+    if (!next) break;
+  }
+  return { items, next };
+}
+
+export const listTemplates = (env: string, pageToken?: string) =>
+  api<{ templates?: TemplateSummary[]; nextPageToken?: string }>("GET", `${envBase(env)}/templates${qs({ pageSize: 100, pageToken })}`).then(
+    (r): Page<TemplateSummary> => ({ items: r.templates ?? [], next: r.nextPageToken }),
+  );
+export const listTemplateVersions = (env: string, key: string) =>
+  api<{ versions?: TemplateVersion[] }>("GET", `${envBase(env)}/templates/${encodeURIComponent(key)}/versions${qs({ pageSize: 100 })}`).then((r) => r.versions ?? []);
+export const getTemplate = (env: string, key: string, version = 0) =>
+  api<{ template: Template }>("GET", `${envBase(env)}/templates/${encodeURIComponent(key)}${qs({ version: version || undefined })}`).then((r) => r.template);
+export const saveTemplate = (env: string, key: string, content: Content) =>
+  api<{ version: number }>("PUT", `${envBase(env)}/templates/${encodeURIComponent(key)}`, { content }).then((r) => r.version);
+export const renderPreview = (env: string, body: { content: Content; payload?: unknown; subscriber?: unknown; locale?: string }) =>
+  api<Preview>("POST", `${envBase(env)}/templates:preview`, body);
+export const listWorkflows = (env: string, pageToken?: string) =>
+  api<{ workflows?: Workflow[]; nextPageToken?: string }>("GET", `${envBase(env)}/workflows${qs({ pageSize: 100, pageToken })}`).then(
+    (r): Page<Workflow> => ({ items: r.workflows ?? [], next: r.nextPageToken }),
+  );
+export const saveWorkflow = (env: string, w: Workflow) => api("PUT", `${envBase(env)}/workflows/${encodeURIComponent(w.key)}`, { workflow: w });
+
+export type Subscriber = { id: string; externalId: string; locale?: string; timezone?: string; attributes?: Record<string, unknown>; createdAt?: string; updatedAt?: string };
+export type Device = { id: string; platform: string; provider: string; active: boolean; lastSeenAt?: string; appVersion?: string; manufacturer?: string };
+export type NotificationSummary = { id: string; status: string; lane: string; createdAt: string; title?: string; audienceAll?: boolean; audienceCount?: number };
+export type Deliveries = { sent?: string; invalid?: string; failed?: string; skipped?: string; held?: string };
+export type NotificationDetail = { id: string; status: string; lane: string; createdAt: string; deliveries?: Deliveries };
+export type Pending = { notification: NotificationDetail; requestedBy: string; content?: Content; audience?: { all?: boolean; subscribers?: string[] } };
+export type Audience = { all: true } | { subscribers: { externalIds: string[] } };
+
+export const listSubscribers = (env: string, prefix: string, pageToken?: string) =>
+  api<{ subscribers?: Subscriber[]; nextPageToken?: string }>("GET", `${envBase(env)}/subscribers${qs({ prefix, pageSize: 60, pageToken })}`).then(
+    (r): Page<Subscriber> => ({ items: r.subscribers ?? [], next: r.nextPageToken }),
+  );
+export const listDevices = (env: string, externalId: string) =>
+  api<{ devices?: Device[] }>("GET", `${envBase(env)}/subscribers/${encodeURIComponent(externalId)}/devices`).then((r) => r.devices ?? []);
+export const listNotifications = (env: string, pageToken?: string) =>
+  api<{ notifications?: NotificationSummary[]; nextPageToken?: string }>("GET", `${envBase(env)}/notifications${qs({ pageSize: 30, pageToken })}`).then(
+    (r): Page<NotificationSummary> => ({ items: r.notifications ?? [], next: r.nextPageToken }),
+  );
+export const getNotification = (env: string, id: string) => api<NotificationDetail>("GET", `${envBase(env)}/notifications/${encodeURIComponent(id)}`);
+export const estimateAudience = (env: string, audience: Audience) =>
+  api<{ subscribers?: string; devices?: string; more?: boolean }>("POST", `${envBase(env)}/notifications:estimate`, { audience });
+export const sendNotification = (env: string, body: { audience: Audience; content?: Content; workflow?: string; payload?: unknown; lane?: string }) =>
+  api<{ notification: NotificationDetail }>("POST", `${envBase(env)}/notifications`, body).then((r) => r.notification);
+export const listApprovals = (env: string) => api<{ approvals?: Pending[] }>("GET", `${envBase(env)}/approvals`).then((r) => r.approvals ?? []);
+export const decideApproval = (env: string, id: string, approve: boolean) =>
+  api<{ notification: NotificationDetail }>("POST", `${envBase(env)}/approvals/${encodeURIComponent(id)}/${approve ? "approve" : "reject"}`, {});
+
+export type Overview = {
+  readiness?: { credentials?: string; subscribers?: string; devices?: string; templateVersions?: string; workflows?: string; keys?: string; webhooks?: string };
+  series?: { at: string; sent?: string; invalid?: string; failed?: string }[];
+  problems?: { provider: string; status: string; errorClass?: string; count?: string }[];
+  health?: { pendingApprovals?: string; notifications24h?: string; failedNotifications24h?: string; failingWebhooks?: string };
+};
+export const getOverview = (env: string, range: "24h" | "7d") => api<Overview>("GET", `/v1/dashboard/environments/${env}/overview${qs({ range })}`);

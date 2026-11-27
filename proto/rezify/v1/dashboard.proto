@@ -249,6 +249,62 @@ message SetRequireTotpRequest {
 
 message SetRequireTotpResponse {}
 
+// OverviewService is the dashboard's home: is an environment ready to send, how its
+// deliveries are going, and what needs attention.
+service OverviewService {
+  rpc GetOverview(GetOverviewRequest) returns (GetOverviewResponse) {
+    option (google.api.http) = {get: "/v1/dashboard/environments/{environment_id}/overview"};
+  }
+}
+
+message GetOverviewRequest {
+  string environment_id = 1;
+  // "24h" (hourly points, the default) or "7d" (daily points).
+  string range = 2;
+}
+
+message Readiness {
+  int64 credentials = 1;
+  // Counted to at most 1,000,000.
+  int64 subscribers = 2;
+  int64 devices = 3;
+  int64 template_versions = 4;
+  int64 workflows = 5;
+  int64 keys = 6;
+  int64 webhooks = 7;
+}
+
+message DeliveryPoint {
+  google.protobuf.Timestamp at = 1;
+  int64 sent = 2;
+  int64 invalid = 3;
+  int64 failed = 4;
+}
+
+message DeliveryProblem {
+  string provider = 1;
+  // invalid or failed.
+  string status = 2;
+  // Why it failed, such as credential or retry_exhausted; empty for invalid tokens.
+  string error_class = 3;
+  int64 count = 4;
+}
+
+message Health {
+  int64 pending_approvals = 1;
+  // Among the newest 100,000 notifications of the last 24 hours.
+  int64 notifications_24h = 2;
+  int64 failed_notifications_24h = 3;
+  int64 failing_webhooks = 4;
+}
+
+message GetOverviewResponse {
+  Readiness readiness = 1;
+  repeated DeliveryPoint series = 2;
+  repeated DeliveryProblem problems = 3;
+  Health health = 4;
+}
+
 // WorkspaceService lists the apps a member can see, for the dashboard's switcher, and
 // lets an owner add apps.
 service WorkspaceService {

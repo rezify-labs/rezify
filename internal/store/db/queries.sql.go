@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const acquireLease = `-- name: AcquireLease :execrows
@@ -226,6 +227,23 @@ func (q *Queries) CountPushServers(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countSubscribersUpTo = `-- name: CountSubscribersUpTo :one
+SELECT count(*)::bigint FROM (SELECT 1 FROM subscribers WHERE env_id = $1::uuid LIMIT $2::integer) s
+`
+
+type CountSubscribersUpToParams struct {
+	EnvID uuid.UUID
+	Cap   int32
+}
+
+// Every subscriber, counted to at most @cap (index-only on subscribers_by_env_id).
+func (q *Queries) CountSubscribersUpTo(ctx context.Context, arg CountSubscribersUpToParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSubscribersUpTo, arg.EnvID, arg.Cap)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const createAPIKey = `-- name: CreateAPIKey :one
@@ -451,6 +469,20 @@ func (q *Queries) DeleteExpiredIDVSecrets(ctx context.Context, envID uuid.UUID) 
 	return err
 }
 
+const deleteOldDeliveryStats = `-- name: DeleteOldDeliveryStats :execrows
+DELETE FROM delivery_stats WHERE ctid IN (
+    SELECT ctid FROM delivery_stats WHERE env_id = $1::uuid AND bucket < now() - interval '90 days' LIMIT 10000)
+`
+
+// Buckets older than 90 days, a bounded number per call.
+func (q *Queries) DeleteOldDeliveryStats(ctx context.Context, envID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldDeliveryStats, envID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteOutbox = `-- name: DeleteOutbox :exec
 DELETE FROM outbox WHERE notification_id = $1
 `
@@ -484,6 +516,89 @@ DELETE FROM tls_cache WHERE name = $1
 func (q *Queries) DeleteTLSCache(ctx context.Context, name string) error {
 	_, err := q.db.Exec(ctx, deleteTLSCache, name)
 	return err
+}
+
+const deliveryProblems = `-- name: DeliveryProblems :many
+SELECT provider, status, error_class, sum(n)::bigint AS n
+FROM delivery_stats WHERE env_id = $1::uuid AND bucket >= $2::timestamptz AND status IN ('invalid', 'failed')
+GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 20
+`
+
+type DeliveryProblemsParams struct {
+	EnvID uuid.UUID
+	Since time.Time
+}
+
+type DeliveryProblemsRow struct {
+	Provider   string
+	Status     string
+	ErrorClass string
+	N          int64
+}
+
+// What went wrong since @since, by provider and error class.
+func (q *Queries) DeliveryProblems(ctx context.Context, arg DeliveryProblemsParams) ([]DeliveryProblemsRow, error) {
+	rows, err := q.db.Query(ctx, deliveryProblems, arg.EnvID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeliveryProblemsRow
+	for rows.Next() {
+		var i DeliveryProblemsRow
+		if err := rows.Scan(
+			&i.Provider,
+			&i.Status,
+			&i.ErrorClass,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deliverySeries = `-- name: DeliverySeries :many
+SELECT date_bin($1::interval, bucket, '2000-01-01')::timestamptz AS at, status, sum(n)::bigint AS n
+FROM delivery_stats WHERE env_id = $2::uuid AND bucket >= $3::timestamptz
+GROUP BY 1, 2 ORDER BY 1
+`
+
+type DeliverySeriesParams struct {
+	Step  pgtype.Interval
+	EnvID uuid.UUID
+	Since time.Time
+}
+
+type DeliverySeriesRow struct {
+	At     time.Time
+	Status string
+	N      int64
+}
+
+// Outcomes since @since in steps of @step (a whole number of 5-minute buckets).
+func (q *Queries) DeliverySeries(ctx context.Context, arg DeliverySeriesParams) ([]DeliverySeriesRow, error) {
+	rows, err := q.db.Query(ctx, deliverySeries, arg.Step, arg.EnvID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeliverySeriesRow
+	for rows.Next() {
+		var i DeliverySeriesRow
+		if err := rows.Scan(&i.At, &i.Status, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const dropOldDeliveryPartitions = `-- name: DropOldDeliveryPartitions :one
@@ -528,6 +643,30 @@ func (q *Queries) EnsureNotificationPartitions(ctx context.Context, monthsAhead 
 	var created int32
 	err := row.Scan(&created)
 	return created, err
+}
+
+const estimateListAudience = `-- name: EstimateListAudience :one
+SELECT count(DISTINCT s.id)::bigint AS subscribers, count(d.id)::bigint AS devices
+FROM subscribers s LEFT JOIN devices d ON d.env_id = s.env_id AND d.subscriber_id = s.id AND d.active
+WHERE s.env_id = $1::uuid AND s.external_id = ANY($2::text[])
+`
+
+type EstimateListAudienceParams struct {
+	EnvID       uuid.UUID
+	ExternalIds []string
+}
+
+type EstimateListAudienceRow struct {
+	Subscribers int64
+	Devices     int64
+}
+
+// The subscribers of a list audience that exist, and their active devices.
+func (q *Queries) EstimateListAudience(ctx context.Context, arg EstimateListAudienceParams) (EstimateListAudienceRow, error) {
+	row := q.db.QueryRow(ctx, estimateListAudience, arg.EnvID, arg.ExternalIds)
+	var i EstimateListAudienceRow
+	err := row.Scan(&i.Subscribers, &i.Devices)
+	return i, err
 }
 
 const expireCurrentIDVSecret = `-- name: ExpireCurrentIDVSecret :exec
@@ -923,37 +1062,47 @@ func (q *Queries) GetTLSCache(ctx context.Context, name string) ([]byte, error) 
 }
 
 const insertDeliveries = `-- name: InsertDeliveries :exec
-INSERT INTO deliveries (id, env_id, notification_id, batch, subscriber_id, device_id, provider, status, error_class, provider_message_id, attempts)
-SELECT unnest($1::uuid[]), $2::uuid, $3::uuid, $4::integer,
-       unnest($5::uuid[]), unnest($6::uuid[]), $7::text,
-       unnest($8::text[]), NULLIF(unnest($9::text[]), ''),
-       NULLIF(unnest($10::text[]), ''), unnest($11::integer[])
+WITH ins AS (
+    INSERT INTO deliveries (id, env_id, notification_id, batch, subscriber_id, device_id, provider, status, error_class, provider_message_id, attempts)
+    SELECT unnest($3::uuid[]), $1::uuid, $4::uuid, $5::integer,
+           unnest($6::uuid[]), unnest($7::uuid[]), $2::text,
+           unnest($8::text[]), NULLIF(unnest($9::text[]), ''),
+           NULLIF(unnest($10::text[]), ''), unnest($11::integer[])
+    RETURNING status, error_class
+)
+INSERT INTO delivery_stats (env_id, bucket, provider, status, error_class, shard, n)
+SELECT $1::uuid, date_bin('5 minutes', now(), '2000-01-01'), $2::text, status, COALESCE(error_class, ''),
+       (extract(microseconds FROM clock_timestamp())::integer % 8)::smallint, count(*)
+FROM ins GROUP BY status, COALESCE(error_class, '') ORDER BY status, COALESCE(error_class, '')
+ON CONFLICT (env_id, bucket, provider, status, error_class, shard) DO UPDATE SET n = delivery_stats.n + EXCLUDED.n
 `
 
 type InsertDeliveriesParams struct {
-	Ids                []uuid.UUID
 	EnvID              uuid.UUID
+	Provider           string
+	Ids                []uuid.UUID
 	NotificationID     uuid.UUID
 	Batch              int32
 	SubscriberIds      []uuid.UUID
 	DeviceIds          []uuid.UUID
-	Provider           string
 	Statuses           []string
 	ErrorClasses       []string
 	ProviderMessageIds []string
 	Attempts           []int32
 }
 
-// One statement per delivery job (up to 500 rows): the provider worker's bulk write.
+// One statement per delivery job (up to 500 rows): the provider worker's bulk write. It
+// also adds the job's outcomes to delivery_stats; rows are added in key order, so two
+// jobs lock shared rows in the same order and cannot deadlock.
 func (q *Queries) InsertDeliveries(ctx context.Context, arg InsertDeliveriesParams) error {
 	_, err := q.db.Exec(ctx, insertDeliveries,
-		arg.Ids,
 		arg.EnvID,
+		arg.Provider,
+		arg.Ids,
 		arg.NotificationID,
 		arg.Batch,
 		arg.SubscriberIds,
 		arg.DeviceIds,
-		arg.Provider,
 		arg.Statuses,
 		arg.ErrorClasses,
 		arg.ProviderMessageIds,
@@ -1431,6 +1580,67 @@ func (q *Queries) ListKeysForEnvironment(ctx context.Context, envID uuid.UUID) (
 	return items, nil
 }
 
+const listNotificationsPage = `-- name: ListNotificationsPage :many
+SELECT id, status, lane, created_at, COALESCE(content->>'title', '')::text AS title,
+    (COALESCE(audience->>'all', 'false') = 'true')::boolean AS audience_all,
+    COALESCE(jsonb_array_length(audience->'subscribers'), 0)::integer AS audience_count
+FROM notifications
+WHERE env_id = $1::uuid
+  AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+ORDER BY created_at DESC, id DESC LIMIT $4::integer
+`
+
+type ListNotificationsPageParams struct {
+	EnvID    uuid.UUID
+	BeforeAt *time.Time
+	BeforeID uuid.UUID
+	N        int32
+}
+
+type ListNotificationsPageRow struct {
+	ID            uuid.UUID
+	Status        string
+	Lane          string
+	CreatedAt     time.Time
+	Title         string
+	AudienceAll   bool
+	AudienceCount int32
+}
+
+// Newest first, before (@before_at, @before_id) when @before_at is set (index notifications_by_env).
+func (q *Queries) ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]ListNotificationsPageRow, error) {
+	rows, err := q.db.Query(ctx, listNotificationsPage,
+		arg.EnvID,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.N,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNotificationsPageRow
+	for rows.Next() {
+		var i ListNotificationsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.Lane,
+			&i.CreatedAt,
+			&i.Title,
+			&i.AudienceAll,
+			&i.AudienceCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProviderCredentials = `-- name: ListProviderCredentials :many
 SELECT provider, fingerprint, status, updated_at FROM provider_credentials
 WHERE env_id = $1::uuid ORDER BY provider
@@ -1592,6 +1802,56 @@ func (q *Queries) ListStalledPlans(ctx context.Context, arg ListStalledPlansPara
 	return items, nil
 }
 
+const listSubscriberDevices = `-- name: ListSubscriberDevices :many
+SELECT id, platform, provider, active, last_seen_at, app_version, manufacturer FROM devices
+WHERE env_id = $1::uuid AND subscriber_id = $2::uuid AND active
+ORDER BY last_seen_at DESC LIMIT 100
+`
+
+type ListSubscriberDevicesParams struct {
+	EnvID        uuid.UUID
+	SubscriberID uuid.UUID
+}
+
+type ListSubscriberDevicesRow struct {
+	ID           uuid.UUID
+	Platform     string
+	Provider     string
+	Active       bool
+	LastSeenAt   time.Time
+	AppVersion   *string
+	Manufacturer *string
+}
+
+// A subscriber's active devices (index devices_page), newest seen first.
+func (q *Queries) ListSubscriberDevices(ctx context.Context, arg ListSubscriberDevicesParams) ([]ListSubscriberDevicesRow, error) {
+	rows, err := q.db.Query(ctx, listSubscriberDevices, arg.EnvID, arg.SubscriberID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubscriberDevicesRow
+	for rows.Next() {
+		var i ListSubscriberDevicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Platform,
+			&i.Provider,
+			&i.Active,
+			&i.LastSeenAt,
+			&i.AppVersion,
+			&i.Manufacturer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubscribersByExternalIDs = `-- name: ListSubscribersByExternalIDs :many
 SELECT id, locale, timezone, quiet_start, quiet_end FROM subscribers WHERE env_id = $1 AND external_id = ANY($2::text[])
 `
@@ -1683,6 +1943,62 @@ func (q *Queries) ListSubscribersInRange(ctx context.Context, arg ListSubscriber
 	return items, nil
 }
 
+const listSubscribersPage = `-- name: ListSubscribersPage :many
+SELECT id, env_id, external_id, locale, timezone, attributes, created_at, updated_at, quiet_start, quiet_end FROM subscribers
+WHERE env_id = $1::uuid
+  AND (external_id COLLATE "C") > $2::text
+  AND (external_id COLLATE "C") >= $3::text
+  AND ($4::text = '' OR (external_id COLLATE "C") < $4::text)
+ORDER BY (external_id COLLATE "C") LIMIT $5::integer
+`
+
+type ListSubscribersPageParams struct {
+	EnvID uuid.UUID
+	After string
+	Lo    string
+	Hi    string
+	N     int32
+}
+
+// By external id in the "C" collation (index subscribers_external_c), after @after, with
+// ids in [@lo, @hi) when @hi is not empty: the range of one prefix.
+func (q *Queries) ListSubscribersPage(ctx context.Context, arg ListSubscribersPageParams) ([]Subscriber, error) {
+	rows, err := q.db.Query(ctx, listSubscribersPage,
+		arg.EnvID,
+		arg.After,
+		arg.Lo,
+		arg.Hi,
+		arg.N,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Subscriber
+	for rows.Next() {
+		var i Subscriber
+		if err := rows.Scan(
+			&i.ID,
+			&i.EnvID,
+			&i.ExternalID,
+			&i.Locale,
+			&i.Timezone,
+			&i.Attributes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.QuietStart,
+			&i.QuietEnd,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTLSCacheNeedingRewrap = `-- name: ListTLSCacheNeedingRewrap :many
 SELECT name, sealed FROM tls_cache WHERE key_version <> $1::integer ORDER BY name
 `
@@ -1743,6 +2059,60 @@ func (q *Queries) ListValidIDVSecrets(ctx context.Context, envID uuid.UUID) ([]L
 		return nil, err
 	}
 	return items, nil
+}
+
+const overviewCounts = `-- name: OverviewCounts :one
+WITH recent AS (
+    SELECT status FROM notifications WHERE env_id = $1::uuid AND created_at >= now() - interval '24 hours'
+    ORDER BY created_at DESC LIMIT 100000
+)
+SELECT
+    (SELECT count(*) FROM provider_credentials WHERE env_id = $1::uuid)::bigint AS credentials,
+    (SELECT count(*) FROM (SELECT 1 FROM subscribers WHERE env_id = $1::uuid LIMIT 1000001) s)::bigint AS subscribers,
+    (SELECT count(*) FROM (SELECT 1 FROM devices WHERE env_id = $1::uuid AND active LIMIT 1000001) d)::bigint AS devices,
+    (SELECT count(*) FROM (SELECT 1 FROM templates WHERE env_id = $1::uuid LIMIT 10001) t)::bigint AS template_versions,
+    (SELECT count(*) FROM (SELECT 1 FROM workflows WHERE env_id = $1::uuid LIMIT 10001) w)::bigint AS workflows,
+    (SELECT count(*) FROM webhook_endpoints WHERE env_id = $1::uuid)::bigint AS webhooks,
+    (SELECT count(*) FROM webhook_endpoints WHERE env_id = $1::uuid AND disabled_reason = 'failing')::bigint AS webhooks_failing,
+    (SELECT count(*) FROM (SELECT 1 FROM notification_approvals WHERE env_id = $1::uuid AND decision IS NULL LIMIT 101) a)::bigint AS pending_approvals,
+    (SELECT count(*) FROM recent)::bigint AS notifications_24h,
+    (SELECT count(*) FROM recent WHERE status = 'failed')::bigint AS failed_24h,
+    (SELECT count(*) FROM api_keys WHERE $1::uuid = ANY(env_ids) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))::bigint AS keys
+`
+
+type OverviewCountsRow struct {
+	Credentials      int64
+	Subscribers      int64
+	Devices          int64
+	TemplateVersions int64
+	Workflows        int64
+	Webhooks         int64
+	WebhooksFailing  int64
+	PendingApprovals int64
+	Notifications24h int64
+	Failed24h        int64
+	Keys             int64
+}
+
+// The readiness and monitoring numbers of one environment, each bounded. Notifications
+// are counted among the newest 100,000 of the last day.
+func (q *Queries) OverviewCounts(ctx context.Context, envID uuid.UUID) (OverviewCountsRow, error) {
+	row := q.db.QueryRow(ctx, overviewCounts, envID)
+	var i OverviewCountsRow
+	err := row.Scan(
+		&i.Credentials,
+		&i.Subscribers,
+		&i.Devices,
+		&i.TemplateVersions,
+		&i.Workflows,
+		&i.Webhooks,
+		&i.WebhooksFailing,
+		&i.PendingApprovals,
+		&i.Notifications24h,
+		&i.Failed24h,
+		&i.Keys,
+	)
+	return i, err
 }
 
 const pausePlanning = `-- name: PausePlanning :exec

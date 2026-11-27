@@ -45,32 +45,40 @@ var Prefixes = []string{
 	"/" + rezifyv1connect.MemberServiceName + "/", "/" + rezifyv1connect.TemplateServiceName + "/",
 	"/" + rezifyv1connect.WorkflowServiceName + "/", "/" + rezifyv1connect.WebhookServiceName + "/",
 	"/" + rezifyv1connect.WorkspaceServiceName + "/", "/" + rezifyv1connect.CredentialServiceName + "/",
-	"/" + rezifyv1connect.KeyServiceName + "/",
+	"/" + rezifyv1connect.KeyServiceName + "/", "/" + rezifyv1connect.OverviewServiceName + "/",
 }
 
 // procedureScopes is the scope each procedure needs. A procedure missing here is denied
 // to every key, so new methods are closed until someone decides who may call them.
 var procedureScopes = map[string]string{
-	rezifyv1connect.SubscriberServiceUpsertSubscriberProcedure:   auth.ScopeSubscribersWrite,
-	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:      auth.ScopeSubscribersRead,
-	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:     auth.ScopeSubscribersWrite,
-	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:   auth.ScopeSubscribersWrite,
-	rezifyv1connect.SubscriberServiceSetPreferencesProcedure:     auth.ScopeSubscribersWrite,
-	rezifyv1connect.SubscriberServiceGetPreferencesProcedure:     auth.ScopeSubscribersRead,
-	rezifyv1connect.NotificationServiceSendNotificationProcedure: auth.ScopeSend,
-	rezifyv1connect.NotificationServiceGetNotificationProcedure:  auth.ScopeSend,
-	rezifyv1connect.TemplateServiceSaveTemplateProcedure:         auth.ScopeTemplatesWrite,
-	rezifyv1connect.TemplateServiceGetTemplateProcedure:          auth.ScopeTemplatesWrite,
-	rezifyv1connect.WorkflowServiceSaveWorkflowProcedure:         auth.ScopeTemplatesWrite,
-	rezifyv1connect.WorkflowServiceGetWorkflowProcedure:          auth.ScopeTemplatesWrite,
-	rezifyv1connect.WebhookServiceCreateWebhookEndpointProcedure: auth.ScopeWebhooksWrite,
-	rezifyv1connect.WebhookServiceListWebhookEndpointsProcedure:  auth.ScopeWebhooksWrite,
-	rezifyv1connect.WebhookServiceGetWebhookEndpointProcedure:    auth.ScopeWebhooksWrite,
-	rezifyv1connect.WebhookServiceUpdateWebhookEndpointProcedure: auth.ScopeWebhooksWrite,
-	rezifyv1connect.WebhookServiceDeleteWebhookEndpointProcedure: auth.ScopeWebhooksWrite,
-	rezifyv1connect.WebhookServiceRotateWebhookSecretProcedure:   auth.ScopeWebhooksWrite,
-	rezifyv1connect.WebhookServiceListWebhookDeliveriesProcedure: auth.ScopeWebhooksWrite,
-	rezifyv1connect.WebhookServiceReplayWebhookEventProcedure:    auth.ScopeWebhooksWrite,
+	rezifyv1connect.SubscriberServiceUpsertSubscriberProcedure:    auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:       auth.ScopeSubscribersRead,
+	rezifyv1connect.SubscriberServiceListSubscribersProcedure:     auth.ScopeSubscribersRead,
+	rezifyv1connect.SubscriberServiceListDevicesProcedure:         auth.ScopeSubscribersRead,
+	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:      auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:    auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceSetPreferencesProcedure:      auth.ScopeSubscribersWrite,
+	rezifyv1connect.SubscriberServiceGetPreferencesProcedure:      auth.ScopeSubscribersRead,
+	rezifyv1connect.NotificationServiceSendNotificationProcedure:  auth.ScopeSend,
+	rezifyv1connect.NotificationServiceGetNotificationProcedure:   auth.ScopeSend,
+	rezifyv1connect.NotificationServiceListNotificationsProcedure: auth.ScopeSend,
+	rezifyv1connect.NotificationServiceEstimateAudienceProcedure:  auth.ScopeSend,
+	rezifyv1connect.TemplateServiceSaveTemplateProcedure:          auth.ScopeTemplatesWrite,
+	rezifyv1connect.TemplateServiceGetTemplateProcedure:           auth.ScopeTemplatesWrite,
+	rezifyv1connect.WorkflowServiceSaveWorkflowProcedure:          auth.ScopeTemplatesWrite,
+	rezifyv1connect.WorkflowServiceGetWorkflowProcedure:           auth.ScopeTemplatesWrite,
+	rezifyv1connect.TemplateServiceListTemplatesProcedure:         auth.ScopeTemplatesWrite,
+	rezifyv1connect.TemplateServiceListTemplateVersionsProcedure:  auth.ScopeTemplatesWrite,
+	rezifyv1connect.TemplateServiceRenderPreviewProcedure:         auth.ScopeTemplatesWrite,
+	rezifyv1connect.WorkflowServiceListWorkflowsProcedure:         auth.ScopeTemplatesWrite,
+	rezifyv1connect.WebhookServiceCreateWebhookEndpointProcedure:  auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceListWebhookEndpointsProcedure:   auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceGetWebhookEndpointProcedure:     auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceUpdateWebhookEndpointProcedure:  auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceDeleteWebhookEndpointProcedure:  auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceRotateWebhookSecretProcedure:    auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceListWebhookDeliveriesProcedure:  auth.ScopeWebhooksWrite,
+	rezifyv1connect.WebhookServiceReplayWebhookEventProcedure:     auth.ScopeWebhooksWrite,
 }
 
 // ScopeFor reports the scope a procedure requires.
@@ -171,6 +179,7 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	rezifyv1connect.RegisterMemberServiceHandler(dashServer, dash)
 	rezifyv1connect.RegisterWorkspaceServiceHandler(dashServer, dash)
 	rezifyv1connect.RegisterKeyServiceHandler(dashServer, &keyAPI{st: st, log: log})
+	rezifyv1connect.RegisterOverviewServiceHandler(dashServer, &overviewAPI{st: st, log: log})
 	rezifyv1connect.RegisterCredentialServiceHandler(dashServer, &credentialAPI{st: st, keys: o.CredentialKeys, test: o.TestSend, log: log})
 	// The same handlers serve members; the dashboard interceptor decides who may call.
 	rezifyv1connect.RegisterSubscriberServiceHandler(dashServer, subs)

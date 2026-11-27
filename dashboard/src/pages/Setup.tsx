@@ -3,7 +3,10 @@ import { useState, type FormEvent } from "react";
 import { ApiError, deleteCredential, listCredentials, setCredential, testSend, type Credential, type TestResult } from "../api";
 import { t, type Key } from "../i18n";
 import { useWorkspace } from "../workspace";
-import { Badge, btn, GlassCard, input, Pill } from "../ui/Card";
+import { Send, Settings, UploadCloud } from "lucide-react";
+import { PageHeader } from "../ui/PageHeader";
+import { LogoTile, ProviderLogo } from "../ui/ProviderLogo";
+import { btn, GlassCard, input, Pill } from "../ui/Card";
 import { Modal } from "../ui/Modal";
 import { CardSkeleton } from "../ui/Skeleton";
 import { toast } from "../ui/toast";
@@ -28,8 +31,7 @@ export default function Setup() {
   const forbidden = creds.error instanceof ApiError && creds.error.status === 403;
   return (
     <div>
-      <h1 className="mb-1 text-2xl font-bold">{t("setup.title")}</h1>
-      <p className="mb-6 text-ink/90">{t("setup.intro")}</p>
+      <PageHeader icon={Settings} title={t("setup.title")} subtitle={t("setup.intro")} />
       {forbidden ? (
         <p className="glass max-w-xl p-4 text-sm text-ink/90">{t("setup.adminOnly")}</p>
       ) : (
@@ -57,14 +59,15 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
   });
   return (
     <GlassCard glow={provider.tint} active={!!credential}>
+      <ProviderLogo id={provider.id} className="pointer-events-none absolute -bottom-3 -right-3 -z-10 h-24 w-24 opacity-[0.08]" />
       <div className="flex items-start gap-4">
-        <Badge text={provider.badge} tint={provider.tint} />
+        <LogoTile id={provider.id} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold tracking-tight">{provider.name}</h2>
+            <h2 className="text-base font-semibold tracking-tight">{provider.name}</h2>
             <Pill on={!!credential}>{credential ? t("setup.connected") : t("setup.notConnected")}</Pill>
           </div>
-          <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-pine">{provider.platform}</p>
+          <p className="mt-0.5 text-xs font-semibold uppercase tracking-wider text-pine">{provider.platform}</p>
         </div>
       </div>
       {credential ? (
@@ -75,14 +78,14 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
       ) : (
         <p className="mb-4 mt-4 text-sm font-medium leading-relaxed text-ink">{t(provider.hint)}</p>
       )}
-      <div className="mt-auto flex flex-wrap gap-2 border-t border-white/40 pt-4">
+      <div className="mt-auto flex flex-wrap gap-2 border-t border-pine/10 pt-4">
         {credential && (
           <button onClick={() => setOpen("test")} className={btn.primary}>
-            {t("setup.test")}
+            <Send className="h-4 w-4" /> {t("setup.test")}
           </button>
         )}
         <button onClick={() => setOpen("upload")} className={credential ? btn.secondary : btn.primary}>
-          {credential ? t("setup.replace") : t("setup.upload")}
+          <UploadCloud className="h-4 w-4" /> {credential ? t("setup.replace") : t("setup.upload")}
         </button>
         {credential && (
           <button onClick={() => remove.mutate()} disabled={remove.isPending} className={`ml-auto ${btn.danger}`}>
@@ -95,7 +98,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
         onClose={() => setOpen(null)}
         title={provider.name}
         description={open === "test" ? t("setup.test") : credential ? t("setup.replace") : t("setup.upload")}
-        icon={<Badge text={provider.badge} tint={provider.tint} small />}
+        icon={<LogoTile id={provider.id} />}
       >
         {open === "upload" && <p className="mt-4 text-sm text-ink/90">{t(provider.hint)}</p>}
         {open === "upload" && <Upload env={env} provider={provider} done={() => setOpen(null)} />}

@@ -43,7 +43,7 @@ const (
 var dashboardPrefixes = []string{
 	"/v1/dashboard/", "/" + rezifyv1connect.DashboardAuthServiceName + "/", "/" + rezifyv1connect.MemberServiceName + "/",
 	"/" + rezifyv1connect.WorkspaceServiceName + "/", "/" + rezifyv1connect.CredentialServiceName + "/",
-	"/" + rezifyv1connect.KeyServiceName + "/",
+	"/" + rezifyv1connect.KeyServiceName + "/", "/" + rezifyv1connect.OverviewServiceName + "/",
 }
 
 // permission is who may call a dashboard procedure.
@@ -95,12 +95,17 @@ var procedurePermissions = map[string]permission{
 
 	// The services keys use, served to members by role on the environment's app.
 	rezifyv1connect.SubscriberServiceGetSubscriberProcedure:          permEnvViewer,
+	rezifyv1connect.SubscriberServiceListSubscribersProcedure:        permEnvViewer,
+	rezifyv1connect.SubscriberServiceListDevicesProcedure:            permEnvViewer,
 	rezifyv1connect.SubscriberServiceGetPreferencesProcedure:         permEnvViewer,
 	rezifyv1connect.SubscriberServiceUpsertSubscriberProcedure:       permEnvEditor,
 	rezifyv1connect.SubscriberServiceRegisterDeviceProcedure:         permEnvEditor,
 	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:       permEnvEditor,
 	rezifyv1connect.SubscriberServiceSetPreferencesProcedure:         permEnvEditor,
 	rezifyv1connect.NotificationServiceGetNotificationProcedure:      permEnvViewer,
+	rezifyv1connect.OverviewServiceGetOverviewProcedure:              permEnvViewer,
+	rezifyv1connect.NotificationServiceListNotificationsProcedure:    permEnvViewer,
+	rezifyv1connect.NotificationServiceEstimateAudienceProcedure:     permEnvEditor,
 	rezifyv1connect.NotificationServiceSendNotificationProcedure:     permEnvEditor,
 	rezifyv1connect.NotificationServiceListPendingApprovalsProcedure: permEnvViewer,
 	rezifyv1connect.NotificationServiceApproveNotificationProcedure:  permEnvEditor,
@@ -108,6 +113,10 @@ var procedurePermissions = map[string]permission{
 	rezifyv1connect.TemplateServiceGetTemplateProcedure:              permEnvViewer,
 	rezifyv1connect.TemplateServiceSaveTemplateProcedure:             permEnvEditor,
 	rezifyv1connect.WorkflowServiceGetWorkflowProcedure:              permEnvViewer,
+	rezifyv1connect.TemplateServiceListTemplatesProcedure:            permEnvViewer,
+	rezifyv1connect.TemplateServiceListTemplateVersionsProcedure:     permEnvViewer,
+	rezifyv1connect.TemplateServiceRenderPreviewProcedure:            permEnvViewer,
+	rezifyv1connect.WorkflowServiceListWorkflowsProcedure:            permEnvViewer,
 	rezifyv1connect.WorkflowServiceSaveWorkflowProcedure:             permEnvEditor, // critical ones need admin (mayCritical)
 	rezifyv1connect.WebhookServiceListWebhookEndpointsProcedure:      permEnvViewer,
 	rezifyv1connect.WebhookServiceGetWebhookEndpointProcedure:        permEnvViewer,

@@ -618,6 +618,151 @@ func (q *Queries) ListSubscribersForRender(ctx context.Context, arg ListSubscrib
 	return items, nil
 }
 
+const listTemplateVersionsPage = `-- name: ListTemplateVersionsPage :many
+SELECT version, created_by, created_at FROM templates
+WHERE env_id = $1::uuid AND key = $2::text AND ($3::integer = 0 OR version < $3::integer)
+ORDER BY version DESC LIMIT $4::integer
+`
+
+type ListTemplateVersionsPageParams struct {
+	EnvID  uuid.UUID
+	Key    string
+	Before int32
+	N      int32
+}
+
+type ListTemplateVersionsPageRow struct {
+	Version   int32
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+// One template's versions below @before (0: from the newest), newest first.
+func (q *Queries) ListTemplateVersionsPage(ctx context.Context, arg ListTemplateVersionsPageParams) ([]ListTemplateVersionsPageRow, error) {
+	rows, err := q.db.Query(ctx, listTemplateVersionsPage,
+		arg.EnvID,
+		arg.Key,
+		arg.Before,
+		arg.N,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTemplateVersionsPageRow
+	for rows.Next() {
+		var i ListTemplateVersionsPageRow
+		if err := rows.Scan(&i.Version, &i.CreatedBy, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTemplatesPage = `-- name: ListTemplatesPage :many
+WITH RECURSIVE k AS (
+    (SELECT key FROM templates WHERE env_id = $2::uuid AND key > $3::text ORDER BY key LIMIT 1)
+    UNION ALL
+    SELECT (SELECT t.key FROM templates t WHERE t.env_id = $2::uuid AND t.key > k.key ORDER BY t.key LIMIT 1)
+    FROM k WHERE k.key IS NOT NULL
+)
+SELECT l.key, l.version, l.title, l.uses_subscriber, l.created_at
+FROM (SELECT key FROM k WHERE key IS NOT NULL LIMIT $1::integer) keys
+JOIN LATERAL (
+    SELECT t.key, t.version, COALESCE(t.content->>'title', '')::text AS title, t.uses_subscriber, t.created_at
+    FROM templates t WHERE t.env_id = $2::uuid AND t.key = keys.key ORDER BY t.version DESC LIMIT 1
+) l ON true
+ORDER BY l.key
+`
+
+type ListTemplatesPageParams struct {
+	N     int32
+	EnvID uuid.UUID
+	After string
+}
+
+type ListTemplatesPageRow struct {
+	Key            string
+	Version        int32
+	Title          string
+	UsesSubscriber bool
+	CreatedAt      time.Time
+}
+
+// Each template's latest version, by key after @after (keyset), at most @n. One index
+// probe per key (UNIQUE (env_id, key, version)), never a scan of every version.
+func (q *Queries) ListTemplatesPage(ctx context.Context, arg ListTemplatesPageParams) ([]ListTemplatesPageRow, error) {
+	rows, err := q.db.Query(ctx, listTemplatesPage, arg.N, arg.EnvID, arg.After)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTemplatesPageRow
+	for rows.Next() {
+		var i ListTemplatesPageRow
+		if err := rows.Scan(
+			&i.Key,
+			&i.Version,
+			&i.Title,
+			&i.UsesSubscriber,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkflowsPage = `-- name: ListWorkflowsPage :many
+SELECT id, env_id, key, category, lane, critical, template_key, created_at, updated_at, cap_count, cap_window_seconds FROM workflows WHERE env_id = $1::uuid AND key > $2::text ORDER BY key LIMIT $3::integer
+`
+
+type ListWorkflowsPageParams struct {
+	EnvID uuid.UUID
+	After string
+	N     int32
+}
+
+func (q *Queries) ListWorkflowsPage(ctx context.Context, arg ListWorkflowsPageParams) ([]Workflow, error) {
+	rows, err := q.db.Query(ctx, listWorkflowsPage, arg.EnvID, arg.After, arg.N)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Workflow
+	for rows.Next() {
+		var i Workflow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EnvID,
+			&i.Key,
+			&i.Category,
+			&i.Lane,
+			&i.Critical,
+			&i.TemplateKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CapCount,
+			&i.CapWindowSeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockPendingApproval = `-- name: LockPendingApproval :one
 SELECT notification_id, notification_created_at, requested_by, created_at FROM notification_approvals
 WHERE env_id = $1::uuid AND notification_id = $2::uuid AND decision IS NULL

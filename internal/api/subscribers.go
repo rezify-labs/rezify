@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -398,4 +399,101 @@ func validTimezone(tz string) error {
 		return invalid("timezone must be an IANA name such as Asia/Dhaka")
 	}
 	return nil
+}
+
+// prefixEnd is the end of a prefix's range in the "C" collation: no valid UTF-8 text
+// that starts with prefix sorts at or after prefix+U+10FFFF, save one starting with that
+// very noncharacter.
+func prefixEnd(prefix string) string { return prefix + "\U0010FFFF" }
+
+func (s *subscribers) ListSubscribers(ctx context.Context, req *rezifyv1.ListSubscribersRequest) (*rezifyv1.ListSubscribersResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	n, err := pageSize(req.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
+	prefix := req.GetPrefix()
+	if len(prefix) > 255 || !utf8.ValidString(prefix) || strings.ContainsRune(prefix, 0) {
+		return nil, invalid("prefix must be at most 255 characters")
+	}
+	var after string
+	if tok := req.GetPageToken(); tok != "" {
+		b, err := base64.RawURLEncoding.DecodeString(tok)
+		if err != nil || validExternalID(string(b)) != nil {
+			return nil, errBadPageToken
+		}
+		after = string(b)
+	}
+	hi := ""
+	if prefix != "" {
+		hi = prefixEnd(prefix)
+	}
+	var rows []db.Subscriber
+	if err := s.st.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListSubscribersPage(ctx, db.ListSubscribersPageParams{EnvID: env, After: after, Lo: prefix, Hi: hi, N: n + 1})
+		return err
+	}); err != nil {
+		return nil, s.dbError("list subscribers", err)
+	}
+	out := &rezifyv1.ListSubscribersResponse{}
+	if len(rows) > int(n) {
+		rows = rows[:n]
+		out.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(rows[n-1].ExternalID))
+	}
+	for _, r := range rows {
+		sub, err := toSubscriber(r)
+		if err != nil {
+			return nil, s.dbError("encode subscriber", err)
+		}
+		out.Subscribers = append(out.Subscribers, sub)
+	}
+	return out, nil
+}
+
+func (s *subscribers) ListDevices(ctx context.Context, req *rezifyv1.ListDevicesRequest) (*rezifyv1.ListDevicesResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	if err := validExternalID(req.GetExternalId()); err != nil {
+		return nil, err
+	}
+	var rows []db.ListSubscriberDevicesRow
+	err = s.st.InEnv(ctx, env, func(q *db.Queries) error {
+		sub, err := q.GetSubscriberByExternalID(ctx, db.GetSubscriberByExternalIDParams{EnvID: env, ExternalID: req.GetExternalId()})
+		if err != nil {
+			return err
+		}
+		rows, err = q.ListSubscriberDevices(ctx, db.ListSubscriberDevicesParams{EnvID: env, SubscriberID: sub.ID})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, connect.NewError(connect.CodeNotFound, "subscriber not found")
+	}
+	if err != nil {
+		return nil, s.dbError("list devices", err)
+	}
+	platforms, providers := map[string]rezifyv1.Platform{}, map[string]rezifyv1.Provider{}
+	for k, v := range platformNames {
+		platforms[v] = k
+	}
+	for k, v := range providerNames {
+		providers[v] = k
+	}
+	out := &rezifyv1.ListDevicesResponse{}
+	for _, r := range rows {
+		d := &rezifyv1.Device{Id: r.ID.String(), SubscriberExternalId: req.GetExternalId(), Platform: platforms[r.Platform], Provider: providers[r.Provider], Active: r.Active, LastSeenAt: timestamppb.New(r.LastSeenAt)}
+		if r.AppVersion != nil {
+			d.AppVersion = *r.AppVersion
+		}
+		if r.Manufacturer != nil {
+			d.Manufacturer = *r.Manufacturer
+		}
+		out.Devices = append(out.Devices, d)
+	}
+	return out, nil
 }

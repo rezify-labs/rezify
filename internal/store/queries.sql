@@ -359,12 +359,22 @@ SELECT rezify_drop_old_delivery_partitions(@keep_days::integer)::integer AS drop
 SELECT rezify_drop_old_notification_partitions(@keep_months::integer)::integer AS dropped;
 
 -- name: InsertDeliveries :exec
--- One statement per delivery job (up to 500 rows): the provider worker's bulk write.
-INSERT INTO deliveries (id, env_id, notification_id, batch, subscriber_id, device_id, provider, status, error_class, provider_message_id, attempts)
-SELECT unnest(@ids::uuid[]), @env_id::uuid, @notification_id::uuid, @batch::integer,
-       unnest(@subscriber_ids::uuid[]), unnest(@device_ids::uuid[]), @provider::text,
-       unnest(@statuses::text[]), NULLIF(unnest(@error_classes::text[]), ''),
-       NULLIF(unnest(@provider_message_ids::text[]), ''), unnest(@attempts::integer[]);
+-- One statement per delivery job (up to 500 rows): the provider worker's bulk write. It
+-- also adds the job's outcomes to delivery_stats; rows are added in key order, so two
+-- jobs lock shared rows in the same order and cannot deadlock.
+WITH ins AS (
+    INSERT INTO deliveries (id, env_id, notification_id, batch, subscriber_id, device_id, provider, status, error_class, provider_message_id, attempts)
+    SELECT unnest(@ids::uuid[]), @env_id::uuid, @notification_id::uuid, @batch::integer,
+           unnest(@subscriber_ids::uuid[]), unnest(@device_ids::uuid[]), @provider::text,
+           unnest(@statuses::text[]), NULLIF(unnest(@error_classes::text[]), ''),
+           NULLIF(unnest(@provider_message_ids::text[]), ''), unnest(@attempts::integer[])
+    RETURNING status, error_class
+)
+INSERT INTO delivery_stats (env_id, bucket, provider, status, error_class, shard, n)
+SELECT @env_id::uuid, date_bin('5 minutes', now(), '2000-01-01'), @provider::text, status, COALESCE(error_class, ''),
+       (extract(microseconds FROM clock_timestamp())::integer % 8)::smallint, count(*)
+FROM ins GROUP BY status, COALESCE(error_class, '') ORDER BY status, COALESCE(error_class, '')
+ON CONFLICT (env_id, bucket, provider, status, error_class, shard) DO UPDATE SET n = delivery_stats.n + EXCLUDED.n;
 
 -- name: ListDeliveryTargets :many
 -- The tokens a delivery job may use: active devices still owned by the subscriber the job
@@ -418,3 +428,76 @@ SELECT * FROM services WHERE name = $1;
 
 -- name: GetAPIKeyEnvironments :one
 SELECT env_ids FROM api_keys WHERE id = $1;
+
+-- name: ListSubscribersPage :many
+-- By external id in the "C" collation (index subscribers_external_c), after @after, with
+-- ids in [@lo, @hi) when @hi is not empty: the range of one prefix.
+SELECT * FROM subscribers
+WHERE env_id = @env_id::uuid
+  AND (external_id COLLATE "C") > @after::text
+  AND (external_id COLLATE "C") >= @lo::text
+  AND (@hi::text = '' OR (external_id COLLATE "C") < @hi::text)
+ORDER BY (external_id COLLATE "C") LIMIT @n::integer;
+
+-- name: ListSubscriberDevices :many
+-- A subscriber's active devices (index devices_page), newest seen first.
+SELECT id, platform, provider, active, last_seen_at, app_version, manufacturer FROM devices
+WHERE env_id = @env_id::uuid AND subscriber_id = @subscriber_id::uuid AND active
+ORDER BY last_seen_at DESC LIMIT 100;
+
+-- name: ListNotificationsPage :many
+-- Newest first, before (@before_at, @before_id) when @before_at is set (index notifications_by_env).
+SELECT id, status, lane, created_at, COALESCE(content->>'title', '')::text AS title,
+    (COALESCE(audience->>'all', 'false') = 'true')::boolean AS audience_all,
+    COALESCE(jsonb_array_length(audience->'subscribers'), 0)::integer AS audience_count
+FROM notifications
+WHERE env_id = @env_id::uuid
+  AND (sqlc.narg('before_at')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('before_at')::timestamptz, @before_id::uuid))
+ORDER BY created_at DESC, id DESC LIMIT @n::integer;
+
+-- name: EstimateListAudience :one
+-- The subscribers of a list audience that exist, and their active devices.
+SELECT count(DISTINCT s.id)::bigint AS subscribers, count(d.id)::bigint AS devices
+FROM subscribers s LEFT JOIN devices d ON d.env_id = s.env_id AND d.subscriber_id = s.id AND d.active
+WHERE s.env_id = @env_id::uuid AND s.external_id = ANY(@external_ids::text[]);
+
+-- name: CountSubscribersUpTo :one
+-- Every subscriber, counted to at most @cap (index-only on subscribers_by_env_id).
+SELECT count(*)::bigint FROM (SELECT 1 FROM subscribers WHERE env_id = @env_id::uuid LIMIT @cap::integer) s;
+
+-- name: DeliverySeries :many
+-- Outcomes since @since in steps of @step (a whole number of 5-minute buckets).
+SELECT date_bin(@step::interval, bucket, '2000-01-01')::timestamptz AS at, status, sum(n)::bigint AS n
+FROM delivery_stats WHERE env_id = @env_id::uuid AND bucket >= @since::timestamptz
+GROUP BY 1, 2 ORDER BY 1;
+
+-- name: DeliveryProblems :many
+-- What went wrong since @since, by provider and error class.
+SELECT provider, status, error_class, sum(n)::bigint AS n
+FROM delivery_stats WHERE env_id = @env_id::uuid AND bucket >= @since::timestamptz AND status IN ('invalid', 'failed')
+GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 20;
+
+-- name: DeleteOldDeliveryStats :execrows
+-- Buckets older than 90 days, a bounded number per call.
+DELETE FROM delivery_stats WHERE ctid IN (
+    SELECT ctid FROM delivery_stats WHERE env_id = @env_id::uuid AND bucket < now() - interval '90 days' LIMIT 10000);
+
+-- name: OverviewCounts :one
+-- The readiness and monitoring numbers of one environment, each bounded. Notifications
+-- are counted among the newest 100,000 of the last day.
+WITH recent AS (
+    SELECT status FROM notifications WHERE env_id = @env_id::uuid AND created_at >= now() - interval '24 hours'
+    ORDER BY created_at DESC LIMIT 100000
+)
+SELECT
+    (SELECT count(*) FROM provider_credentials WHERE env_id = @env_id::uuid)::bigint AS credentials,
+    (SELECT count(*) FROM (SELECT 1 FROM subscribers WHERE env_id = @env_id::uuid LIMIT 1000001) s)::bigint AS subscribers,
+    (SELECT count(*) FROM (SELECT 1 FROM devices WHERE env_id = @env_id::uuid AND active LIMIT 1000001) d)::bigint AS devices,
+    (SELECT count(*) FROM (SELECT 1 FROM templates WHERE env_id = @env_id::uuid LIMIT 10001) t)::bigint AS template_versions,
+    (SELECT count(*) FROM (SELECT 1 FROM workflows WHERE env_id = @env_id::uuid LIMIT 10001) w)::bigint AS workflows,
+    (SELECT count(*) FROM webhook_endpoints WHERE env_id = @env_id::uuid)::bigint AS webhooks,
+    (SELECT count(*) FROM webhook_endpoints WHERE env_id = @env_id::uuid AND disabled_reason = 'failing')::bigint AS webhooks_failing,
+    (SELECT count(*) FROM (SELECT 1 FROM notification_approvals WHERE env_id = @env_id::uuid AND decision IS NULL LIMIT 101) a)::bigint AS pending_approvals,
+    (SELECT count(*) FROM recent)::bigint AS notifications_24h,
+    (SELECT count(*) FROM recent WHERE status = 'failed')::bigint AS failed_24h,
+    (SELECT count(*) FROM api_keys WHERE @env_id::uuid = ANY(env_ids) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))::bigint AS keys;

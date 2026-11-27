@@ -30,6 +30,12 @@ const (
 	// SubscriberServiceGetSubscriberProcedure is the procedure name of the SubscriberService's
 	// GetSubscriber RPC.
 	SubscriberServiceGetSubscriberProcedure = "/rezify.v1.SubscriberService/GetSubscriber"
+	// SubscriberServiceListSubscribersProcedure is the procedure name of the SubscriberService's
+	// ListSubscribers RPC.
+	SubscriberServiceListSubscribersProcedure = "/rezify.v1.SubscriberService/ListSubscribers"
+	// SubscriberServiceListDevicesProcedure is the procedure name of the SubscriberService's
+	// ListDevices RPC.
+	SubscriberServiceListDevicesProcedure = "/rezify.v1.SubscriberService/ListDevices"
 	// SubscriberServiceRegisterDeviceProcedure is the procedure name of the SubscriberService's
 	// RegisterDevice RPC.
 	SubscriberServiceRegisterDeviceProcedure = "/rezify.v1.SubscriberService/RegisterDevice"
@@ -57,6 +63,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_rezify_v1_subscribers_proto.Services().ByName("SubscriberService").Methods().ByName("GetSubscriber"),
 			Procedure:  SubscriberServiceGetSubscriberProcedure,
+		}
+	})
+	subscriberServiceListSubscribersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_subscribers_proto.Services().ByName("SubscriberService").Methods().ByName("ListSubscribers"),
+			Procedure:  SubscriberServiceListSubscribersProcedure,
+		}
+	})
+	subscriberServiceListDevicesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_subscribers_proto.Services().ByName("SubscriberService").Methods().ByName("ListDevices"),
+			Procedure:  SubscriberServiceListDevicesProcedure,
 		}
 	})
 	subscriberServiceRegisterDeviceSpec = sync.OnceValue(func() connect.Spec {
@@ -94,6 +114,12 @@ type SubscriberServiceClient interface {
 	// Creates the subscriber or updates it. Attributes are merged into existing ones.
 	UpsertSubscriber(context.Context, *v1.UpsertSubscriberRequest) (*v1.UpsertSubscriberResponse, error)
 	GetSubscriber(context.Context, *v1.GetSubscriberRequest) (*v1.GetSubscriberResponse, error)
+	// ListSubscribers lists subscribers by external id, optionally those whose id starts
+	// with a prefix.
+	ListSubscribers(context.Context, *v1.ListSubscribersRequest) (*v1.ListSubscribersResponse, error)
+	// ListDevices lists a subscriber's active devices, most recently seen first. Tokens are
+	// never returned.
+	ListDevices(context.Context, *v1.ListDevicesRequest) (*v1.ListDevicesResponse, error)
 	// Registers a push token. A token already registered moves to this subscriber.
 	RegisterDevice(context.Context, *v1.RegisterDeviceRequest) (*v1.RegisterDeviceResponse, error)
 	// Stops sending to a token, for example after logout or uninstall.
@@ -115,6 +141,12 @@ type SubscriberServiceHandler interface {
 	// Creates the subscriber or updates it. Attributes are merged into existing ones.
 	UpsertSubscriber(context.Context, *v1.UpsertSubscriberRequest) (*v1.UpsertSubscriberResponse, error)
 	GetSubscriber(context.Context, *v1.GetSubscriberRequest) (*v1.GetSubscriberResponse, error)
+	// ListSubscribers lists subscribers by external id, optionally those whose id starts
+	// with a prefix.
+	ListSubscribers(context.Context, *v1.ListSubscribersRequest) (*v1.ListSubscribersResponse, error)
+	// ListDevices lists a subscriber's active devices, most recently seen first. Tokens are
+	// never returned.
+	ListDevices(context.Context, *v1.ListDevicesRequest) (*v1.ListDevicesResponse, error)
 	// Registers a push token. A token already registered moves to this subscriber.
 	RegisterDevice(context.Context, *v1.RegisterDeviceRequest) (*v1.RegisterDeviceResponse, error)
 	// Stops sending to a token, for example after logout or uninstall.
@@ -132,6 +164,8 @@ func RegisterSubscriberServiceHandler(server *connect.Server, svc SubscriberServ
 	server.Register(
 		connect.Method{Spec: subscriberServiceUpsertSubscriberSpec(), Handler: adapter.upsertSubscriber},
 		connect.Method{Spec: subscriberServiceGetSubscriberSpec(), Handler: adapter.getSubscriber},
+		connect.Method{Spec: subscriberServiceListSubscribersSpec(), Handler: adapter.listSubscribers},
+		connect.Method{Spec: subscriberServiceListDevicesSpec(), Handler: adapter.listDevices},
 		connect.Method{Spec: subscriberServiceRegisterDeviceSpec(), Handler: adapter.registerDevice},
 		connect.Method{Spec: subscriberServiceDeactivateDeviceSpec(), Handler: adapter.deactivateDevice},
 		connect.Method{Spec: subscriberServiceSetPreferencesSpec(), Handler: adapter.setPreferences},
@@ -148,6 +182,14 @@ func (UnimplementedSubscriberServiceHandler) UpsertSubscriber(context.Context, *
 
 func (UnimplementedSubscriberServiceHandler) GetSubscriber(context.Context, *v1.GetSubscriberRequest) (*v1.GetSubscriberResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.SubscriberService.GetSubscriber is not implemented")
+}
+
+func (UnimplementedSubscriberServiceHandler) ListSubscribers(context.Context, *v1.ListSubscribersRequest) (*v1.ListSubscribersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.SubscriberService.ListSubscribers is not implemented")
+}
+
+func (UnimplementedSubscriberServiceHandler) ListDevices(context.Context, *v1.ListDevicesRequest) (*v1.ListDevicesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.SubscriberService.ListDevices is not implemented")
 }
 
 func (UnimplementedSubscriberServiceHandler) RegisterDevice(context.Context, *v1.RegisterDeviceRequest) (*v1.RegisterDeviceResponse, error) {
@@ -181,6 +223,22 @@ func (c *subscriberServiceClient) UpsertSubscriber(ctx context.Context, req *v1.
 func (c *subscriberServiceClient) GetSubscriber(ctx context.Context, req *v1.GetSubscriberRequest) (*v1.GetSubscriberResponse, error) {
 	var res v1.GetSubscriberResponse
 	if err := c.client.CallUnary(ctx, subscriberServiceGetSubscriberSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *subscriberServiceClient) ListSubscribers(ctx context.Context, req *v1.ListSubscribersRequest) (*v1.ListSubscribersResponse, error) {
+	var res v1.ListSubscribersResponse
+	if err := c.client.CallUnary(ctx, subscriberServiceListSubscribersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *subscriberServiceClient) ListDevices(ctx context.Context, req *v1.ListDevicesRequest) (*v1.ListDevicesResponse, error) {
+	var res v1.ListDevicesResponse
+	if err := c.client.CallUnary(ctx, subscriberServiceListDevicesSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -238,6 +296,30 @@ func (h subscriberServiceHandler) getSubscriber(ctx context.Context, _ connect.S
 		return err
 	}
 	res, err := h.svc.GetSubscriber(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h subscriberServiceHandler) listSubscribers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListSubscribersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListSubscribers(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h subscriberServiceHandler) listDevices(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListDevicesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListDevices(ctx, &req)
 	if err != nil {
 		return err
 	}

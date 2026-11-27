@@ -27,6 +27,18 @@ service SubscriberService {
     };
   }
 
+  // ListSubscribers lists subscribers by external id, optionally those whose id starts
+  // with a prefix.
+  rpc ListSubscribers(ListSubscribersRequest) returns (ListSubscribersResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/subscribers"};
+  }
+
+  // ListDevices lists a subscriber's active devices, most recently seen first. Tokens are
+  // never returned.
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/subscribers/{external_id}/devices"};
+  }
+
   // Registers a push token. A token already registered moves to this subscriber.
   rpc RegisterDevice(RegisterDeviceRequest) returns (RegisterDeviceResponse) {
     option (google.api.http) = {
@@ -123,6 +135,8 @@ message Device {
   Provider provider = 4;
   bool active = 5;
   google.protobuf.Timestamp last_seen_at = 6;
+  string app_version = 7;
+  string manufacturer = 8;
 }
 
 message RegisterDeviceRequest {
@@ -201,4 +215,30 @@ message GetPreferencesResponse {
   repeated Preference preferences = 1;
   // Unset when the subscriber has none.
   QuietHours quiet_hours = 2;
+}
+
+message ListSubscribersRequest {
+  string environment_id = 1;
+  // Only external ids starting with this (case-sensitive). At most 255 characters.
+  string prefix = 2;
+  // 1 to 100; 0 means 50.
+  int32 page_size = 3;
+  // From a previous response's next_page_token.
+  string page_token = 4;
+}
+
+message ListSubscribersResponse {
+  repeated Subscriber subscribers = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+message ListDevicesRequest {
+  string environment_id = 1;
+  string external_id = 2;
+}
+
+message ListDevicesResponse {
+  // At most 100.
+  repeated Device devices = 1;
 }

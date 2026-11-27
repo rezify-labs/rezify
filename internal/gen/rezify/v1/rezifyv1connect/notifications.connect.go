@@ -30,6 +30,12 @@ const (
 	// NotificationServiceGetNotificationProcedure is the procedure name of the NotificationService's
 	// GetNotification RPC.
 	NotificationServiceGetNotificationProcedure = "/rezify.v1.NotificationService/GetNotification"
+	// NotificationServiceListNotificationsProcedure is the procedure name of the NotificationService's
+	// ListNotifications RPC.
+	NotificationServiceListNotificationsProcedure = "/rezify.v1.NotificationService/ListNotifications"
+	// NotificationServiceEstimateAudienceProcedure is the procedure name of the NotificationService's
+	// EstimateAudience RPC.
+	NotificationServiceEstimateAudienceProcedure = "/rezify.v1.NotificationService/EstimateAudience"
 	// NotificationServiceListPendingApprovalsProcedure is the procedure name of the
 	// NotificationService's ListPendingApprovals RPC.
 	NotificationServiceListPendingApprovalsProcedure = "/rezify.v1.NotificationService/ListPendingApprovals"
@@ -54,6 +60,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_rezify_v1_notifications_proto.Services().ByName("NotificationService").Methods().ByName("GetNotification"),
 			Procedure:  NotificationServiceGetNotificationProcedure,
+		}
+	})
+	notificationServiceListNotificationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_notifications_proto.Services().ByName("NotificationService").Methods().ByName("ListNotifications"),
+			Procedure:  NotificationServiceListNotificationsProcedure,
+		}
+	})
+	notificationServiceEstimateAudienceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_notifications_proto.Services().ByName("NotificationService").Methods().ByName("EstimateAudience"),
+			Procedure:  NotificationServiceEstimateAudienceProcedure,
 		}
 	})
 	notificationServiceListPendingApprovalsSpec = sync.OnceValue(func() connect.Spec {
@@ -83,6 +103,10 @@ var (
 type NotificationServiceClient interface {
 	SendNotification(context.Context, *v1.SendNotificationRequest) (*v1.SendNotificationResponse, error)
 	GetNotification(context.Context, *v1.GetNotificationRequest) (*v1.GetNotificationResponse, error)
+	// ListNotifications lists notifications, newest first.
+	ListNotifications(context.Context, *v1.ListNotificationsRequest) (*v1.ListNotificationsResponse, error)
+	// EstimateAudience counts who an audience reaches now, without sending.
+	EstimateAudience(context.Context, *v1.EstimateAudienceRequest) (*v1.EstimateAudienceResponse, error)
 	// Dashboard only: a member's send to production waits for another member with an
 	// editor or higher role on the app. The requester can never decide on their own send.
 	ListPendingApprovals(context.Context, *v1.ListPendingApprovalsRequest) (*v1.ListPendingApprovalsResponse, error)
@@ -102,6 +126,10 @@ func NewNotificationServiceClient(client *connect.Client) NotificationServiceCli
 type NotificationServiceHandler interface {
 	SendNotification(context.Context, *v1.SendNotificationRequest) (*v1.SendNotificationResponse, error)
 	GetNotification(context.Context, *v1.GetNotificationRequest) (*v1.GetNotificationResponse, error)
+	// ListNotifications lists notifications, newest first.
+	ListNotifications(context.Context, *v1.ListNotificationsRequest) (*v1.ListNotificationsResponse, error)
+	// EstimateAudience counts who an audience reaches now, without sending.
+	EstimateAudience(context.Context, *v1.EstimateAudienceRequest) (*v1.EstimateAudienceResponse, error)
 	// Dashboard only: a member's send to production waits for another member with an
 	// editor or higher role on the app. The requester can never decide on their own send.
 	ListPendingApprovals(context.Context, *v1.ListPendingApprovalsRequest) (*v1.ListPendingApprovalsResponse, error)
@@ -118,6 +146,8 @@ func RegisterNotificationServiceHandler(server *connect.Server, svc Notification
 	server.Register(
 		connect.Method{Spec: notificationServiceSendNotificationSpec(), Handler: adapter.sendNotification},
 		connect.Method{Spec: notificationServiceGetNotificationSpec(), Handler: adapter.getNotification},
+		connect.Method{Spec: notificationServiceListNotificationsSpec(), Handler: adapter.listNotifications},
+		connect.Method{Spec: notificationServiceEstimateAudienceSpec(), Handler: adapter.estimateAudience},
 		connect.Method{Spec: notificationServiceListPendingApprovalsSpec(), Handler: adapter.listPendingApprovals},
 		connect.Method{Spec: notificationServiceApproveNotificationSpec(), Handler: adapter.approveNotification},
 		connect.Method{Spec: notificationServiceRejectNotificationSpec(), Handler: adapter.rejectNotification},
@@ -133,6 +163,14 @@ func (UnimplementedNotificationServiceHandler) SendNotification(context.Context,
 
 func (UnimplementedNotificationServiceHandler) GetNotification(context.Context, *v1.GetNotificationRequest) (*v1.GetNotificationResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.NotificationService.GetNotification is not implemented")
+}
+
+func (UnimplementedNotificationServiceHandler) ListNotifications(context.Context, *v1.ListNotificationsRequest) (*v1.ListNotificationsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.NotificationService.ListNotifications is not implemented")
+}
+
+func (UnimplementedNotificationServiceHandler) EstimateAudience(context.Context, *v1.EstimateAudienceRequest) (*v1.EstimateAudienceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.NotificationService.EstimateAudience is not implemented")
 }
 
 func (UnimplementedNotificationServiceHandler) ListPendingApprovals(context.Context, *v1.ListPendingApprovalsRequest) (*v1.ListPendingApprovalsResponse, error) {
@@ -162,6 +200,22 @@ func (c *notificationServiceClient) SendNotification(ctx context.Context, req *v
 func (c *notificationServiceClient) GetNotification(ctx context.Context, req *v1.GetNotificationRequest) (*v1.GetNotificationResponse, error) {
 	var res v1.GetNotificationResponse
 	if err := c.client.CallUnary(ctx, notificationServiceGetNotificationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *notificationServiceClient) ListNotifications(ctx context.Context, req *v1.ListNotificationsRequest) (*v1.ListNotificationsResponse, error) {
+	var res v1.ListNotificationsResponse
+	if err := c.client.CallUnary(ctx, notificationServiceListNotificationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *notificationServiceClient) EstimateAudience(ctx context.Context, req *v1.EstimateAudienceRequest) (*v1.EstimateAudienceResponse, error) {
+	var res v1.EstimateAudienceResponse
+	if err := c.client.CallUnary(ctx, notificationServiceEstimateAudienceSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -211,6 +265,30 @@ func (h notificationServiceHandler) getNotification(ctx context.Context, _ conne
 		return err
 	}
 	res, err := h.svc.GetNotification(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h notificationServiceHandler) listNotifications(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListNotificationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListNotifications(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h notificationServiceHandler) estimateAudience(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EstimateAudienceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EstimateAudience(ctx, &req)
 	if err != nil {
 		return err
 	}
