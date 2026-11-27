@@ -17,12 +17,10 @@
 }
 
 body {
-  @apply font-medium text-ink antialiased;
+  @apply text-ink antialiased;
   background:
-    radial-gradient(50rem 30rem at 85% 0%, rgb(45 180 150 / 0.22), transparent 65%),
-    radial-gradient(40rem 30rem at 100% 100%, rgb(45 180 150 / 0.18), transparent 65%),
-    radial-gradient(36rem 26rem at 20% 100%, rgb(167 243 208 / 0.35), transparent 65%),
-    linear-gradient(160deg, #eef8f4 0%, #e3f3ed 55%, #d8efe7 100%);
+    radial-gradient(60rem 28rem at 70% -10%, rgb(45 180 150 / 0.10), transparent 70%),
+    #f6f9f8;
   background-attachment: fixed;
 }
 

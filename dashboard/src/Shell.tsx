@@ -39,57 +39,43 @@ function Frame({ me }: { me: Me }) {
   }
   return (
     <div className="flex h-screen overflow-hidden">
-      <aside className="relative flex w-64 shrink-0 flex-col overflow-hidden bg-gradient-to-b from-ink via-[#0a3a31] to-[#0b4337] text-mist">
-        {/* soft light curves, as in the brand art */}
-        <svg aria-hidden="true" className="pointer-events-none absolute -bottom-10 left-0 h-80 w-full opacity-40" viewBox="0 0 256 320" fill="none" preserveAspectRatio="none">
-          <path d="M-20 300 C 80 220, 160 260, 280 120" stroke="url(#side)" strokeWidth="1.5" />
-          <path d="M-20 320 C 90 250, 170 290, 280 160" stroke="url(#side)" strokeWidth="1" />
-          <path d="M-20 340 C 100 280, 180 310, 280 200" stroke="url(#side)" strokeWidth="0.75" />
-          <defs>
-            <linearGradient id="side" x1="0" y1="1" x2="1" y2="0">
-              <stop offset="0" stopColor="#2db496" stopOpacity="0" />
-              <stop offset="0.6" stopColor="#2db496" />
-              <stop offset="1" stopColor="#a7f3d0" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-        </svg>
-        <div className="relative flex items-center gap-3 px-6 py-6">
-          <img src="/favicon.svg" alt="" className="h-9 w-9 drop-shadow-lg" />
-          <span className="text-2xl font-extrabold tracking-tight text-white">{t("app.name")}</span>
+      <aside className="relative flex w-64 shrink-0 flex-col overflow-hidden bg-ink text-mist">
+        <div className="relative flex items-center gap-2.5 px-5 py-5">
+          <img src="/favicon.svg" alt="" className="h-7 w-7" />
+          <span className="text-lg font-semibold tracking-tight text-white">{t("app.name")}</span>
         </div>
-        <nav className="relative mt-2 flex-1 space-y-1 overflow-y-auto pr-3">
+        <nav className="relative mt-2 flex-1 space-y-0.5 overflow-y-auto px-3">
           {nav.map((n) => (
             <NavLink
               key={n.to}
               to={n.to}
               end={n.to === "/"}
               className={({ isActive }) =>
-                `group relative flex items-center gap-3 rounded-r-full py-3 pl-6 pr-4 text-[15px] font-bold tracking-tight transition ${
-                  isActive ? "bg-gradient-to-r from-white/15 to-white/5 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]" : "text-mist/90 hover:bg-white/5 hover:text-white"
+                `group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                  isActive ? "bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]" : "text-mist/75 hover:bg-white/[0.04] hover:text-white"
                 }`
               }
             >
               {({ isActive }) => (
                 <>
-                  {isActive && <span className="absolute left-0 top-1/2 h-8 w-1 -translate-y-1/2 rounded-r-full bg-emerald-300" />}
-                  <n.icon className={`h-5 w-5 ${isActive ? "text-emerald-200" : "text-mist/80 group-hover:text-white"}`} strokeWidth={2.2} />
+                  <n.icon className={`h-4 w-4 ${isActive ? "text-emerald-300" : "text-mist/60 group-hover:text-white"}`} strokeWidth={2} />
                   {t(n.label)}
                 </>
               )}
             </NavLink>
           ))}
         </nav>
-        <div className="relative m-3 rounded-2xl border border-white/10 bg-white/5 p-3 backdrop-blur">
+        <div className="relative m-3 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
           <div className="flex items-center gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-emerald-400 to-teal-600 text-base font-extrabold text-white shadow-lg">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-pine text-sm font-semibold text-white ring-1 ring-white/20">
               {me.email.slice(0, 1).toUpperCase()}
             </span>
             <div className="min-w-0">
-              <div className="truncate text-sm font-bold text-white">{me.email}</div>
-              <div className="text-xs font-semibold text-emerald-200">{me.owner ? t("shell.owner") : t("shell.member")}</div>
+              <div className="truncate text-[13px] font-semibold text-white">{me.email}</div>
+              <div className="text-xs text-mist/60">{me.owner ? t("shell.owner") : t("shell.member")}</div>
             </div>
           </div>
-          <button onClick={signOut} className="mt-3 flex w-full items-center gap-2 border-t border-white/10 pt-3 text-sm font-bold text-mist/90 hover:text-white">
+          <button onClick={signOut} className="mt-3 flex w-full items-center gap-2 border-t border-white/[0.08] pt-3 text-[13px] font-semibold text-mist/70 hover:text-white">
             <LogOut className="h-4 w-4" /> {t("shell.signOut")}
           </button>
         </div>
@@ -97,14 +83,14 @@ function Frame({ me }: { me: Me }) {
       <main className="relative flex-1 overflow-auto">
         <header className="sticky top-0 z-20 px-6 pt-4">
           <div
-            className={`flex items-center gap-3 rounded-2xl border px-3 py-2.5 shadow-[0_8px_30px_-12px_rgb(8_46_39/0.25)] backdrop-blur-xl ${
-              prod ? "border-ember/30 bg-ember/10" : "border-white/70 bg-white/60"
+            className={`flex items-center gap-3 rounded-xl border px-2.5 py-2 shadow-[0_1px_2px_rgb(8_46_39/0.04),0_8px_24px_-16px_rgb(8_46_39/0.2)] backdrop-blur-xl ${
+              prod ? "border-ember/30 bg-ember/[0.06]" : "border-ink/[0.07] bg-white/80"
             }`}
           >
-            <label className="flex w-full max-w-xs items-center gap-2 rounded-xl bg-white/70 px-3 py-2 text-sm text-ink/70">
+            <label className="flex w-full max-w-xs items-center gap-2 rounded-lg border border-ink/[0.07] bg-mist/60 px-3 py-1.5 text-sm text-ink/60">
               <Search className="h-4 w-4" />
-              <input className="w-full bg-transparent font-medium outline-none placeholder:text-ink/60" placeholder={t("shell.search")} aria-label={t("shell.search")} />
-              <kbd className="hidden rounded bg-ink/5 px-1.5 text-xs font-bold text-ink/60 sm:inline">⌘K</kbd>
+              <input className="w-full bg-transparent outline-none placeholder:text-ink/50" placeholder={t("shell.search")} aria-label={t("shell.search")} />
+              <kbd className="hidden rounded border border-ink/10 bg-white px-1.5 text-[10px] font-semibold text-ink/50 sm:inline">⌘K</kbd>
             </label>
             <div className="ml-auto">
               <Switcher me={me} />

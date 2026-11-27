@@ -64,18 +64,18 @@ function KeyCard({ env, k }: { env: string; k: ApiKey }) {
         <Badge text={k.live ? "LIVE" : "TEST"} tint={k.live ? "from-ember to-orange-600" : "from-pine to-teal-500"} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="truncate text-base font-bold tracking-tight">{k.service}</h2>
+            <h2 className="truncate text-base font-semibold tracking-tight">{k.service}</h2>
             {k.revokedAt ? (
-              <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-bold text-ink/85">{t("keys.revoked")}</span>
+              <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-semibold text-ink/85">{t("keys.revoked")}</span>
             ) : expired ? (
-              <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-bold text-ink/85">{t("keys.expired")}</span>
+              <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-xs font-semibold text-ink/85">{t("keys.expired")}</span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-pine/10 px-2.5 py-0.5 text-xs font-bold text-pine">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-pine/10 px-2.5 py-0.5 text-xs font-semibold text-pine">
                 <span className="h-1.5 w-1.5 rounded-full bg-pine" /> {t("keys.active")}
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-pine">
+          <p className="mt-0.5 text-xs font-semibold uppercase tracking-wider text-pine">
             {k.lane === "any" ? t("keys.allLanes") : t(`keys.lane.${k.lane}` as Key)}
           </p>
         </div>
@@ -132,7 +132,7 @@ function NewKey({ env, close }: { env: string; close: () => void }) {
   if (secret) {
     return (
       <section className="mt-4 rounded-xl border-2 border-ember/40 bg-white/60 p-4">
-        <h2 className="font-bold">{t("keys.secretTitle")}</h2>
+        <h2 className="font-semibold">{t("keys.secretTitle")}</h2>
         <p className="mb-3 text-sm text-ink/90">{t("keys.secretHint")}</p>
         <div className="flex gap-2">
           <code className="flex-1 break-all rounded-lg bg-mist px-3 py-2 text-sm font-semibold">{secret}</code>

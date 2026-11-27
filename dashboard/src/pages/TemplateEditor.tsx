@@ -97,11 +97,11 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
 
   return (
     <div>
-      <Link to="/templates" className="text-sm font-bold text-pine hover:underline">
+      <Link to="/templates" className="text-sm font-semibold text-pine hover:underline">
         {t("tpl.back")}
       </Link>
       <div className="mb-6 mt-2 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="font-mono text-2xl font-bold">{isNew ? t("tpl.new") : key}</h1>
+        <h1 className="font-mono text-2xl font-semibold">{isNew ? t("tpl.new") : key}</h1>
         <button onClick={save} disabled={busy} className={btn.primary}>
           {busy ? t("common.saving") : t("common.save")}
         </button>
@@ -119,7 +119,7 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <span className="text-sm font-semibold">{t("tpl.locales")}:</span>
               {["", ...Object.keys(c.localized ?? {})].map((l) => (
-                <button key={l || "default"} onClick={() => setLocale(l)} className={`rounded-full px-3 py-1 text-xs font-bold ${locale === l ? "bg-pine text-white" : "bg-white/60 text-pine hover:bg-white"}`}>
+                <button key={l || "default"} onClick={() => setLocale(l)} className={`rounded-full px-3 py-1 text-xs font-semibold ${locale === l ? "bg-pine text-white" : "bg-white/60 text-pine hover:bg-white"}`}>
                   {l || t("tpl.default")}
                 </button>
               ))}
@@ -132,7 +132,7 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
                   setLocale(l);
                   setNewLocale("");
                 }}
-                className="text-xs font-bold text-pine hover:underline"
+                className="text-xs font-semibold text-pine hover:underline"
               >
                 {t("tpl.addLocale")}
               </button>
@@ -152,7 +152,7 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
           </GlassCard>
           {!locale && (
             <GlassCard>
-              <h2 className="mb-2 text-sm font-bold">{t("tpl.data")}</h2>
+              <h2 className="mb-2 text-sm font-semibold">{t("tpl.data")}</h2>
               {data.map(([k, v], i) => (
                 <div key={i} className="mb-2 flex gap-2">
                   <input className={`${input} !mt-0 font-mono`} placeholder="key" value={k} onChange={(e) => setData(data.map((d, j) => (j === i ? [e.target.value, d[1]] : d)))} />
@@ -162,7 +162,7 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
                   </button>
                 </div>
               ))}
-              <button onClick={() => setData([...data, ["", ""]])} className="text-sm font-bold text-pine hover:underline">
+              <button onClick={() => setData([...data, ["", ""]])} className="text-sm font-semibold text-pine hover:underline">
                 {t("tpl.addData")}
               </button>
             </GlassCard>
@@ -170,17 +170,17 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
         </div>
         <div className="space-y-4 xl:sticky xl:top-0">
           <GlassCard glow="from-ember to-orange-500">
-            <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-pine">{t("tpl.preview")}</h2>
+            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-pine">{t("tpl.preview")}</h2>
             <div className="rounded-2xl bg-ink/90 p-3 shadow-inner">
               <div className="rounded-xl bg-white/95 p-3 shadow-lg">
-                <div className="mb-1 flex items-center gap-2 text-[11px] font-bold text-ink/70">
+                <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold text-ink/70">
                   <img src="/favicon.svg" alt="" className="h-4 w-4" /> Rezify · now
                 </div>
                 {preview.error ? (
                   <p className="text-sm font-semibold text-ember">{preview.error}</p>
                 ) : preview.data?.title || preview.data?.body ? (
                   <>
-                    <p className="text-sm font-bold text-ink">{preview.data.title}</p>
+                    <p className="text-sm font-semibold text-ink">{preview.data.title}</p>
                     <p className="whitespace-pre-line text-sm text-ink/90">{preview.data.body}</p>
                     {preview.data.imageUrl && <p className="mt-1 truncate text-xs text-ink/70">🖼 {preview.data.imageUrl}</p>}
                   </>
@@ -191,7 +191,7 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
             </div>
           </GlassCard>
           <GlassCard>
-            <h2 className="mb-2 text-sm font-bold">{t("tpl.sample")}</h2>
+            <h2 className="mb-2 text-sm font-semibold">{t("tpl.sample")}</h2>
             <label className="mb-3 block text-xs font-semibold">
               {t("tpl.samplePayload")}
               <textarea className={`${input} font-mono text-xs`} rows={4} value={payload} onChange={(e) => setPayload(e.target.value)} />
@@ -205,7 +205,7 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
           </GlassCard>
           {!isNew && (
             <GlassCard>
-              <h2 className="mb-2 text-sm font-bold">{t("tpl.versions")}</h2>
+              <h2 className="mb-2 text-sm font-semibold">{t("tpl.versions")}</h2>
               <ul className="max-h-64 space-y-1 overflow-y-auto text-sm">
                 {versions.data?.map((v) => (
                   <li key={v.version}>

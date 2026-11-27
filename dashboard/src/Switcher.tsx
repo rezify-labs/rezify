@@ -16,7 +16,7 @@ export default function Switcher({ me }: { me: Me }) {
           aria-label={t("workspace.app")}
           value={ws.app?.id}
           onChange={(e) => ws.setApp(e.target.value)}
-          className="rounded-xl border border-white/80 bg-white/80 px-3 py-2 text-sm font-bold shadow-sm"
+          className="h-9 rounded-lg border border-ink/10 bg-white px-3 text-sm font-semibold shadow-[0_1px_2px_rgb(8_46_39/0.05)]"
         >
           {ws.apps.map((a) => (
             <option key={a.id} value={a.id}>
@@ -25,16 +25,16 @@ export default function Switcher({ me }: { me: Me }) {
           ))}
         </select>
       )}
-      <div className="flex gap-1 rounded-full bg-white/70 p-1 text-sm font-bold shadow-sm">
+      <div className="flex h-9 items-center gap-0.5 rounded-lg border border-ink/10 bg-mist/70 p-0.5 text-[13px] font-semibold">
         {(["development", "production"] as const).map((k) => (
           <button
             key={k}
             onClick={() => ws.setKind(k)}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 ${
-              ws.env?.kind === k ? (k === "production" ? "bg-ember text-white shadow" : "bg-ink text-white shadow") : "text-ink/90 hover:bg-white"
+            className={`flex h-full items-center gap-1.5 rounded-md px-3 ${
+              ws.env?.kind === k ? (k === "production" ? "bg-white text-ember shadow-[0_1px_2px_rgb(8_46_39/0.12)]" : "bg-white text-ink shadow-[0_1px_2px_rgb(8_46_39/0.12)]") : "text-ink/60 hover:text-ink"
             }`}
           >
-            {ws.env?.kind === k && <span className={`h-2 w-2 rounded-full ${k === "production" ? "bg-white" : "bg-emerald-400"}`} />}
+            {ws.env?.kind === k && <span className={`h-2 w-2 rounded-full ${k === "production" ? "bg-ember" : "bg-emerald-500"}`} />}
             {t(k === "production" ? "env.production" : "env.development")}
           </button>
         ))}
@@ -65,7 +65,7 @@ function NewApp() {
   }
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger className="rounded-full bg-ink px-4 py-2 text-sm font-bold text-white shadow-lg hover:bg-pine">
+      <Dialog.Trigger className="inline-flex h-9 items-center rounded-lg bg-ink px-3.5 text-sm font-semibold text-white shadow-[0_1px_2px_rgb(8_46_39/0.2)] hover:bg-pine">
         + {t("workspace.newApp")}
       </Dialog.Trigger>
       <Dialog.Portal>

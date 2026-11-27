@@ -21,7 +21,7 @@ export default function Templates() {
   return (
     <div>
       <PageHeader icon={LayoutGrid} title={t("tpl.title")} subtitle={t("tpl.intro")}>
-          <div className="flex rounded-xl border border-white/60 bg-white/40 p-1 text-sm font-bold backdrop-blur">
+          <div className="flex rounded-xl border border-white/60 bg-white/40 p-1 text-sm font-semibold backdrop-blur">
           {(["templates", "workflows"] as const).map((x) => (
             <button key={x} onClick={() => setTab(x)} className={`rounded-lg px-4 py-1.5 ${tab === x ? "bg-pine text-white shadow" : "text-pine hover:bg-white/60"}`}>
               {x === "templates" ? t("tpl.tabTemplates") : t("tpl.tabWorkflows")}
@@ -54,10 +54,10 @@ function TemplateList({ env }: { env: string }) {
                 <Badge text={`v${x.version}`} tint="from-pine to-teal-500" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="truncate font-mono text-base font-bold">{x.key}</h2>
+                    <h2 className="truncate font-mono text-base font-semibold">{x.key}</h2>
                     <Pill on={!!x.usesSubscriber}>{x.usesSubscriber ? t("tpl.personal") : t("tpl.shared")}</Pill>
                   </div>
-                  <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-pine">
+                  <p className="mt-0.5 text-xs font-semibold uppercase tracking-wider text-pine">
                     {t("tpl.updated")} {x.updatedAt ? new Date(x.updatedAt).toLocaleDateString() : ""}
                   </p>
                 </div>
@@ -102,10 +102,10 @@ function WorkflowList({ env }: { env: string }) {
                   <Badge text={w.critical ? "OTP" : tx ? "TX" : "BULK"} tint={w.critical ? "from-ember to-orange-600" : tx ? "from-sky-500 to-indigo-600" : "from-pine to-teal-500"} />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="truncate font-mono text-base font-bold">{w.key}</h2>
-                      {w.critical && <span className="rounded-full bg-ember/15 px-2.5 py-0.5 text-xs font-bold text-ember">Critical</span>}
+                      <h2 className="truncate font-mono text-base font-semibold">{w.key}</h2>
+                      {w.critical && <span className="rounded-full bg-ember/15 px-2.5 py-0.5 text-xs font-semibold text-ember">Critical</span>}
                     </div>
-                    <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-pine">
+                    <p className="mt-0.5 text-xs font-semibold uppercase tracking-wider text-pine">
                       {w.category} · {tx ? "Transactional" : "Bulk"}
                     </p>
                   </div>

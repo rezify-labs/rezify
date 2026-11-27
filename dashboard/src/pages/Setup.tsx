@@ -5,7 +5,8 @@ import { t, type Key } from "../i18n";
 import { useWorkspace } from "../workspace";
 import { Send, Settings, UploadCloud } from "lucide-react";
 import { PageHeader } from "../ui/PageHeader";
-import { Badge, btn, GlassCard, input, Pill } from "../ui/Card";
+import { LogoTile, ProviderLogo } from "../ui/ProviderLogo";
+import { btn, GlassCard, input, Pill } from "../ui/Card";
 import { Modal } from "../ui/Modal";
 import { CardSkeleton } from "../ui/Skeleton";
 import { toast } from "../ui/toast";
@@ -57,15 +58,16 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
     },
   });
   return (
-    <GlassCard glow={provider.tint} active={!!credential} mark={provider.badge}>
+    <GlassCard glow={provider.tint} active={!!credential}>
+      <ProviderLogo id={provider.id} mono className="pointer-events-none absolute -bottom-4 -right-4 -z-10 h-28 w-28 text-ink opacity-[0.04]" />
       <div className="flex items-start gap-4">
-        <Badge text={provider.badge} tint={provider.tint} />
+        <LogoTile id={provider.id} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold tracking-tight">{provider.name}</h2>
+            <h2 className="text-base font-semibold tracking-tight">{provider.name}</h2>
             <Pill on={!!credential}>{credential ? t("setup.connected") : t("setup.notConnected")}</Pill>
           </div>
-          <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-pine">{provider.platform}</p>
+          <p className="mt-0.5 text-xs font-semibold uppercase tracking-wider text-pine">{provider.platform}</p>
         </div>
       </div>
       {credential ? (
@@ -96,7 +98,7 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
         onClose={() => setOpen(null)}
         title={provider.name}
         description={open === "test" ? t("setup.test") : credential ? t("setup.replace") : t("setup.upload")}
-        icon={<Badge text={provider.badge} tint={provider.tint} small />}
+        icon={<LogoTile id={provider.id} />}
       >
         {open === "upload" && <p className="mt-4 text-sm text-ink/90">{t(provider.hint)}</p>}
         {open === "upload" && <Upload env={env} provider={provider} done={() => setOpen(null)} />}

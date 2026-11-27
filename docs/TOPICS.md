@@ -286,6 +286,7 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Headers:**
   - **Look and feedback:** one glass theme from shared components (`dashboard/src/ui/`): cards, dialogs for every form, skeletons while loading, toasts for action results, and an animated error page for any failure a screen does not handle (reads that fail with anything but 401/403/404 land there; a failed change raises a toast).
   - **Templates screen (2.3c 🚧):** template cards and workflow cards (tabs); the editor at `/templates/{key}` has languages, data, sample values, a live server-rendered preview and the version list. Workflows are edited in a dialog (category, lane, template, critical, frequency cap).
+  - **Provider logos:** from `simple-icons` (CC0), shown only to name the service a setup card connects; Web Push uses a generic globe.
   - **CSP:** `default-src 'self'`, scripts and connections from this origin only, styles from this origin plus inline (Radix injects a `<style>` for scroll locking), `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`.
   - **Others:** `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin`.
   - **Caching:** hashed assets cached for a year, `index.html` never.
