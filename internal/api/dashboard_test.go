@@ -262,6 +262,7 @@ func TestDashboardRBAC(t *testing.T) {
 		{http.MethodPost, "/v1/dashboard/sessions/" + uuid.NewString() + ":revoke", "{}", []string{"viewer", "editor", "other app admin", "app admin", "owner"}},
 		{http.MethodPut, strings.TrimPrefix(roleURL, f.url), `{"role":"ROLE_VIEWER"}`, []string{"app admin", "owner"}},
 		{http.MethodDelete, strings.TrimPrefix(roleURL, f.url), "", []string{"app admin", "owner"}},
+		{http.MethodGet, "/v1/dashboard/apps/" + app.String() + "/members", "", []string{"app admin", "owner"}},
 		{http.MethodGet, "/v1/dashboard/members", "", []string{"owner"}},
 		{http.MethodPost, "/v1/dashboard/members", `{"email":"new-` + uuid.NewString() + `@example.com","password":"` + testPassword + `"}`, []string{"owner"}},
 		{http.MethodPost, "/v1/dashboard/members/" + uuid.NewString() + ":disable", "{}", []string{"owner"}},
@@ -279,6 +280,62 @@ func TestDashboardRBAC(t *testing.T) {
 				t.Errorf("%s %s as %s: %d %s (allowed: %v)", c.method, c.path, w.name, r.status, r.body, allowed)
 			}
 		}
+	}
+}
+
+func TestDashboardListAppMembers(t *testing.T) {
+	f := setup(t)
+	app, otherApp := f.appOf(t, f.dev), f.appOf(t, setup(t).dev)
+	_, adminEmail := f.newMember(t, false, map[uuid.UUID]string{app: "admin"})
+	ids := map[string]string{}
+	for _, role := range []string{"editor", "viewer", "viewer"} {
+		id, _ := f.newMember(t, false, map[uuid.UUID]string{app: role, otherApp: "admin"})
+		ids[id.String()] = role
+	}
+	f.newMember(t, false, map[uuid.UUID]string{otherApp: "viewer"}) // not on app
+	s := f.mustLogin(t, adminEmail)
+	type page struct {
+		Members []struct {
+			MemberId, Email, Role string
+		}
+		NextAfterId string
+	}
+	seen := map[string]string{}
+	after := ""
+	for pages := 0; ; pages++ {
+		r := dcall(t, http.MethodGet, f.url+"/v1/dashboard/apps/"+app.String()+"/members?pageSize=2&afterId="+after, s, "")
+		if r.status != http.StatusOK {
+			t.Fatalf("list: %d %s", r.status, r.body)
+		}
+		var p page
+		_ = json.Unmarshal([]byte(r.body), &p)
+		for _, m := range p.Members {
+			seen[m.MemberId] = m.Role
+		}
+		if p.NextAfterId == "" || pages > 5 {
+			break
+		}
+		after = p.NextAfterId
+	}
+	if len(seen) != 4 { // three plus the admin
+		t.Fatalf("want 4 members, got %v", seen)
+	}
+	want := map[string]string{"editor": "ROLE_EDITOR", "viewer": "ROLE_VIEWER"}
+	for id, role := range ids {
+		if seen[id] != want[role] {
+			t.Errorf("member %s: role %q, want %q", id, seen[id], want[role])
+		}
+	}
+	// An admin of the other app only: same answer as an app that does not exist.
+	_, otherEmail := f.newMember(t, false, map[uuid.UUID]string{otherApp: "admin"})
+	o := f.mustLogin(t, otherEmail)
+	a := dcall(t, http.MethodGet, f.url+"/v1/dashboard/apps/"+app.String()+"/members", o, "")
+	b := dcall(t, http.MethodGet, f.url+"/v1/dashboard/apps/"+uuid.NewString()+"/members", o, "")
+	if a.status != http.StatusForbidden || a.status != b.status || a.body != b.body {
+		t.Errorf("other admin: %d %s vs missing app: %d %s", a.status, a.body, b.status, b.body)
+	}
+	if r := dcall(t, http.MethodGet, f.url+"/v1/dashboard/apps/"+app.String()+"/members?pageSize=501", s, ""); r.status != http.StatusBadRequest {
+		t.Errorf("page size 501: %d", r.status)
 	}
 }
 
@@ -354,6 +411,9 @@ func TestDashboardRequireTOTP(t *testing.T) {
 			t.Fatalf("set require_totp: %d %s", r.status, r.body)
 		}
 	}
+	if r := dcall(t, http.MethodGet, f.url+"/v1/dashboard/me", o, ""); strings.Contains(r.body, `"totpEnrollmentRequired":true`) {
+		t.Errorf("enrolment required before the install asks for it: %s", r.body)
+	}
 	set(true)
 	t.Cleanup(func() {
 		_ = f.st.Admin(context.Background(), func(q *db.Queries) error { return q.SetRequireTOTP(context.Background(), false) })
@@ -365,10 +425,8 @@ func TestDashboardRequireTOTP(t *testing.T) {
 	if r := dcall(t, http.MethodGet, f.url+"/v1/dashboard/sessions", s, ""); r.status != http.StatusForbidden {
 		t.Errorf("a member without TOTP used the dashboard: %d", r.status)
 	}
-	for _, p := range []string{"/v1/dashboard/me"} {
-		if r := dcall(t, http.MethodGet, f.url+p, s, ""); r.status != http.StatusOK {
-			t.Errorf("%s refused during enrolment: %d", p, r.status)
-		}
+	if r := dcall(t, http.MethodGet, f.url+"/v1/dashboard/me", s, ""); r.status != http.StatusOK || !strings.Contains(r.body, `"totpEnrollmentRequired":true`) || !strings.Contains(r.body, `"requireTotp":true`) {
+		t.Errorf("me during enrolment: %d %s", r.status, r.body)
 	}
 	if r := dcall(t, http.MethodPost, f.url+"/v1/dashboard/totp:enroll", s, "{}"); r.status != http.StatusOK {
 		t.Errorf("enrolment refused: %d %s", r.status, r.body)

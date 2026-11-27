@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { listApps, type App, type Environment } from "./api";
+import { getMe, listApps, type App, type Environment } from "./api";
 
 // The app and environment every screen works in. The choice is remembered per browser
 // (a convenience only: the server checks every call against the member's role).
@@ -55,4 +55,18 @@ export function useWorkspace(): Workspace {
   const w = useContext(Ctx);
   if (!w) throw new Error("useWorkspace outside WorkspaceProvider");
   return w;
+}
+
+const rank = { viewer: 1, editor: 2, admin: 3, owner: 4 } as const;
+export type Level = keyof typeof rank;
+
+// useCan reports whether the signed-in member holds at least a role on the current app.
+// It only hides controls: the server checks every call.
+export function useCan(level: Level): boolean {
+  const { app } = useWorkspace();
+  const me = useQuery({ queryKey: ["me"], queryFn: getMe });
+  if (!me.data || !app) return false;
+  if (me.data.owner) return true;
+  const r = me.data.roles?.find((x) => x.appId === app.id)?.role.replace("ROLE_", "").toLowerCase() as Level | undefined;
+  return !!r && rank[r] >= rank[level];
 }

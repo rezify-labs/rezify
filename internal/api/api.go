@@ -118,6 +118,7 @@ type Options struct {
 	DashboardPerIP          ratelimit.Limit // dashboard calls per address
 	DashboardLoginFailures  ratelimit.Limit // failed sign-ins and TOTP codes per address
 	DashboardMemberFailures ratelimit.Limit // failed sign-ins and TOTP codes per account
+	DashboardTestSends      ratelimit.Limit // provider test sends per environment
 	// MemberKeys seals members' TOTP secrets. nil refuses TOTP enrolment, and a member
 	// who has TOTP cannot sign in.
 	MemberKeys *secrets.KeyRing
@@ -180,7 +181,7 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	rezifyv1connect.RegisterWorkspaceServiceHandler(dashServer, dash)
 	rezifyv1connect.RegisterKeyServiceHandler(dashServer, &keyAPI{st: st, log: log})
 	rezifyv1connect.RegisterOverviewServiceHandler(dashServer, &overviewAPI{st: st, log: log})
-	rezifyv1connect.RegisterCredentialServiceHandler(dashServer, &credentialAPI{st: st, keys: o.CredentialKeys, test: o.TestSend, log: log})
+	rezifyv1connect.RegisterCredentialServiceHandler(dashServer, &credentialAPI{st: st, keys: o.CredentialKeys, test: o.TestSend, lim: lim, log: log})
 	// The same handlers serve members; the dashboard interceptor decides who may call.
 	rezifyv1connect.RegisterSubscriberServiceHandler(dashServer, subs)
 	rezifyv1connect.RegisterNotificationServiceHandler(dashServer, notifs)

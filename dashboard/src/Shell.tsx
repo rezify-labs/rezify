@@ -70,7 +70,7 @@ function Frame({ me }: { me: Me }) {
           ))}
         </nav>
         <div className="relative m-3 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
-          <div className="flex items-center gap-3">
+          <NavLink to="/account" className="flex items-center gap-3 rounded-lg hover:bg-white/[0.04]" aria-label={t("account.title")}>
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-pine text-sm font-semibold text-white ring-1 ring-white/20">
               {me.email.slice(0, 1).toUpperCase()}
             </span>
@@ -78,7 +78,7 @@ function Frame({ me }: { me: Me }) {
               <div className="truncate text-[13px] font-semibold text-white">{me.email}</div>
               <div className="text-xs text-mist/60">{me.owner ? t("shell.owner") : t("shell.member")}</div>
             </div>
-          </div>
+          </NavLink>
           <button onClick={signOut} className="mt-3 flex w-full items-center gap-2 border-t border-white/[0.08] pt-3 text-[13px] font-semibold text-mist/70 hover:text-white">
             <LogOut className="h-4 w-4" /> {t("shell.signOut")}
           </button>

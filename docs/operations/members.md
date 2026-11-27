@@ -34,6 +34,7 @@ A member enrols with `EnrollTotp` (it returns an `otpauth://` URI to open in an 
 
 - TOTP secrets are sealed with the master keys: enrolment needs `REZIFY_MASTER_KEYS`, and `rezify keys rotate` re-wraps them.
 - An owner can require TOTP for everyone (`SetRequireTotp`). Members without it can then only enrol, read their profile and sign out.
+- In the dashboard: the member card in the sidebar opens **Account**, which shows the QR code and the key, and asks for the first code. While the install requires TOTP and a member has none, that page is all the dashboard shows them.
 - Enrolment trusts the first session to enrol: while a member has no TOTP, anyone holding their password can enrol their own authenticator. Turn the requirement on soon after creating members, and use `reset-totp` if a member finds a factor they did not enrol.
 
 ## Recovery
@@ -53,6 +54,18 @@ Every sign-in attempt and TOTP confirmation takes a token per address (`REZIFY_R
 The account limit means anyone who knows a member's email can slow that member's sign-ins by failing them on purpose. It does not let them in. If that happens, raise the account limit for a while, or block the addresses at your proxy.
 
 Each sign-in hashes the password with Argon2id (64 MiB). Each Rezify process runs at most 4 hashes at a time; more sign-ins wait.
+
+## Members screen
+
+**Members** in the dashboard is for the current app's admins and owners:
+
+- **This app:** everyone with a role on the app, their role (change it in place) and remove. Nobody changes or removes their own role there.
+- Owners also **add** an existing member to the app, and on **Everyone** create members, disable them, and require TOTP for the whole install.
+- Admins cannot add members: they only see the app's own members, so the screen does not reveal who else has an account. An owner adds them.
+
+## Test sends
+
+Each environment gets 10 test sends, then 12 a minute (`REZIFY_RATE_LIMIT_DASHBOARD_TEST_SENDS`, default `0.2,10`), shared by every member: each one calls the provider.
 
 ## Disabling a member
 
