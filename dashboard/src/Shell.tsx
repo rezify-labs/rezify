@@ -41,6 +41,8 @@ function Frame({ me }: { me: Me }) {
   return (
     <div className="flex h-screen overflow-hidden">
       <aside className="relative flex w-64 shrink-0 flex-col overflow-hidden bg-ink text-mist">
+        {/* a faint woven texture, like linen */}
+        <div aria-hidden="true" className="fabric pointer-events-none absolute inset-0" />
         <div className="relative flex items-center gap-2.5 px-5 py-5">
           <img src="/favicon.svg" alt="" className="h-7 w-7" />
           <span className="text-lg font-semibold tracking-tight text-white">{t("app.name")}</span>

@@ -40,3 +40,11 @@ body {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* Linen weave: fine threads both ways plus a soft diagonal, barely visible on dark. */
+.fabric {
+  background-image:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.025) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.025) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(45deg, rgb(0 0 0 / 0.05) 0 1px, transparent 1px 6px);
+}
