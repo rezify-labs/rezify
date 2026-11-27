@@ -60,6 +60,16 @@ type Delivery struct {
 	Ts                time.Time
 }
 
+type DeliveryStat struct {
+	EnvID      uuid.UUID
+	Bucket     time.Time
+	Provider   string
+	Status     string
+	ErrorClass string
+	Shard      int16
+	N          int64
+}
+
 type Device struct {
 	ID             uuid.UUID
 	EnvID          uuid.UUID

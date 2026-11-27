@@ -643,3 +643,75 @@ func (n *notifications) ListPendingApprovals(ctx context.Context, req *rezifyv1.
 	}
 	return out, nil
 }
+
+func (n *notifications) ListNotifications(ctx context.Context, req *rezifyv1.ListNotificationsRequest) (*rezifyv1.ListNotificationsResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	size, err := pageSize(req.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
+	p := db.ListNotificationsPageParams{EnvID: env, N: size + 1}
+	if tok := req.GetPageToken(); tok != "" {
+		at, id, err := parseLogCursor(tok)
+		if err != nil {
+			return nil, err
+		}
+		p.BeforeAt, p.BeforeID = &at, id
+	}
+	var rows []db.ListNotificationsPageRow
+	if err := n.st.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListNotificationsPage(ctx, p)
+		return err
+	}); err != nil {
+		return nil, (&subscribers{st: n.st, log: n.log}).dbError("list notifications", err)
+	}
+	out := &rezifyv1.ListNotificationsResponse{}
+	if len(rows) > int(size) {
+		rows = rows[:size]
+		last := rows[size-1]
+		out.NextPageToken = logCursor(last.CreatedAt, last.ID)
+	}
+	for _, r := range rows {
+		lane := rezifyv1.Lane_LANE_BULK
+		if r.Lane == "transactional" {
+			lane = rezifyv1.Lane_LANE_TRANSACTIONAL
+		}
+		out.Notifications = append(out.Notifications, &rezifyv1.NotificationSummary{
+			Id: r.ID.String(), Status: statusValues[r.Status], Lane: lane, CreatedAt: timestamppb.New(r.CreatedAt),
+			Title: r.Title, AudienceAll: r.AudienceAll, AudienceCount: r.AudienceCount,
+		})
+	}
+	return out, nil
+}
+
+// estimateCap bounds the count of an audience of everyone, so an estimate stays cheap.
+const estimateCap = 1_000_000
+
+func (n *notifications) EstimateAudience(ctx context.Context, req *rezifyv1.EstimateAudienceRequest) (*rezifyv1.EstimateAudienceResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	aud, err := audience(req.GetAudience())
+	if err != nil {
+		return nil, err
+	}
+	out := &rezifyv1.EstimateAudienceResponse{}
+	if err := n.st.InEnv(ctx, env, func(q *db.Queries) error {
+		if aud.All {
+			c, err := q.CountSubscribersUpTo(ctx, db.CountSubscribersUpToParams{EnvID: env, Cap: estimateCap + 1})
+			out.Subscribers, out.More = min(c, estimateCap), c > estimateCap
+			return err
+		}
+		r, err := q.EstimateListAudience(ctx, db.EstimateListAudienceParams{EnvID: env, ExternalIds: aud.Subscribers})
+		out.Subscribers, out.Devices = r.Subscribers, r.Devices
+		return err
+	}); err != nil {
+		return nil, (&subscribers{st: n.st, log: n.log}).dbError("estimate audience", err)
+	}
+	return out, nil
+}

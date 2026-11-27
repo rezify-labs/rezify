@@ -43,7 +43,7 @@ const (
 var dashboardPrefixes = []string{
 	"/v1/dashboard/", "/" + rezifyv1connect.DashboardAuthServiceName + "/", "/" + rezifyv1connect.MemberServiceName + "/",
 	"/" + rezifyv1connect.WorkspaceServiceName + "/", "/" + rezifyv1connect.CredentialServiceName + "/",
-	"/" + rezifyv1connect.KeyServiceName + "/",
+	"/" + rezifyv1connect.KeyServiceName + "/", "/" + rezifyv1connect.OverviewServiceName + "/",
 }
 
 // permission is who may call a dashboard procedure.
@@ -103,6 +103,9 @@ var procedurePermissions = map[string]permission{
 	rezifyv1connect.SubscriberServiceDeactivateDeviceProcedure:       permEnvEditor,
 	rezifyv1connect.SubscriberServiceSetPreferencesProcedure:         permEnvEditor,
 	rezifyv1connect.NotificationServiceGetNotificationProcedure:      permEnvViewer,
+	rezifyv1connect.OverviewServiceGetOverviewProcedure:              permEnvViewer,
+	rezifyv1connect.NotificationServiceListNotificationsProcedure:    permEnvViewer,
+	rezifyv1connect.NotificationServiceEstimateAudienceProcedure:     permEnvEditor,
 	rezifyv1connect.NotificationServiceSendNotificationProcedure:     permEnvEditor,
 	rezifyv1connect.NotificationServiceListPendingApprovalsProcedure: permEnvViewer,
 	rezifyv1connect.NotificationServiceApproveNotificationProcedure:  permEnvEditor,

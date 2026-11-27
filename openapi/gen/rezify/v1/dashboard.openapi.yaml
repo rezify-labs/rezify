@@ -260,6 +260,46 @@ components:
       type: object
       title: DeleteCredentialResponse
       additionalProperties: false
+    rezify.v1.DeliveryPoint:
+      type: object
+      properties:
+        at:
+          title: at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        sent:
+          type: string
+          title: sent
+          format: int64
+        invalid:
+          type: string
+          title: invalid
+          format: int64
+        failed:
+          type: string
+          title: failed
+          format: int64
+      title: DeliveryPoint
+      additionalProperties: false
+    rezify.v1.DeliveryProblem:
+      type: object
+      properties:
+        provider:
+          type: string
+          title: provider
+        status:
+          type: string
+          title: status
+          description: invalid or failed.
+        errorClass:
+          type: string
+          title: error_class
+          description: Why it failed, such as credential or retry_exhausted; empty for invalid tokens.
+        count:
+          type: string
+          title: count
+          format: int64
+      title: DeliveryProblem
+      additionalProperties: false
     rezify.v1.DisableMemberRequest:
       type: object
       properties:
@@ -326,6 +366,61 @@ components:
             $ref: '#/components/schemas/rezify.v1.AppRole'
           title: roles
       title: GetMeResponse
+      additionalProperties: false
+    rezify.v1.GetOverviewRequest:
+      type: object
+      properties:
+        environmentId:
+          type: string
+          title: environment_id
+        range:
+          type: string
+          title: range
+          description: '"24h" (hourly points, the default) or "7d" (daily points).'
+      title: GetOverviewRequest
+      additionalProperties: false
+    rezify.v1.GetOverviewResponse:
+      type: object
+      properties:
+        readiness:
+          title: readiness
+          $ref: '#/components/schemas/rezify.v1.Readiness'
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.DeliveryPoint'
+          title: series
+        problems:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.DeliveryProblem'
+          title: problems
+        health:
+          title: health
+          $ref: '#/components/schemas/rezify.v1.Health'
+      title: GetOverviewResponse
+      additionalProperties: false
+    rezify.v1.Health:
+      type: object
+      properties:
+        pendingApprovals:
+          type: string
+          title: pending_approvals
+          format: int64
+        notifications24h:
+          type: string
+          title: notifications_24h
+          format: int64
+          description: Among the newest 100,000 notifications of the last 24 hours.
+        failedNotifications24h:
+          type: string
+          title: failed_notifications_24h
+          format: int64
+        failingWebhooks:
+          type: string
+          title: failing_webhooks
+          format: int64
+      title: Health
       additionalProperties: false
     rezify.v1.ListAppsRequest:
       type: object
@@ -483,6 +578,40 @@ components:
           title: last_login_at
           $ref: '#/components/schemas/google.protobuf.Timestamp'
       title: Member
+      additionalProperties: false
+    rezify.v1.Readiness:
+      type: object
+      properties:
+        credentials:
+          type: string
+          title: credentials
+          format: int64
+        subscribers:
+          type: string
+          title: subscribers
+          format: int64
+          description: Counted to at most 1,000,000.
+        devices:
+          type: string
+          title: devices
+          format: int64
+        templateVersions:
+          type: string
+          title: template_versions
+          format: int64
+        workflows:
+          type: string
+          title: workflows
+          format: int64
+        keys:
+          type: string
+          title: keys
+          format: int64
+        webhooks:
+          type: string
+          title: webhooks
+          format: int64
+      title: Readiness
       additionalProperties: false
     rezify.v1.RemoveRoleRequest:
       type: object
@@ -1044,6 +1173,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.RevokeKeyResponse'
+  /v1/dashboard/environments/{environmentId}/overview:
+    get:
+      tags:
+        - rezify.v1.OverviewService
+      summary: GetOverview
+      operationId: rezify.v1.OverviewService.GetOverview
+      parameters:
+        - name: environmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            title: environment_id
+        - name: range
+          in: query
+          description: '"24h" (hourly points, the default) or "7d" (daily points).'
+          schema:
+            type: string
+            title: range
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.GetOverviewResponse'
   /v1/dashboard/login:
     post:
       tags:
@@ -1342,6 +1503,10 @@ tags:
     description: |-
       MemberService manages members and their roles. Owners manage everyone; an app's
        admins manage roles on that app only.
+  - name: rezify.v1.OverviewService
+    description: |-
+      OverviewService is the dashboard's home: is an environment ready to send, how its
+       deliveries are going, and what needs attention.
   - name: rezify.v1.WorkspaceService
     description: |-
       WorkspaceService lists the apps a member can see, for the dashboard's switcher, and

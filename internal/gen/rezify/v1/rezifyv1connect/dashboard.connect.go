@@ -16,6 +16,8 @@ const (
 	DashboardAuthServiceName = "rezify.v1.DashboardAuthService"
 	// MemberServiceName is the fully-qualified name of the MemberService service.
 	MemberServiceName = "rezify.v1.MemberService"
+	// OverviewServiceName is the fully-qualified name of the OverviewService service.
+	OverviewServiceName = "rezify.v1.OverviewService"
 	// WorkspaceServiceName is the fully-qualified name of the WorkspaceService service.
 	WorkspaceServiceName = "rezify.v1.WorkspaceService"
 	// CredentialServiceName is the fully-qualified name of the CredentialService service.
@@ -65,6 +67,9 @@ const (
 	// MemberServiceSetRequireTotpProcedure is the procedure name of the MemberService's SetRequireTotp
 	// RPC.
 	MemberServiceSetRequireTotpProcedure = "/rezify.v1.MemberService/SetRequireTotp"
+	// OverviewServiceGetOverviewProcedure is the procedure name of the OverviewService's GetOverview
+	// RPC.
+	OverviewServiceGetOverviewProcedure = "/rezify.v1.OverviewService/GetOverview"
 	// WorkspaceServiceListAppsProcedure is the procedure name of the WorkspaceService's ListApps RPC.
 	WorkspaceServiceListAppsProcedure = "/rezify.v1.WorkspaceService/ListApps"
 	// WorkspaceServiceCreateAppProcedure is the procedure name of the WorkspaceService's CreateApp RPC.
@@ -622,6 +627,74 @@ func (h memberServiceHandler) setRequireTotp(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.SetRequireTotp(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	overviewServiceGetOverviewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_dashboard_proto.Services().ByName("OverviewService").Methods().ByName("GetOverview"),
+			Procedure:  OverviewServiceGetOverviewProcedure,
+		}
+	})
+)
+
+// OverviewServiceClient is a client for the rezify.v1.OverviewService service.
+type OverviewServiceClient interface {
+	GetOverview(context.Context, *v1.GetOverviewRequest) (*v1.GetOverviewResponse, error)
+}
+
+// NewOverviewServiceClient constructs a client for the rezify.v1.OverviewService service. Multiple
+// service clients may share a single connect.Client.
+func NewOverviewServiceClient(client *connect.Client) OverviewServiceClient {
+	return &overviewServiceClient{client: client}
+}
+
+// OverviewServiceHandler is an implementation of the rezify.v1.OverviewService service.
+type OverviewServiceHandler interface {
+	GetOverview(context.Context, *v1.GetOverviewRequest) (*v1.GetOverviewResponse, error)
+}
+
+// RegisterOverviewServiceHandler registers svc as the rezify.v1.OverviewService implementation on
+// server.
+func RegisterOverviewServiceHandler(server *connect.Server, svc OverviewServiceHandler) {
+	adapter := overviewServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: overviewServiceGetOverviewSpec(), Handler: adapter.getOverview},
+	)
+}
+
+// UnimplementedOverviewServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedOverviewServiceHandler struct{}
+
+func (UnimplementedOverviewServiceHandler) GetOverview(context.Context, *v1.GetOverviewRequest) (*v1.GetOverviewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.OverviewService.GetOverview is not implemented")
+}
+
+type overviewServiceClient struct {
+	client *connect.Client
+}
+
+func (c *overviewServiceClient) GetOverview(ctx context.Context, req *v1.GetOverviewRequest) (*v1.GetOverviewResponse, error) {
+	var res v1.GetOverviewResponse
+	if err := c.client.CallUnary(ctx, overviewServiceGetOverviewSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type overviewServiceHandler struct{ svc OverviewServiceHandler }
+
+func (h overviewServiceHandler) getOverview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetOverviewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetOverview(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -1166,6 +1166,330 @@ func (x *RejectNotificationResponse) GetNotification() *Notification {
 	return nil
 }
 
+type ListNotificationsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	// 1 to 100; 0 means 50.
+	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// From a previous response's next_page_token.
+	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListNotificationsRequest) Reset() {
+	*x = ListNotificationsRequest{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListNotificationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListNotificationsRequest) ProtoMessage() {}
+
+func (x *ListNotificationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListNotificationsRequest.ProtoReflect.Descriptor instead.
+func (*ListNotificationsRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ListNotificationsRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *ListNotificationsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListNotificationsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type NotificationSummary struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Status    NotificationStatus     `protobuf:"varint,2,opt,name=status,proto3,enum=rezify.v1.NotificationStatus" json:"status,omitempty"`
+	Lane      Lane                   `protobuf:"varint,3,opt,name=lane,proto3,enum=rezify.v1.Lane" json:"lane,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// The default title as sent (template source for a send that reads the subscriber).
+	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	// Every subscriber, or this many listed external ids.
+	AudienceAll   bool  `protobuf:"varint,6,opt,name=audience_all,json=audienceAll,proto3" json:"audience_all,omitempty"`
+	AudienceCount int32 `protobuf:"varint,7,opt,name=audience_count,json=audienceCount,proto3" json:"audience_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NotificationSummary) Reset() {
+	*x = NotificationSummary{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NotificationSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NotificationSummary) ProtoMessage() {}
+
+func (x *NotificationSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NotificationSummary.ProtoReflect.Descriptor instead.
+func (*NotificationSummary) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *NotificationSummary) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *NotificationSummary) GetStatus() NotificationStatus {
+	if x != nil {
+		return x.Status
+	}
+	return NotificationStatus_NOTIFICATION_STATUS_UNSPECIFIED
+}
+
+func (x *NotificationSummary) GetLane() Lane {
+	if x != nil {
+		return x.Lane
+	}
+	return Lane_LANE_UNSPECIFIED
+}
+
+func (x *NotificationSummary) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *NotificationSummary) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *NotificationSummary) GetAudienceAll() bool {
+	if x != nil {
+		return x.AudienceAll
+	}
+	return false
+}
+
+func (x *NotificationSummary) GetAudienceCount() int32 {
+	if x != nil {
+		return x.AudienceCount
+	}
+	return 0
+}
+
+type ListNotificationsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Notifications []*NotificationSummary `protobuf:"bytes,1,rep,name=notifications,proto3" json:"notifications,omitempty"`
+	// Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListNotificationsResponse) Reset() {
+	*x = ListNotificationsResponse{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListNotificationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListNotificationsResponse) ProtoMessage() {}
+
+func (x *ListNotificationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListNotificationsResponse.ProtoReflect.Descriptor instead.
+func (*ListNotificationsResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListNotificationsResponse) GetNotifications() []*NotificationSummary {
+	if x != nil {
+		return x.Notifications
+	}
+	return nil
+}
+
+func (x *ListNotificationsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type EstimateAudienceRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Audience      *Audience              `protobuf:"bytes,2,opt,name=audience,proto3" json:"audience,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EstimateAudienceRequest) Reset() {
+	*x = EstimateAudienceRequest{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EstimateAudienceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EstimateAudienceRequest) ProtoMessage() {}
+
+func (x *EstimateAudienceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EstimateAudienceRequest.ProtoReflect.Descriptor instead.
+func (*EstimateAudienceRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *EstimateAudienceRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *EstimateAudienceRequest) GetAudience() *Audience {
+	if x != nil {
+		return x.Audience
+	}
+	return nil
+}
+
+type EstimateAudienceResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Subscribers the audience names that exist.
+	Subscribers int64 `protobuf:"varint,1,opt,name=subscribers,proto3" json:"subscribers,omitempty"`
+	// Their active devices. Not counted for an audience of all subscribers.
+	Devices int64 `protobuf:"varint,2,opt,name=devices,proto3" json:"devices,omitempty"`
+	// True when there are more subscribers than counted (at most 1,000,000 are counted).
+	More          bool `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EstimateAudienceResponse) Reset() {
+	*x = EstimateAudienceResponse{}
+	mi := &file_rezify_v1_notifications_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EstimateAudienceResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EstimateAudienceResponse) ProtoMessage() {}
+
+func (x *EstimateAudienceResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_notifications_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EstimateAudienceResponse.ProtoReflect.Descriptor instead.
+func (*EstimateAudienceResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_notifications_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *EstimateAudienceResponse) GetSubscribers() int64 {
+	if x != nil {
+		return x.Subscribers
+	}
+	return 0
+}
+
+func (x *EstimateAudienceResponse) GetDevices() int64 {
+	if x != nil {
+		return x.Devices
+	}
+	return 0
+}
+
+func (x *EstimateAudienceResponse) GetMore() bool {
+	if x != nil {
+		return x.More
+	}
+	return false
+}
+
 var File_rezify_v1_notifications_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_notifications_proto_rawDesc = "" +
@@ -1242,7 +1566,31 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"Y\n" +
 	"\x1aRejectNotificationResponse\x12;\n" +
-	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification*C\n" +
+	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification\"}\n" +
+	"\x18ListNotificationsRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"\x9c\x02\n" +
+	"\x13NotificationSummary\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x125\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x1d.rezify.v1.NotificationStatusR\x06status\x12#\n" +
+	"\x04lane\x18\x03 \x01(\x0e2\x0f.rezify.v1.LaneR\x04lane\x129\n" +
+	"\n" +
+	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x14\n" +
+	"\x05title\x18\x05 \x01(\tR\x05title\x12!\n" +
+	"\faudience_all\x18\x06 \x01(\bR\vaudienceAll\x12%\n" +
+	"\x0eaudience_count\x18\a \x01(\x05R\raudienceCount\"\x89\x01\n" +
+	"\x19ListNotificationsResponse\x12D\n" +
+	"\rnotifications\x18\x01 \x03(\v2\x1e.rezify.v1.NotificationSummaryR\rnotifications\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"q\n" +
+	"\x17EstimateAudienceRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12/\n" +
+	"\baudience\x18\x02 \x01(\v2\x13.rezify.v1.AudienceR\baudience\"j\n" +
+	"\x18EstimateAudienceResponse\x12 \n" +
+	"\vsubscribers\x18\x01 \x01(\x03R\vsubscribers\x12\x18\n" +
+	"\adevices\x18\x02 \x01(\x03R\adevices\x12\x12\n" +
+	"\x04more\x18\x03 \x01(\bR\x04more*C\n" +
 	"\x04Lane\x12\x14\n" +
 	"\x10LANE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12LANE_TRANSACTIONAL\x10\x01\x12\r\n" +
@@ -1256,10 +1604,12 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\x1dNOTIFICATION_STATUS_CANCELLED\x10\x05\x12(\n" +
 	"$NOTIFICATION_STATUS_PENDING_APPROVAL\x10\x06\x12 \n" +
 	"\x1cNOTIFICATION_STATUS_REJECTED\x10\a\x12\x1f\n" +
-	"\x1bNOTIFICATION_STATUS_EXPIRED\x10\b2\xd6\x06\n" +
+	"\x1bNOTIFICATION_STATUS_EXPIRED\x10\b2\x93\t\n" +
 	"\x13NotificationService\x12\x97\x01\n" +
 	"\x10SendNotification\x12\".rezify.v1.SendNotificationRequest\x1a#.rezify.v1.SendNotificationResponse\":\x82\xd3\xe4\x93\x024:\x01*\"//v1/environments/{environment_id}/notifications\x12\xb1\x01\n" +
-	"\x0fGetNotification\x12!.rezify.v1.GetNotificationRequest\x1a\".rezify.v1.GetNotificationResponse\"W\x82\xd3\xe4\x93\x02Qb\fnotification\x12A/v1/environments/{environment_id}/notifications/{notification_id}\x12\x9c\x01\n" +
+	"\x0fGetNotification\x12!.rezify.v1.GetNotificationRequest\x1a\".rezify.v1.GetNotificationResponse\"W\x82\xd3\xe4\x93\x02Qb\fnotification\x12A/v1/environments/{environment_id}/notifications/{notification_id}\x12\x97\x01\n" +
+	"\x11ListNotifications\x12#.rezify.v1.ListNotificationsRequest\x1a$.rezify.v1.ListNotificationsResponse\"7\x82\xd3\xe4\x93\x021\x12//v1/environments/{environment_id}/notifications\x12\xa0\x01\n" +
+	"\x10EstimateAudience\x12\".rezify.v1.EstimateAudienceRequest\x1a#.rezify.v1.EstimateAudienceResponse\"C\x82\xd3\xe4\x93\x02=:\x01*\"8/v1/environments/{environment_id}/notifications:estimate\x12\x9c\x01\n" +
 	"\x14ListPendingApprovals\x12&.rezify.v1.ListPendingApprovalsRequest\x1a'.rezify.v1.ListPendingApprovalsResponse\"3\x82\xd3\xe4\x93\x02-\x12+/v1/environments/{environment_id}/approvals\x12\xa9\x01\n" +
 	"\x13ApproveNotification\x12%.rezify.v1.ApproveNotificationRequest\x1a&.rezify.v1.ApproveNotificationResponse\"C\x82\xd3\xe4\x93\x02=:\x01*\"8/v1/environments/{environment_id}/approvals/{id}/approve\x12\xa5\x01\n" +
 	"\x12RejectNotification\x12$.rezify.v1.RejectNotificationRequest\x1a%.rezify.v1.RejectNotificationResponse\"B\x82\xd3\xe4\x93\x02<:\x01*\"7/v1/environments/{environment_id}/approvals/{id}/rejectB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
@@ -1277,7 +1627,7 @@ func file_rezify_v1_notifications_proto_rawDescGZIP() []byte {
 }
 
 var file_rezify_v1_notifications_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_rezify_v1_notifications_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_rezify_v1_notifications_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_rezify_v1_notifications_proto_goTypes = []any{
 	(Lane)(0),                            // 0: rezify.v1.Lane
 	(NotificationStatus)(0),              // 1: rezify.v1.NotificationStatus
@@ -1298,47 +1648,61 @@ var file_rezify_v1_notifications_proto_goTypes = []any{
 	(*ApproveNotificationResponse)(nil),  // 16: rezify.v1.ApproveNotificationResponse
 	(*RejectNotificationRequest)(nil),    // 17: rezify.v1.RejectNotificationRequest
 	(*RejectNotificationResponse)(nil),   // 18: rezify.v1.RejectNotificationResponse
-	nil,                                  // 19: rezify.v1.Content.DataEntry
-	nil,                                  // 20: rezify.v1.Content.LocalizedEntry
-	(*structpb.Struct)(nil),              // 21: google.protobuf.Struct
-	(*timestamppb.Timestamp)(nil),        // 22: google.protobuf.Timestamp
+	(*ListNotificationsRequest)(nil),     // 19: rezify.v1.ListNotificationsRequest
+	(*NotificationSummary)(nil),          // 20: rezify.v1.NotificationSummary
+	(*ListNotificationsResponse)(nil),    // 21: rezify.v1.ListNotificationsResponse
+	(*EstimateAudienceRequest)(nil),      // 22: rezify.v1.EstimateAudienceRequest
+	(*EstimateAudienceResponse)(nil),     // 23: rezify.v1.EstimateAudienceResponse
+	nil,                                  // 24: rezify.v1.Content.DataEntry
+	nil,                                  // 25: rezify.v1.Content.LocalizedEntry
+	(*structpb.Struct)(nil),              // 26: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),        // 27: google.protobuf.Timestamp
 }
 var file_rezify_v1_notifications_proto_depIdxs = []int32{
 	3,  // 0: rezify.v1.Audience.subscribers:type_name -> rezify.v1.SubscriberList
-	19, // 1: rezify.v1.Content.data:type_name -> rezify.v1.Content.DataEntry
-	20, // 2: rezify.v1.Content.localized:type_name -> rezify.v1.Content.LocalizedEntry
+	24, // 1: rezify.v1.Content.data:type_name -> rezify.v1.Content.DataEntry
+	25, // 2: rezify.v1.Content.localized:type_name -> rezify.v1.Content.LocalizedEntry
 	2,  // 3: rezify.v1.SendNotificationRequest.audience:type_name -> rezify.v1.Audience
 	4,  // 4: rezify.v1.SendNotificationRequest.content:type_name -> rezify.v1.Content
 	0,  // 5: rezify.v1.SendNotificationRequest.lane:type_name -> rezify.v1.Lane
-	21, // 6: rezify.v1.SendNotificationRequest.payload:type_name -> google.protobuf.Struct
+	26, // 6: rezify.v1.SendNotificationRequest.payload:type_name -> google.protobuf.Struct
 	10, // 7: rezify.v1.SendNotificationResponse.notification:type_name -> rezify.v1.Notification
 	10, // 8: rezify.v1.GetNotificationResponse.notification:type_name -> rezify.v1.Notification
 	1,  // 9: rezify.v1.Notification.status:type_name -> rezify.v1.NotificationStatus
 	0,  // 10: rezify.v1.Notification.lane:type_name -> rezify.v1.Lane
-	22, // 11: rezify.v1.Notification.created_at:type_name -> google.protobuf.Timestamp
+	27, // 11: rezify.v1.Notification.created_at:type_name -> google.protobuf.Timestamp
 	11, // 12: rezify.v1.Notification.deliveries:type_name -> rezify.v1.DeliveryCounts
 	10, // 13: rezify.v1.PendingApproval.notification:type_name -> rezify.v1.Notification
-	21, // 14: rezify.v1.PendingApproval.content:type_name -> google.protobuf.Struct
-	21, // 15: rezify.v1.PendingApproval.audience:type_name -> google.protobuf.Struct
+	26, // 14: rezify.v1.PendingApproval.content:type_name -> google.protobuf.Struct
+	26, // 15: rezify.v1.PendingApproval.audience:type_name -> google.protobuf.Struct
 	12, // 16: rezify.v1.ListPendingApprovalsResponse.approvals:type_name -> rezify.v1.PendingApproval
 	10, // 17: rezify.v1.ApproveNotificationResponse.notification:type_name -> rezify.v1.Notification
 	10, // 18: rezify.v1.RejectNotificationResponse.notification:type_name -> rezify.v1.Notification
-	5,  // 19: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
-	6,  // 20: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
-	8,  // 21: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
-	13, // 22: rezify.v1.NotificationService.ListPendingApprovals:input_type -> rezify.v1.ListPendingApprovalsRequest
-	15, // 23: rezify.v1.NotificationService.ApproveNotification:input_type -> rezify.v1.ApproveNotificationRequest
-	17, // 24: rezify.v1.NotificationService.RejectNotification:input_type -> rezify.v1.RejectNotificationRequest
-	7,  // 25: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
-	9,  // 26: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
-	14, // 27: rezify.v1.NotificationService.ListPendingApprovals:output_type -> rezify.v1.ListPendingApprovalsResponse
-	16, // 28: rezify.v1.NotificationService.ApproveNotification:output_type -> rezify.v1.ApproveNotificationResponse
-	18, // 29: rezify.v1.NotificationService.RejectNotification:output_type -> rezify.v1.RejectNotificationResponse
-	25, // [25:30] is the sub-list for method output_type
-	20, // [20:25] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	1,  // 19: rezify.v1.NotificationSummary.status:type_name -> rezify.v1.NotificationStatus
+	0,  // 20: rezify.v1.NotificationSummary.lane:type_name -> rezify.v1.Lane
+	27, // 21: rezify.v1.NotificationSummary.created_at:type_name -> google.protobuf.Timestamp
+	20, // 22: rezify.v1.ListNotificationsResponse.notifications:type_name -> rezify.v1.NotificationSummary
+	2,  // 23: rezify.v1.EstimateAudienceRequest.audience:type_name -> rezify.v1.Audience
+	5,  // 24: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
+	6,  // 25: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
+	8,  // 26: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
+	19, // 27: rezify.v1.NotificationService.ListNotifications:input_type -> rezify.v1.ListNotificationsRequest
+	22, // 28: rezify.v1.NotificationService.EstimateAudience:input_type -> rezify.v1.EstimateAudienceRequest
+	13, // 29: rezify.v1.NotificationService.ListPendingApprovals:input_type -> rezify.v1.ListPendingApprovalsRequest
+	15, // 30: rezify.v1.NotificationService.ApproveNotification:input_type -> rezify.v1.ApproveNotificationRequest
+	17, // 31: rezify.v1.NotificationService.RejectNotification:input_type -> rezify.v1.RejectNotificationRequest
+	7,  // 32: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
+	9,  // 33: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
+	21, // 34: rezify.v1.NotificationService.ListNotifications:output_type -> rezify.v1.ListNotificationsResponse
+	23, // 35: rezify.v1.NotificationService.EstimateAudience:output_type -> rezify.v1.EstimateAudienceResponse
+	14, // 36: rezify.v1.NotificationService.ListPendingApprovals:output_type -> rezify.v1.ListPendingApprovalsResponse
+	16, // 37: rezify.v1.NotificationService.ApproveNotification:output_type -> rezify.v1.ApproveNotificationResponse
+	18, // 38: rezify.v1.NotificationService.RejectNotification:output_type -> rezify.v1.RejectNotificationResponse
+	32, // [32:39] is the sub-list for method output_type
+	25, // [25:32] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_notifications_proto_init() }
@@ -1356,7 +1720,7 @@ func file_rezify_v1_notifications_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_notifications_proto_rawDesc), len(file_rezify_v1_notifications_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   19,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

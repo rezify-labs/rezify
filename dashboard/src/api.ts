@@ -143,3 +143,38 @@ export const listWorkflows = (env: string, pageToken?: string) =>
     (r): Page<Workflow> => ({ items: r.workflows ?? [], next: r.nextPageToken }),
   );
 export const saveWorkflow = (env: string, w: Workflow) => api("PUT", `${envBase(env)}/workflows/${encodeURIComponent(w.key)}`, { workflow: w });
+
+export type Subscriber = { id: string; externalId: string; locale?: string; timezone?: string; attributes?: Record<string, unknown>; createdAt?: string; updatedAt?: string };
+export type Device = { id: string; platform: string; provider: string; active: boolean; lastSeenAt?: string; appVersion?: string; manufacturer?: string };
+export type NotificationSummary = { id: string; status: string; lane: string; createdAt: string; title?: string; audienceAll?: boolean; audienceCount?: number };
+export type Deliveries = { sent?: string; invalid?: string; failed?: string; skipped?: string; held?: string };
+export type NotificationDetail = { id: string; status: string; lane: string; createdAt: string; deliveries?: Deliveries };
+export type Pending = { notification: NotificationDetail; requestedBy: string; content?: Content; audience?: { all?: boolean; subscribers?: string[] } };
+export type Audience = { all: true } | { subscribers: { externalIds: string[] } };
+
+export const listSubscribers = (env: string, prefix: string, pageToken?: string) =>
+  api<{ subscribers?: Subscriber[]; nextPageToken?: string }>("GET", `${envBase(env)}/subscribers${qs({ prefix, pageSize: 60, pageToken })}`).then(
+    (r): Page<Subscriber> => ({ items: r.subscribers ?? [], next: r.nextPageToken }),
+  );
+export const listDevices = (env: string, externalId: string) =>
+  api<{ devices?: Device[] }>("GET", `${envBase(env)}/subscribers/${encodeURIComponent(externalId)}/devices`).then((r) => r.devices ?? []);
+export const listNotifications = (env: string, pageToken?: string) =>
+  api<{ notifications?: NotificationSummary[]; nextPageToken?: string }>("GET", `${envBase(env)}/notifications${qs({ pageSize: 30, pageToken })}`).then(
+    (r): Page<NotificationSummary> => ({ items: r.notifications ?? [], next: r.nextPageToken }),
+  );
+export const getNotification = (env: string, id: string) => api<NotificationDetail>("GET", `${envBase(env)}/notifications/${encodeURIComponent(id)}`);
+export const estimateAudience = (env: string, audience: Audience) =>
+  api<{ subscribers?: string; devices?: string; more?: boolean }>("POST", `${envBase(env)}/notifications:estimate`, { audience });
+export const sendNotification = (env: string, body: { audience: Audience; content?: Content; workflow?: string; payload?: unknown; lane?: string }) =>
+  api<{ notification: NotificationDetail }>("POST", `${envBase(env)}/notifications`, body).then((r) => r.notification);
+export const listApprovals = (env: string) => api<{ approvals?: Pending[] }>("GET", `${envBase(env)}/approvals`).then((r) => r.approvals ?? []);
+export const decideApproval = (env: string, id: string, approve: boolean) =>
+  api<{ notification: NotificationDetail }>("POST", `${envBase(env)}/approvals/${encodeURIComponent(id)}/${approve ? "approve" : "reject"}`, {});
+
+export type Overview = {
+  readiness?: { credentials?: string; subscribers?: string; devices?: string; templateVersions?: string; workflows?: string; keys?: string; webhooks?: string };
+  series?: { at: string; sent?: string; invalid?: string; failed?: string }[];
+  problems?: { provider: string; status: string; errorClass?: string; count?: string }[];
+  health?: { pendingApprovals?: string; notifications24h?: string; failedNotifications24h?: string; failingWebhooks?: string };
+};
+export const getOverview = (env: string, range: "24h" | "7d") => api<Overview>("GET", `/v1/dashboard/environments/${env}/overview${qs({ range })}`);

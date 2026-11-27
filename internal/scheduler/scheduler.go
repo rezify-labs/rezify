@@ -262,6 +262,9 @@ func Maintain(ctx context.Context, o Options) error {
 			if _, err := q.DeleteOldApprovals(ctx, env); err != nil {
 				return err
 			}
+			if _, err := q.DeleteOldDeliveryStats(ctx, env); err != nil {
+				return err
+			}
 			n, err := q.DeleteAbandonedHeldSends(ctx, env)
 			if n > 0 {
 				o.Log.Error("scheduler: dropped held sends that could not be sent for two days", "env", env, "rows", n)
