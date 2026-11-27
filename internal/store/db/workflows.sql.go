@@ -13,6 +13,24 @@ import (
 	"github.com/google/uuid"
 )
 
+const countHeld = `-- name: CountHeld :one
+SELECT COALESCE(sum(cardinality(subscriber_ids)), 0)::bigint FROM held_sends
+WHERE env_id = $1::uuid AND notification_id = $2::uuid
+`
+
+type CountHeldParams struct {
+	EnvID          uuid.UUID
+	NotificationID uuid.UUID
+}
+
+// Subscribers of a notification still waiting for their quiet hours to end.
+func (q *Queries) CountHeld(ctx context.Context, arg CountHeldParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countHeld, arg.EnvID, arg.NotificationID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPreferences = `-- name: CountPreferences :one
 SELECT count(*) FROM preferences WHERE env_id = $1::uuid AND subscriber_id = $2::uuid
 `
@@ -45,6 +63,55 @@ func (q *Queries) CriticalWorkflowUsesTemplate(ctx context.Context, arg Critical
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const deleteAbandonedHeldSends = `-- name: DeleteAbandonedHeldSends :one
+WITH gone AS (DELETE FROM held_sends WHERE env_id = $1::uuid AND due_at < now() - interval '2 days' RETURNING 1)
+SELECT count(*) FROM gone
+`
+
+// Rows two days past due that are still here could never be sent (their batch fails
+// permanently): dropped by maintenance, so the sweeper stops re-queueing them.
+func (q *Queries) DeleteAbandonedHeldSends(ctx context.Context, envID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, deleteAbandonedHeldSends, envID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteHeldSend = `-- name: DeleteHeldSend :exec
+DELETE FROM held_sends WHERE env_id = $1::uuid AND id = $2::uuid
+`
+
+type DeleteHeldSendParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) DeleteHeldSend(ctx context.Context, arg DeleteHeldSendParams) error {
+	_, err := q.db.Exec(ctx, deleteHeldSend, arg.EnvID, arg.ID)
+	return err
+}
+
+const getHeldSend = `-- name: GetHeldSend :one
+SELECT notification_id, subscriber_ids FROM held_sends WHERE env_id = $1::uuid AND id = $2::uuid
+`
+
+type GetHeldSendParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+type GetHeldSendRow struct {
+	NotificationID uuid.UUID
+	SubscriberIds  []uuid.UUID
+}
+
+func (q *Queries) GetHeldSend(ctx context.Context, arg GetHeldSendParams) (GetHeldSendRow, error) {
+	row := q.db.QueryRow(ctx, getHeldSend, arg.EnvID, arg.ID)
+	var i GetHeldSendRow
+	err := row.Scan(&i.NotificationID, &i.SubscriberIds)
+	return i, err
 }
 
 const getTemplateVersion = `-- name: GetTemplateVersion :one
@@ -152,6 +219,39 @@ func (q *Queries) GetWorkflowForSend(ctx context.Context, arg GetWorkflowForSend
 		&i.UsesSubscriber,
 	)
 	return i, err
+}
+
+const insertHeldSends = `-- name: InsertHeldSends :exec
+INSERT INTO held_sends (id, env_id, notification_id, notification_created_at, seq, due_at, subscriber_ids)
+SELECT r.id, $1::uuid, $2::uuid, $3::timestamptz, $4::integer, r.due_at,
+       ARRAY(SELECT jsonb_array_elements_text(r.subscriber_ids)::uuid)
+FROM jsonb_to_recordset($5::jsonb) AS r(id uuid, due_at timestamptz, subscriber_ids jsonb)
+ON CONFLICT (env_id, notification_id, seq, due_at) DO UPDATE SET subscriber_ids =
+    ARRAY(SELECT DISTINCT unnest(held_sends.subscriber_ids || EXCLUDED.subscriber_ids))
+`
+
+type InsertHeldSendsParams struct {
+	EnvID                 uuid.UUID
+	NotificationID        uuid.UUID
+	NotificationCreatedAt time.Time
+	Seq                   int32
+	Rows                  json.RawMessage
+}
+
+// A batch's held subscribers, one row per due minute, in one statement. rows is a JSON
+// array of {"id", "due_at", "subscriber_ids"}. A redelivered batch adds to the rows it
+// wrote before, so a subscriber who became quiet between attempts is not dropped; the
+// union stays within the batch's 1,000. A row is released only after its due minute, and
+// a retry holds only until a later one, so no released row is added to.
+func (q *Queries) InsertHeldSends(ctx context.Context, arg InsertHeldSendsParams) error {
+	_, err := q.db.Exec(ctx, insertHeldSends,
+		arg.EnvID,
+		arg.NotificationID,
+		arg.NotificationCreatedAt,
+		arg.Seq,
+		arg.Rows,
+	)
+	return err
 }
 
 const insertTemplateVersion = `-- name: InsertTemplateVersion :one
@@ -262,6 +362,41 @@ func (q *Queries) ListPreferences(ctx context.Context, arg ListPreferencesParams
 	return items, nil
 }
 
+const listSubscribersByIDs = `-- name: ListSubscribersByIDs :many
+SELECT id, locale FROM subscribers WHERE env_id = $1::uuid AND id = ANY($2::uuid[])
+`
+
+type ListSubscribersByIDsParams struct {
+	EnvID uuid.UUID
+	Ids   []uuid.UUID
+}
+
+type ListSubscribersByIDsRow struct {
+	ID     uuid.UUID
+	Locale *string
+}
+
+// A held batch's subscribers (at most 1,000).
+func (q *Queries) ListSubscribersByIDs(ctx context.Context, arg ListSubscribersByIDsParams) ([]ListSubscribersByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listSubscribersByIDs, arg.EnvID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSubscribersByIDsRow
+	for rows.Next() {
+		var i ListSubscribersByIDsRow
+		if err := rows.Scan(&i.ID, &i.Locale); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubscribersForRender = `-- name: ListSubscribersForRender :many
 SELECT id, external_id, attributes FROM subscribers WHERE env_id = $1::uuid AND id = ANY($2::uuid[])
 `
@@ -328,6 +463,100 @@ type LockTemplateKeyParams struct {
 // Held until the transaction ends.
 func (q *Queries) LockTemplateKey(ctx context.Context, arg LockTemplateKeyParams) error {
 	_, err := q.db.Exec(ctx, lockTemplateKey, arg.Env, arg.Key)
+	return err
+}
+
+const releaseDueHeldSends = `-- name: ReleaseDueHeldSends :many
+UPDATE held_sends SET released_at = now()
+WHERE id IN (
+    SELECT id FROM held_sends
+    WHERE env_id = $1::uuid AND due_at <= now()
+      AND (released_at IS NULL OR released_at < now() - make_interval(secs => $2::double precision))
+    ORDER BY due_at LIMIT $3::integer
+    FOR UPDATE SKIP LOCKED)
+RETURNING id, notification_id, notification_created_at, seq
+`
+
+type ReleaseDueHeldSendsParams struct {
+	EnvID        uuid.UUID
+	StaleSeconds float64
+	MaxRows      int32
+}
+
+type ReleaseDueHeldSendsRow struct {
+	ID                    uuid.UUID
+	NotificationID        uuid.UUID
+	NotificationCreatedAt time.Time
+	Seq                   int32
+}
+
+// Claims an environment's due rows for the scheduler: never released, or released more
+// than stale_seconds ago and still here (the job was lost). Served by held_sends_due.
+func (q *Queries) ReleaseDueHeldSends(ctx context.Context, arg ReleaseDueHeldSendsParams) ([]ReleaseDueHeldSendsRow, error) {
+	rows, err := q.db.Query(ctx, releaseDueHeldSends, arg.EnvID, arg.StaleSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseDueHeldSendsRow
+	for rows.Next() {
+		var i ReleaseDueHeldSendsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NotificationID,
+			&i.NotificationCreatedAt,
+			&i.Seq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setQuietHours = `-- name: SetQuietHours :exec
+
+UPDATE subscribers SET quiet_start = $1::smallint, quiet_end = $2::smallint,
+    timezone = COALESCE($3::text, timezone), updated_at = now()
+WHERE env_id = $4::uuid AND id = $5::uuid
+`
+
+type SetQuietHoursParams struct {
+	QuietStart *int16
+	QuietEnd   *int16
+	Timezone   *string
+	EnvID      uuid.UUID
+	ID         uuid.UUID
+}
+
+// Quiet hours and held sends (migration 00020).
+// Both NULL clears them. A NULL timezone keeps the subscriber's.
+func (q *Queries) SetQuietHours(ctx context.Context, arg SetQuietHoursParams) error {
+	_, err := q.db.Exec(ctx, setQuietHours,
+		arg.QuietStart,
+		arg.QuietEnd,
+		arg.Timezone,
+		arg.EnvID,
+		arg.ID,
+	)
+	return err
+}
+
+const unreleaseHeldSend = `-- name: UnreleaseHeldSend :exec
+UPDATE held_sends SET released_at = NULL WHERE env_id = $1::uuid AND id = $2::uuid
+`
+
+type UnreleaseHeldSendParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+// Gives back a claim whose job could not be queued, so the next sweep retries it.
+func (q *Queries) UnreleaseHeldSend(ctx context.Context, arg UnreleaseHeldSendParams) error {
+	_, err := q.db.Exec(ctx, unreleaseHeldSend, arg.EnvID, arg.ID)
 	return err
 }
 

@@ -10,8 +10,9 @@
 // A phone with several push identities (one installation id) is sent once, through its
 // best identity that has a provider worker, with up to three others as fallback (step 5).
 //
-// Preferences (step 1) and frequency caps (step 3) are applied here; quiet hours (step 2)
-// arrive in 2.1d.
+// Preferences (step 1), quiet hours (step 2) and frequency caps (step 3) are applied
+// here. A bulk send to subscribers in their quiet hours is written to held_sends; the
+// scheduler queues it again as a held batch once they end.
 package worker
 
 import (
@@ -28,6 +29,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/freqcap"
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/queue"
+	"github.com/rezify-labs/rezify/internal/quiethours"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 )
@@ -49,6 +51,7 @@ type Options struct {
 	// Caps counts capped sends. nil means a counter in this process, which only tests
 	// should rely on: serve passes one shared by every worker.
 	Caps freqcap.Capper
+	Now  func() time.Time // time.Now: decides quiet hours
 }
 
 func (o *Options) defaults() {
@@ -66,6 +69,9 @@ func (o *Options) defaults() {
 	}
 	if o.Caps == nil {
 		o.Caps = freqcap.NewMemory(100_000)
+	}
+	if o.Now == nil {
+		o.Now = time.Now
 	}
 }
 
@@ -92,7 +98,13 @@ func Handler(o Options) queue.Handler {
 type subscriber struct {
 	id     uuid.UUID
 	locale string
+	// quiet hours, when set, and the timezone they are in
+	quiet    *quiethours.Window
+	timezone string
 }
+
+// errHeldGone: a held batch whose row was already sent and deleted.
+var errHeldGone = errors.New("worker: held send already done")
 
 // devicePage bounds how many device rows one query returns.
 const devicePage = 2000
@@ -106,23 +118,67 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 		if n, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: b.EnvID, ID: b.NotificationID, CreatedAt: b.CreatedAt}); err != nil {
 			return err
 		}
+		var held []uuid.UUID
+		if b.Held != uuid.Nil {
+			h, err := q.GetHeldSend(ctx, db.GetHeldSendParams{EnvID: b.EnvID, ID: b.Held})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errHeldGone
+			}
+			if err != nil {
+				return err
+			}
+			if h.NotificationID != b.NotificationID {
+				return queue.Permanent(errors.New("worker: held send of another notification"))
+			}
+			held = h.SubscriberIds
+		}
 		if n.Status == "cancelled" || n.Status == "failed" {
-			return nil
+			return nil // no subscribers: a held batch's row is then deleted (doneHeld)
+		}
+		if b.Held != uuid.Nil {
+			subs, err = loadHeld(ctx, q, b.EnvID, held)
+			return err
 		}
 		subs, err = load(ctx, q, b, n)
 		return err
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		log.Warn("worker: batch for a notification that does not exist")
+	if errors.Is(err, errHeldGone) {
 		return nil
 	}
-	if err != nil || len(subs) == 0 {
+	if errors.Is(err, pgx.ErrNoRows) {
+		log.Warn("worker: batch for a notification that does not exist")
+		return o.doneHeld(ctx, b) // a held row of a dropped notification is never sendable
+	}
+	if err != nil {
 		return err
+	}
+	if len(subs) == 0 {
+		return o.doneHeld(ctx, b)
 	}
 	var content pipeline.Content
 	if err := json.Unmarshal(n.Content, &content); err != nil {
 		log.Error("worker: notification content cannot be read")
 		return queue.Permanent(err)
+	}
+	// Frequency cap (spec 5.4 step 3): decided per device page for the subscribers first
+	// seen in it, so only those who can be sent to are counted; one call per batch in
+	// practice. A cap stored with critical content is ignored, as critical ignores caps.
+	// Validated before anything is held, so a cap that can never be enforced fails the
+	// batch rather than leaving held rows that fail on every release.
+	var fc *capCheck
+	if content.Cap != nil && content.Category != "" && !content.Critical {
+		cp := freqcap.Cap{Count: content.Cap.Count, Window: time.Duration(content.Cap.WindowSeconds) * time.Second}
+		if !cp.Valid() {
+			log.Error("worker: notification has an invalid frequency cap", "count", cp.Count, "window", cp.Window)
+			return queue.Permanent(errors.New("worker: invalid frequency cap"))
+		}
+		fc = &capCheck{caps: o.Caps, providers: o.Providers, cap: cp, key: freqcap.Key{Env: b.EnvID, Category: content.Category, Notification: b.NotificationID}, seen: map[uuid.UUID]bool{}}
+	}
+	// Quiet hours (step 2): bulk sends only, and not again for a held batch.
+	if b.Held == uuid.Nil && n.Lane == string(queue.LaneBulk) && !content.Critical {
+		if subs, err = o.hold(ctx, b, subs); err != nil || len(subs) == 0 {
+			return err
+		}
 	}
 	ids := make([]uuid.UUID, len(subs))
 	keys := make(map[uuid.UUID]string, len(subs))
@@ -145,18 +201,6 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 		for _, id := range out {
 			optedOut[id] = true
 		}
-	}
-	// Frequency cap (spec 5.4 step 3): decided per device page for the subscribers first
-	// seen in it, so only those who can be sent to are counted; one call per batch in
-	// practice. A cap stored with critical content is ignored, as critical ignores caps.
-	var fc *capCheck
-	if content.Cap != nil && content.Category != "" && !content.Critical {
-		cp := freqcap.Cap{Count: content.Cap.Count, Window: time.Duration(content.Cap.WindowSeconds) * time.Second}
-		if !cp.Valid() {
-			log.Error("worker: notification has an invalid frequency cap", "count", cp.Count, "window", cp.Window)
-			return queue.Permanent(errors.New("worker: invalid frequency cap"))
-		}
-		fc = &capCheck{caps: o.Caps, providers: o.Providers, cap: cp, key: freqcap.Key{Env: b.EnvID, Category: content.Category, Notification: b.NotificationID}, seen: map[uuid.UUID]bool{}}
 	}
 	// Devices are read a page at a time without their tokens, and each provider's chunk
 	// is queued as soon as it is full, so memory stays bounded however many devices a
@@ -213,7 +257,69 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 		return err
 	}
 	log.Debug("worker: batch expanded", "subscribers", len(subs), "devices", devices, "jobs", out.jobs)
-	return nil
+	return o.doneHeld(ctx, b)
+}
+
+// doneHeld deletes a held batch's row once its subscribers are queued. If this fails
+// the row is released again later and sent twice, which the per-device dedupe absorbs.
+func (o Options) doneHeld(ctx context.Context, b pipeline.BatchJob) error {
+	if b.Held == uuid.Nil {
+		return nil
+	}
+	return o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
+		return q.DeleteHeldSend(ctx, db.DeleteHeldSendParams{EnvID: b.EnvID, ID: b.Held})
+	})
+}
+
+// heldRow is one held_sends row as InsertHeldSends reads it.
+type heldRow struct {
+	ID            uuid.UUID   `json:"id"`
+	DueAt         time.Time   `json:"due_at"`
+	SubscriberIDs []uuid.UUID `json:"subscriber_ids"`
+}
+
+// hold writes the subscribers now in their quiet hours to held_sends, one row per due
+// minute, in one statement, and returns the others. A redelivered batch holds them
+// once: the rows are unique per notification, batch and due minute.
+func (o Options) hold(ctx context.Context, b pipeline.BatchJob, subs []subscriber) ([]subscriber, error) {
+	now := o.Now()
+	byDue := map[time.Time][]uuid.UUID{}
+	var order []time.Time
+	keep := subs[:0:0]
+	for _, s := range subs {
+		if s.quiet == nil {
+			keep = append(keep, s)
+			continue
+		}
+		due, held := quiethours.Due(*s.quiet, quiethours.Location(s.timezone), now)
+		if !held {
+			keep = append(keep, s)
+			continue
+		}
+		if _, ok := byDue[due]; !ok {
+			order = append(order, due)
+		}
+		byDue[due] = append(byDue[due], s.id)
+	}
+	if len(order) == 0 {
+		return keep, nil
+	}
+	rows := make([]heldRow, 0, len(order))
+	for _, due := range order {
+		rows = append(rows, heldRow{ID: uuid.Must(uuid.NewV7()), DueAt: due, SubscriberIDs: byDue[due]})
+	}
+	js, err := json.Marshal(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
+		return q.InsertHeldSends(ctx, db.InsertHeldSendsParams{
+			EnvID: b.EnvID, NotificationID: b.NotificationID, NotificationCreatedAt: b.CreatedAt, Seq: int32(b.Seq), Rows: js, //nolint:gosec // small
+		})
+	}); err != nil {
+		return nil, err
+	}
+	return keep, nil
 }
 
 // chunker collects devices per provider and queues a delivery job whenever a provider's
@@ -419,13 +525,35 @@ func (c *chunker) recordUnsent(ctx context.Context) error {
 	return nil
 }
 
+// loadHeld resolves a held batch's subscribers.
+func loadHeld(ctx context.Context, q *db.Queries, env uuid.UUID, ids []uuid.UUID) ([]subscriber, error) {
+	rows, err := q.ListSubscribersByIDs(ctx, db.ListSubscribersByIDsParams{EnvID: env, Ids: ids})
+	out := make([]subscriber, 0, len(rows))
+	for _, r := range rows {
+		s := subscriber{id: r.ID}
+		if r.Locale != nil {
+			s.locale = *r.Locale
+		}
+		out = append(out, s)
+	}
+	return out, err
+}
+
 // load resolves a batch's subscribers: the notification's list, or an id range.
 func load(ctx context.Context, q *db.Queries, b pipeline.BatchJob, n db.Notification) ([]subscriber, error) {
 	var out []subscriber
-	add := func(id uuid.UUID, locale *string) {
+	add := func(id uuid.UUID, locale, tz *string, qs, qe *int16) {
 		s := subscriber{id: id}
 		if locale != nil {
 			s.locale = *locale
+		}
+		if tz != nil {
+			s.timezone = *tz
+		}
+		if qs != nil && qe != nil {
+			if w := (quiethours.Window{Start: int(*qs), End: int(*qe)}); w.Valid() {
+				s.quiet = &w
+			}
 		}
 		out = append(out, s)
 	}
@@ -441,13 +569,13 @@ func load(ctx context.Context, q *db.Queries, b pipeline.BatchJob, n db.Notifica
 	if b.List {
 		rows, err := q.ListSubscribersByExternalIDs(ctx, db.ListSubscribersByExternalIDsParams{EnvID: b.EnvID, ExternalIds: aud.Subscribers})
 		for _, r := range rows {
-			add(r.ID, r.Locale)
+			add(r.ID, r.Locale, r.Timezone, r.QuietStart, r.QuietEnd)
 		}
 		return out, err
 	}
 	rows, err := q.ListSubscribersInRange(ctx, db.ListSubscribersInRangeParams{EnvID: b.EnvID, After: b.After, Through: b.Through})
 	for _, r := range rows {
-		add(r.ID, r.Locale)
+		add(r.ID, r.Locale, r.Timezone, r.QuietStart, r.QuietEnd)
 	}
 	return out, err
 }

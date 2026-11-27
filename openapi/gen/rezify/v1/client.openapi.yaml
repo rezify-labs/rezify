@@ -79,6 +79,9 @@ components:
           items:
             $ref: '#/components/schemas/rezify.v1.Preference'
           title: preferences
+        quietHours:
+          title: quiet_hours
+          $ref: '#/components/schemas/rezify.v1.QuietHours'
       title: ClientServiceGetPreferencesResponse
       additionalProperties: false
     rezify.v1.ClientServiceRegisterDeviceRequest:
@@ -120,6 +123,12 @@ components:
           items:
             $ref: '#/components/schemas/rezify.v1.Preference'
           title: preferences
+        quietHours:
+          title: quiet_hours
+          $ref: '#/components/schemas/rezify.v1.QuietHours'
+        clearQuietHours:
+          type: boolean
+          title: clear_quiet_hours
       title: ClientServiceSetPreferencesRequest
       additionalProperties: false
     rezify.v1.ClientServiceSetPreferencesResponse:
@@ -163,6 +172,31 @@ components:
         - PROVIDER_VIVO
         - PROVIDER_HONOR
         - PROVIDER_UNIFIEDPUSH
+    rezify.v1.QuietHours:
+      type: object
+      properties:
+        startMinute:
+          type: integer
+          title: start_minute
+          format: int32
+          description: |-
+            Minutes after local midnight, 0 to 1439. A start after the end crosses midnight:
+             1320 to 420 is 22:00 to 07:00. Start and end must differ.
+        endMinute:
+          type: integer
+          title: end_minute
+          format: int32
+        timezone:
+          type: string
+          title: timezone
+          description: |-
+            IANA name such as "Asia/Dhaka". Also sets the subscriber's timezone. Empty keeps the
+             subscriber's, which must then be set.
+      title: QuietHours
+      additionalProperties: false
+      description: |-
+        Quiet hours: bulk notifications wait until the window ends in the subscriber's
+         timezone. Transactional and critical notifications are never held.
 paths:
   /v1/client/devices:
     post:

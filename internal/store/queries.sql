@@ -332,11 +332,11 @@ WHERE env_id = @env_id::uuid AND id = @id::uuid AND created_at = @created_at::ti
 
 -- name: ListSubscribersByExternalIDs :many
 -- A list batch: the notification's external ids, resolved in one query; unknown ids drop out.
-SELECT id, locale FROM subscribers WHERE env_id = $1 AND external_id = ANY(@external_ids::text[]);
+SELECT id, locale, timezone, quiet_start, quiet_end FROM subscribers WHERE env_id = $1 AND external_id = ANY(@external_ids::text[]);
 
 -- name: ListSubscribersInRange :many
 -- A range batch: (after, through] in id order, served by subscribers_by_env_id.
-SELECT id, locale FROM subscribers
+SELECT id, locale, timezone, quiet_start, quiet_end FROM subscribers
 WHERE env_id = @env_id::uuid AND id > @after::uuid AND id <= @through::uuid
 ORDER BY id;
 

@@ -342,11 +342,15 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 	}
 	var row db.Notification
 	var counts []db.CountDeliveriesRow
+	var held int64
 	err = n.st.InEnv(ctx, env, func(q *db.Queries) error {
 		if row, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: id, CreatedAt: at}); err != nil {
 			return err
 		}
-		counts, err = q.CountDeliveries(ctx, db.CountDeliveriesParams{EnvID: env, NotificationID: id, Since: at})
+		if counts, err = q.CountDeliveries(ctx, db.CountDeliveriesParams{EnvID: env, NotificationID: id, Since: at}); err != nil {
+			return err
+		}
+		held, err = q.CountHeld(ctx, db.CountHeldParams{EnvID: env, NotificationID: id})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -356,7 +360,7 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 		return nil, (&subscribers{st: n.st, log: n.log}).dbError("get notification", err)
 	}
 	out := toNotification(row)
-	out.Deliveries = &rezifyv1.DeliveryCounts{}
+	out.Deliveries = &rezifyv1.DeliveryCounts{Held: held}
 	for _, c := range counts {
 		switch c.Status {
 		case "sent":

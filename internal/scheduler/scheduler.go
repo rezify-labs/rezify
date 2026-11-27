@@ -4,6 +4,7 @@
 //   - the stalled-plan sweeper re-queues notifications nobody is planning (a planner
 //     paused for backpressure, died, or its job was dead-lettered), and gives up on
 //     those it could not plan for a week;
+//   - the held-send sweeper queues bulk sends whose subscribers' quiet hours have ended;
 //   - upkeep keeps notification and delivery partitions ahead, drops delivery days past
 //     retention, and prunes expired idempotency keys.
 package scheduler
@@ -40,6 +41,8 @@ type Options struct {
 	StalledEvery       time.Duration // 30s: how often stalled plans are looked for
 	PlanGrace          time.Duration // 1m: how old an unplanned notification must be to count as stalled
 	GiveUpAfter        time.Duration // 7 days: an unplanned notification older than this is marked failed
+	HeldEvery          time.Duration // 10s: how often due held sends are queued
+	HeldStale          time.Duration // 10m: a held send queued this long ago and still present is queued again
 	DeliveryRetention  time.Duration // 30 days of delivery rows are kept
 	NotificationMonths int           // 13: months of notifications kept, besides the current one
 	Now                func() time.Time
@@ -60,6 +63,8 @@ func (o *Options) defaults() {
 	set(&o.StalledEvery, 30*time.Second)
 	set(&o.PlanGrace, time.Minute)
 	set(&o.GiveUpAfter, 7*24*time.Hour)
+	set(&o.HeldEvery, 10*time.Second)
+	set(&o.HeldStale, 10*time.Minute)
 	set(&o.DeliveryRetention, 30*24*time.Hour)
 	if o.NotificationMonths <= 0 {
 		o.NotificationMonths = 13
@@ -104,6 +109,8 @@ func leadUntilLost(ctx context.Context, o Options, lease *store.Lease) {
 	defer maintain.Stop()
 	stalled := time.NewTicker(o.StalledEvery)
 	defer stalled.Stop()
+	held := time.NewTicker(o.HeldEvery)
+	defer held.Stop()
 	work := func(f func(context.Context, Options) error, name string) bool {
 		if held, err := lease.Acquire(ctx); err != nil || !held { // renew
 			return false
@@ -126,6 +133,10 @@ func leadUntilLost(ctx context.Context, o Options, lease *store.Lease) {
 			}
 		case <-maintain.C:
 			if !work(Maintain, "maintenance") {
+				return
+			}
+		case <-held.C:
+			if !work(func(ctx context.Context, o Options) error { _, err := SweepHeld(ctx, o); return err }, "held-send sweep") {
 				return
 			}
 		case <-stalled.C:
@@ -225,7 +236,13 @@ func Maintain(ctx context.Context, o Options) error {
 	before := o.Now().Add(-o.IdempotencyTTL)
 	for _, env := range envs {
 		errs = append(errs, o.Store.InEnv(ctx, env, func(q *db.Queries) error {
-			_, err := q.PruneIdempotencyKeys(ctx, db.PruneIdempotencyKeysParams{EnvID: env, Before: before})
+			if _, err := q.PruneIdempotencyKeys(ctx, db.PruneIdempotencyKeysParams{EnvID: env, Before: before}); err != nil {
+				return err
+			}
+			n, err := q.DeleteAbandonedHeldSends(ctx, env)
+			if n > 0 {
+				o.Log.Error("scheduler: dropped held sends that could not be sent for two days", "env", env, "rows", n)
+			}
 			return err
 		}))
 	}
@@ -279,6 +296,65 @@ func SweepStalled(ctx context.Context, o Options) (int, error) {
 	}
 	if total > 0 {
 		o.Log.Info("scheduler: re-queued stalled plans", "count", total)
+	}
+	return total, errors.Join(errs...)
+}
+
+const heldBatch = 500
+
+// SweepHeld queues a held batch for every held send that is due, in each environment,
+// and returns how many it queued. A row is claimed (released_at) before its job is
+// queued; if queueing fails the claim is given back, and a claim older than HeldStale
+// whose row is still there (the job was lost) is taken again. A held batch queued twice
+// is harmless: its job is unique while pending, and devices are sent once.
+func SweepHeld(ctx context.Context, o Options) (int, error) {
+	o.defaults()
+	var envs []uuid.UUID
+	if err := o.Store.Admin(ctx, func(q *db.Queries) error {
+		var err error
+		envs, err = q.ListEnvironmentIDs(ctx)
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	total := 0
+	var errs []error
+	for _, env := range envs {
+		for {
+			var rows []db.ReleaseDueHeldSendsRow
+			if err := o.Store.InEnv(ctx, env, func(q *db.Queries) error {
+				var err error
+				rows, err = q.ReleaseDueHeldSends(ctx, db.ReleaseDueHeldSendsParams{EnvID: env, StaleSeconds: o.HeldStale.Seconds(), MaxRows: heldBatch})
+				return err
+			}); err != nil {
+				errs = append(errs, err)
+				break
+			}
+			for i, r := range rows {
+				job := pipeline.BatchJob{NotificationID: r.NotificationID, EnvID: env, CreatedAt: r.NotificationCreatedAt, Seq: int(r.Seq), Held: r.ID}
+				if err := pipeline.EnqueueBatch(ctx, o.Queue, job, queue.LaneBulk); err != nil {
+					// The queue is down: give back this claim and the rest, then stop.
+					// Even if ctx ended (shutdown, lost leadership), or the rows wait 10 minutes.
+					bctx := context.WithoutCancel(ctx)
+					for _, back := range rows[i:] {
+						_ = o.Store.InEnv(bctx, env, func(q *db.Queries) error {
+							return q.UnreleaseHeldSend(bctx, db.UnreleaseHeldSendParams{EnvID: env, ID: back.ID})
+						})
+					}
+					if total > 0 {
+						o.Log.Info("scheduler: queued held sends", "count", total)
+					}
+					return total, errors.Join(append(errs, err)...)
+				}
+				total++
+			}
+			if len(rows) < heldBatch {
+				break
+			}
+		}
+	}
+	if total > 0 {
+		o.Log.Info("scheduler: queued held sends", "count", total)
 	}
 	return total, errors.Join(errs...)
 }

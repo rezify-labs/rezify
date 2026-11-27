@@ -25,3 +25,4 @@ The app sends the same body to `PUT /v1/client/preferences` with its public key 
 - Only the `push` channel exists today.
 - **Critical workflows** (one-time codes, security alerts) ignore preferences. Saving a critical workflow, changing one, or saving a new version of a template a critical workflow sends needs the `workflows:critical` scope, so a key that only edits templates cannot make a message bypass opt-outs.
 - Inline content (sent without a workflow) has no category and is never filtered.
+- The same calls set a subscriber's **quiet hours**: see `docs/operations/quiet-hours.md`.

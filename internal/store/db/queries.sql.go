@@ -836,7 +836,7 @@ func (q *Queries) GetProviderCredential(ctx context.Context, arg GetProviderCred
 }
 
 const getSubscriberByExternalID = `-- name: GetSubscriberByExternalID :one
-SELECT id, env_id, external_id, locale, timezone, attributes, created_at, updated_at FROM subscribers WHERE env_id = $1 AND external_id = $2
+SELECT id, env_id, external_id, locale, timezone, attributes, created_at, updated_at, quiet_start, quiet_end FROM subscribers WHERE env_id = $1 AND external_id = $2
 `
 
 type GetSubscriberByExternalIDParams struct {
@@ -856,12 +856,14 @@ func (q *Queries) GetSubscriberByExternalID(ctx context.Context, arg GetSubscrib
 		&i.Attributes,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.QuietStart,
+		&i.QuietEnd,
 	)
 	return i, err
 }
 
 const getSubscriberByID = `-- name: GetSubscriberByID :one
-SELECT id, env_id, external_id, locale, timezone, attributes, created_at, updated_at FROM subscribers WHERE env_id = $1 AND id = $2
+SELECT id, env_id, external_id, locale, timezone, attributes, created_at, updated_at, quiet_start, quiet_end FROM subscribers WHERE env_id = $1 AND id = $2
 `
 
 type GetSubscriberByIDParams struct {
@@ -881,6 +883,8 @@ func (q *Queries) GetSubscriberByID(ctx context.Context, arg GetSubscriberByIDPa
 		&i.Attributes,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.QuietStart,
+		&i.QuietEnd,
 	)
 	return i, err
 }
@@ -1474,7 +1478,7 @@ func (q *Queries) ListStalledPlans(ctx context.Context, arg ListStalledPlansPara
 }
 
 const listSubscribersByExternalIDs = `-- name: ListSubscribersByExternalIDs :many
-SELECT id, locale FROM subscribers WHERE env_id = $1 AND external_id = ANY($2::text[])
+SELECT id, locale, timezone, quiet_start, quiet_end FROM subscribers WHERE env_id = $1 AND external_id = ANY($2::text[])
 `
 
 type ListSubscribersByExternalIDsParams struct {
@@ -1483,8 +1487,11 @@ type ListSubscribersByExternalIDsParams struct {
 }
 
 type ListSubscribersByExternalIDsRow struct {
-	ID     uuid.UUID
-	Locale *string
+	ID         uuid.UUID
+	Locale     *string
+	Timezone   *string
+	QuietStart *int16
+	QuietEnd   *int16
 }
 
 // A list batch: the notification's external ids, resolved in one query; unknown ids drop out.
@@ -1497,7 +1504,13 @@ func (q *Queries) ListSubscribersByExternalIDs(ctx context.Context, arg ListSubs
 	var items []ListSubscribersByExternalIDsRow
 	for rows.Next() {
 		var i ListSubscribersByExternalIDsRow
-		if err := rows.Scan(&i.ID, &i.Locale); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Locale,
+			&i.Timezone,
+			&i.QuietStart,
+			&i.QuietEnd,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1509,7 +1522,7 @@ func (q *Queries) ListSubscribersByExternalIDs(ctx context.Context, arg ListSubs
 }
 
 const listSubscribersInRange = `-- name: ListSubscribersInRange :many
-SELECT id, locale FROM subscribers
+SELECT id, locale, timezone, quiet_start, quiet_end FROM subscribers
 WHERE env_id = $1::uuid AND id > $2::uuid AND id <= $3::uuid
 ORDER BY id
 `
@@ -1521,8 +1534,11 @@ type ListSubscribersInRangeParams struct {
 }
 
 type ListSubscribersInRangeRow struct {
-	ID     uuid.UUID
-	Locale *string
+	ID         uuid.UUID
+	Locale     *string
+	Timezone   *string
+	QuietStart *int16
+	QuietEnd   *int16
 }
 
 // A range batch: (after, through] in id order, served by subscribers_by_env_id.
@@ -1535,7 +1551,13 @@ func (q *Queries) ListSubscribersInRange(ctx context.Context, arg ListSubscriber
 	var items []ListSubscribersInRangeRow
 	for rows.Next() {
 		var i ListSubscribersInRangeRow
-		if err := rows.Scan(&i.ID, &i.Locale); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Locale,
+			&i.Timezone,
+			&i.QuietStart,
+			&i.QuietEnd,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2054,7 +2076,7 @@ ON CONFLICT (env_id, external_id) DO UPDATE SET
     timezone   = COALESCE(EXCLUDED.timezone, subscribers.timezone),
     attributes = subscribers.attributes || EXCLUDED.attributes,
     updated_at = now()
-RETURNING id, env_id, external_id, locale, timezone, attributes, created_at, updated_at
+RETURNING id, env_id, external_id, locale, timezone, attributes, created_at, updated_at, quiet_start, quiet_end
 `
 
 type UpsertSubscriberParams struct {
@@ -2085,6 +2107,8 @@ func (q *Queries) UpsertSubscriber(ctx context.Context, arg UpsertSubscriberPara
 		&i.Attributes,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.QuietStart,
+		&i.QuietEnd,
 	)
 	return i, err
 }

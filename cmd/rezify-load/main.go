@@ -59,6 +59,7 @@ type options struct {
 	template string
 	optedOut float64
 	capped   bool
+	quiet    float64
 }
 
 func main() {
@@ -75,6 +76,7 @@ func main() {
 	flag.StringVar(&o.out, "out", "", "directory for logs and the report (default bin/load-SCENARIO-TIME)")
 	flag.Float64Var(&o.sample, "explain-sample", 0.02, "share of Rezify's queries whose plans are logged (explain)")
 	flag.Float64Var(&o.optedOut, "opted-out", 0, "with -template: share of subscribers (0..1) who opted out of the workflow's category; they must be recorded as skipped")
+	flag.Float64Var(&o.quiet, "quiet", 0, "share of subscribers (0..1) in quiet hours that end about 3 minutes after the send: they must be held, then sent once")
 	flag.BoolVar(&o.capped, "capped", false, "with -template: the workflow has a frequency cap of 1 a day; a second broadcast must skip every phone")
 	flag.StringVar(&o.template, "template", "", "broadcast through a workflow: payload (rendered once per locale) or subscriber (per subscriber); empty sends inline content")
 	flag.Parse()
@@ -104,6 +106,7 @@ type env struct {
 	started  time.Time
 	runtime  string
 	redisURL string
+	quietEnd time.Time // when the -quiet window ends
 	keys     string
 	fakeURL  string
 }

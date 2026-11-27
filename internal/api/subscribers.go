@@ -98,10 +98,8 @@ func (s *subscribers) UpsertSubscriber(ctx context.Context, req *rezifyv1.Upsert
 	if l := req.GetLocale(); l != "" && (len(l) > 35 || !localeRE.MatchString(l)) {
 		return nil, invalid("locale must be a BCP 47 tag such as bn-BD")
 	}
-	if tz := req.GetTimezone(); tz != "" {
-		if _, err := time.LoadLocation(tz); err != nil || tz == "Local" || len(tz) > 64 {
-			return nil, invalid("timezone must be an IANA name such as Asia/Dhaka")
-		}
+	if err := validTimezone(req.GetTimezone()); err != nil {
+		return nil, err
 	}
 	attrs, err := encodeAttributes(req.GetAttributes())
 	if err != nil {
@@ -389,4 +387,15 @@ func toSubscriber(row db.Subscriber) (*rezifyv1.Subscriber, error) {
 		Id: row.ID.String(), ExternalId: row.ExternalID, Locale: deref(row.Locale), Timezone: deref(row.Timezone),
 		Attributes: attrs, CreatedAt: timestamppb.New(row.CreatedAt), UpdatedAt: timestamppb.New(row.UpdatedAt),
 	}, nil
+}
+
+// validTimezone accepts "" (keep the current one) or an IANA name.
+func validTimezone(tz string) error {
+	if tz == "" {
+		return nil
+	}
+	if _, err := time.LoadLocation(tz); err != nil || tz == "Local" || len(tz) > 64 {
+		return invalid("timezone must be an IANA name such as Asia/Dhaka")
+	}
+	return nil
 }

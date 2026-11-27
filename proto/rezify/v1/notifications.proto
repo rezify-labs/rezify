@@ -123,5 +123,6 @@ message DeliveryCounts {
   int64 sent = 1; // accepted by the provider
   int64 invalid = 2; // the token was gone; the device is deactivated
   int64 failed = 3; // refused, no credential, or retries ran out
-  int64 skipped = 4; // not sent on purpose: the subscriber opted out of the category
+  int64 skipped = 4; // not sent on purpose: opted out, or at the frequency cap
+  int64 held = 5; // subscribers (not phones) waiting for their quiet hours to end
 }

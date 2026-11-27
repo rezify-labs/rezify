@@ -905,18 +905,88 @@ func (x *Preference) GetEnabled() bool {
 	return false
 }
 
-type SetPreferencesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
-	ExternalId    string                 `protobuf:"bytes,2,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
-	Preferences   []*Preference          `protobuf:"bytes,3,rep,name=preferences,proto3" json:"preferences,omitempty"`
+// Quiet hours: bulk notifications wait until the window ends in the subscriber's
+// timezone. Transactional and critical notifications are never held.
+type QuietHours struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Minutes after local midnight, 0 to 1439. A start after the end crosses midnight:
+	// 1320 to 420 is 22:00 to 07:00. Start and end must differ.
+	StartMinute int32 `protobuf:"varint,1,opt,name=start_minute,json=startMinute,proto3" json:"start_minute,omitempty"`
+	EndMinute   int32 `protobuf:"varint,2,opt,name=end_minute,json=endMinute,proto3" json:"end_minute,omitempty"`
+	// IANA name such as "Asia/Dhaka". Also sets the subscriber's timezone. Empty keeps the
+	// subscriber's, which must then be set.
+	Timezone      string `protobuf:"bytes,3,opt,name=timezone,proto3" json:"timezone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
+func (x *QuietHours) Reset() {
+	*x = QuietHours{}
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QuietHours) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QuietHours) ProtoMessage() {}
+
+func (x *QuietHours) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QuietHours.ProtoReflect.Descriptor instead.
+func (*QuietHours) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *QuietHours) GetStartMinute() int32 {
+	if x != nil {
+		return x.StartMinute
+	}
+	return 0
+}
+
+func (x *QuietHours) GetEndMinute() int32 {
+	if x != nil {
+		return x.EndMinute
+	}
+	return 0
+}
+
+func (x *QuietHours) GetTimezone() string {
+	if x != nil {
+		return x.Timezone
+	}
+	return ""
+}
+
+type SetPreferencesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	ExternalId    string                 `protobuf:"bytes,2,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
+	// Up to 50. May be empty when the call sets or clears quiet hours.
+	Preferences []*Preference `protobuf:"bytes,3,rep,name=preferences,proto3" json:"preferences,omitempty"`
+	QuietHours  *QuietHours   `protobuf:"bytes,4,opt,name=quiet_hours,json=quietHours,proto3" json:"quiet_hours,omitempty"`
+	// Removes the subscriber's quiet hours. Not with quiet_hours.
+	ClearQuietHours bool `protobuf:"varint,5,opt,name=clear_quiet_hours,json=clearQuietHours,proto3" json:"clear_quiet_hours,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
 func (x *SetPreferencesRequest) Reset() {
 	*x = SetPreferencesRequest{}
-	mi := &file_rezify_v1_subscribers_proto_msgTypes[11]
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -928,7 +998,7 @@ func (x *SetPreferencesRequest) String() string {
 func (*SetPreferencesRequest) ProtoMessage() {}
 
 func (x *SetPreferencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rezify_v1_subscribers_proto_msgTypes[11]
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -941,7 +1011,7 @@ func (x *SetPreferencesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPreferencesRequest.ProtoReflect.Descriptor instead.
 func (*SetPreferencesRequest) Descriptor() ([]byte, []int) {
-	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{11}
+	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SetPreferencesRequest) GetEnvironmentId() string {
@@ -965,6 +1035,20 @@ func (x *SetPreferencesRequest) GetPreferences() []*Preference {
 	return nil
 }
 
+func (x *SetPreferencesRequest) GetQuietHours() *QuietHours {
+	if x != nil {
+		return x.QuietHours
+	}
+	return nil
+}
+
+func (x *SetPreferencesRequest) GetClearQuietHours() bool {
+	if x != nil {
+		return x.ClearQuietHours
+	}
+	return false
+}
+
 type SetPreferencesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -973,7 +1057,7 @@ type SetPreferencesResponse struct {
 
 func (x *SetPreferencesResponse) Reset() {
 	*x = SetPreferencesResponse{}
-	mi := &file_rezify_v1_subscribers_proto_msgTypes[12]
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -985,7 +1069,7 @@ func (x *SetPreferencesResponse) String() string {
 func (*SetPreferencesResponse) ProtoMessage() {}
 
 func (x *SetPreferencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rezify_v1_subscribers_proto_msgTypes[12]
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -998,7 +1082,7 @@ func (x *SetPreferencesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPreferencesResponse.ProtoReflect.Descriptor instead.
 func (*SetPreferencesResponse) Descriptor() ([]byte, []int) {
-	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{12}
+	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{13}
 }
 
 type GetPreferencesRequest struct {
@@ -1011,7 +1095,7 @@ type GetPreferencesRequest struct {
 
 func (x *GetPreferencesRequest) Reset() {
 	*x = GetPreferencesRequest{}
-	mi := &file_rezify_v1_subscribers_proto_msgTypes[13]
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1023,7 +1107,7 @@ func (x *GetPreferencesRequest) String() string {
 func (*GetPreferencesRequest) ProtoMessage() {}
 
 func (x *GetPreferencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_rezify_v1_subscribers_proto_msgTypes[13]
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1036,7 +1120,7 @@ func (x *GetPreferencesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPreferencesRequest.ProtoReflect.Descriptor instead.
 func (*GetPreferencesRequest) Descriptor() ([]byte, []int) {
-	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{13}
+	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetPreferencesRequest) GetEnvironmentId() string {
@@ -1056,14 +1140,16 @@ func (x *GetPreferencesRequest) GetExternalId() string {
 type GetPreferencesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only the categories that were set; any other category is enabled.
-	Preferences   []*Preference `protobuf:"bytes,1,rep,name=preferences,proto3" json:"preferences,omitempty"`
+	Preferences []*Preference `protobuf:"bytes,1,rep,name=preferences,proto3" json:"preferences,omitempty"`
+	// Unset when the subscriber has none.
+	QuietHours    *QuietHours `protobuf:"bytes,2,opt,name=quiet_hours,json=quietHours,proto3" json:"quiet_hours,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetPreferencesResponse) Reset() {
 	*x = GetPreferencesResponse{}
-	mi := &file_rezify_v1_subscribers_proto_msgTypes[14]
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1075,7 +1161,7 @@ func (x *GetPreferencesResponse) String() string {
 func (*GetPreferencesResponse) ProtoMessage() {}
 
 func (x *GetPreferencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_rezify_v1_subscribers_proto_msgTypes[14]
+	mi := &file_rezify_v1_subscribers_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1088,12 +1174,19 @@ func (x *GetPreferencesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPreferencesResponse.ProtoReflect.Descriptor instead.
 func (*GetPreferencesResponse) Descriptor() ([]byte, []int) {
-	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{14}
+	return file_rezify_v1_subscribers_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetPreferencesResponse) GetPreferences() []*Preference {
 	if x != nil {
 		return x.Preferences
+	}
+	return nil
+}
+
+func (x *GetPreferencesResponse) GetQuietHours() *QuietHours {
+	if x != nil {
+		return x.QuietHours
 	}
 	return nil
 }
@@ -1168,19 +1261,30 @@ const file_rezify_v1_subscribers_proto_rawDesc = "" +
 	"Preference\x12\x1a\n" +
 	"\bcategory\x18\x01 \x01(\tR\bcategory\x12,\n" +
 	"\achannel\x18\x02 \x01(\x0e2\x12.rezify.v1.ChannelR\achannel\x12\x18\n" +
-	"\aenabled\x18\x03 \x01(\bR\aenabled\"\x98\x01\n" +
+	"\aenabled\x18\x03 \x01(\bR\aenabled\"j\n" +
+	"\n" +
+	"QuietHours\x12!\n" +
+	"\fstart_minute\x18\x01 \x01(\x05R\vstartMinute\x12\x1d\n" +
+	"\n" +
+	"end_minute\x18\x02 \x01(\x05R\tendMinute\x12\x1a\n" +
+	"\btimezone\x18\x03 \x01(\tR\btimezone\"\xfc\x01\n" +
 	"\x15SetPreferencesRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1f\n" +
 	"\vexternal_id\x18\x02 \x01(\tR\n" +
 	"externalId\x127\n" +
-	"\vpreferences\x18\x03 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences\"\x18\n" +
+	"\vpreferences\x18\x03 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences\x126\n" +
+	"\vquiet_hours\x18\x04 \x01(\v2\x15.rezify.v1.QuietHoursR\n" +
+	"quietHours\x12*\n" +
+	"\x11clear_quiet_hours\x18\x05 \x01(\bR\x0fclearQuietHours\"\x18\n" +
 	"\x16SetPreferencesResponse\"_\n" +
 	"\x15GetPreferencesRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1f\n" +
 	"\vexternal_id\x18\x02 \x01(\tR\n" +
-	"externalId\"Q\n" +
+	"externalId\"\x89\x01\n" +
 	"\x16GetPreferencesResponse\x127\n" +
-	"\vpreferences\x18\x01 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences*^\n" +
+	"\vpreferences\x18\x01 \x03(\v2\x15.rezify.v1.PreferenceR\vpreferences\x126\n" +
+	"\vquiet_hours\x18\x02 \x01(\v2\x15.rezify.v1.QuietHoursR\n" +
+	"quietHours*^\n" +
 	"\bPlatform\x12\x18\n" +
 	"\x14PLATFORM_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10PLATFORM_ANDROID\x10\x01\x12\x10\n" +
@@ -1223,7 +1327,7 @@ func file_rezify_v1_subscribers_proto_rawDescGZIP() []byte {
 }
 
 var file_rezify_v1_subscribers_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_rezify_v1_subscribers_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_rezify_v1_subscribers_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_rezify_v1_subscribers_proto_goTypes = []any{
 	(Platform)(0),                    // 0: rezify.v1.Platform
 	(Provider)(0),                    // 1: rezify.v1.Provider
@@ -1239,47 +1343,50 @@ var file_rezify_v1_subscribers_proto_goTypes = []any{
 	(*DeactivateDeviceRequest)(nil),  // 11: rezify.v1.DeactivateDeviceRequest
 	(*DeactivateDeviceResponse)(nil), // 12: rezify.v1.DeactivateDeviceResponse
 	(*Preference)(nil),               // 13: rezify.v1.Preference
-	(*SetPreferencesRequest)(nil),    // 14: rezify.v1.SetPreferencesRequest
-	(*SetPreferencesResponse)(nil),   // 15: rezify.v1.SetPreferencesResponse
-	(*GetPreferencesRequest)(nil),    // 16: rezify.v1.GetPreferencesRequest
-	(*GetPreferencesResponse)(nil),   // 17: rezify.v1.GetPreferencesResponse
-	(*structpb.Struct)(nil),          // 18: google.protobuf.Struct
-	(*timestamppb.Timestamp)(nil),    // 19: google.protobuf.Timestamp
+	(*QuietHours)(nil),               // 14: rezify.v1.QuietHours
+	(*SetPreferencesRequest)(nil),    // 15: rezify.v1.SetPreferencesRequest
+	(*SetPreferencesResponse)(nil),   // 16: rezify.v1.SetPreferencesResponse
+	(*GetPreferencesRequest)(nil),    // 17: rezify.v1.GetPreferencesRequest
+	(*GetPreferencesResponse)(nil),   // 18: rezify.v1.GetPreferencesResponse
+	(*structpb.Struct)(nil),          // 19: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),    // 20: google.protobuf.Timestamp
 }
 var file_rezify_v1_subscribers_proto_depIdxs = []int32{
-	18, // 0: rezify.v1.Subscriber.attributes:type_name -> google.protobuf.Struct
-	19, // 1: rezify.v1.Subscriber.created_at:type_name -> google.protobuf.Timestamp
-	19, // 2: rezify.v1.Subscriber.updated_at:type_name -> google.protobuf.Timestamp
-	18, // 3: rezify.v1.UpsertSubscriberRequest.attributes:type_name -> google.protobuf.Struct
+	19, // 0: rezify.v1.Subscriber.attributes:type_name -> google.protobuf.Struct
+	20, // 1: rezify.v1.Subscriber.created_at:type_name -> google.protobuf.Timestamp
+	20, // 2: rezify.v1.Subscriber.updated_at:type_name -> google.protobuf.Timestamp
+	19, // 3: rezify.v1.UpsertSubscriberRequest.attributes:type_name -> google.protobuf.Struct
 	3,  // 4: rezify.v1.UpsertSubscriberResponse.subscriber:type_name -> rezify.v1.Subscriber
 	3,  // 5: rezify.v1.GetSubscriberResponse.subscriber:type_name -> rezify.v1.Subscriber
 	0,  // 6: rezify.v1.Device.platform:type_name -> rezify.v1.Platform
 	1,  // 7: rezify.v1.Device.provider:type_name -> rezify.v1.Provider
-	19, // 8: rezify.v1.Device.last_seen_at:type_name -> google.protobuf.Timestamp
+	20, // 8: rezify.v1.Device.last_seen_at:type_name -> google.protobuf.Timestamp
 	0,  // 9: rezify.v1.RegisterDeviceRequest.platform:type_name -> rezify.v1.Platform
 	1,  // 10: rezify.v1.RegisterDeviceRequest.provider:type_name -> rezify.v1.Provider
 	8,  // 11: rezify.v1.RegisterDeviceResponse.device:type_name -> rezify.v1.Device
 	1,  // 12: rezify.v1.DeactivateDeviceRequest.provider:type_name -> rezify.v1.Provider
 	2,  // 13: rezify.v1.Preference.channel:type_name -> rezify.v1.Channel
 	13, // 14: rezify.v1.SetPreferencesRequest.preferences:type_name -> rezify.v1.Preference
-	13, // 15: rezify.v1.GetPreferencesResponse.preferences:type_name -> rezify.v1.Preference
-	4,  // 16: rezify.v1.SubscriberService.UpsertSubscriber:input_type -> rezify.v1.UpsertSubscriberRequest
-	6,  // 17: rezify.v1.SubscriberService.GetSubscriber:input_type -> rezify.v1.GetSubscriberRequest
-	9,  // 18: rezify.v1.SubscriberService.RegisterDevice:input_type -> rezify.v1.RegisterDeviceRequest
-	11, // 19: rezify.v1.SubscriberService.DeactivateDevice:input_type -> rezify.v1.DeactivateDeviceRequest
-	14, // 20: rezify.v1.SubscriberService.SetPreferences:input_type -> rezify.v1.SetPreferencesRequest
-	16, // 21: rezify.v1.SubscriberService.GetPreferences:input_type -> rezify.v1.GetPreferencesRequest
-	5,  // 22: rezify.v1.SubscriberService.UpsertSubscriber:output_type -> rezify.v1.UpsertSubscriberResponse
-	7,  // 23: rezify.v1.SubscriberService.GetSubscriber:output_type -> rezify.v1.GetSubscriberResponse
-	10, // 24: rezify.v1.SubscriberService.RegisterDevice:output_type -> rezify.v1.RegisterDeviceResponse
-	12, // 25: rezify.v1.SubscriberService.DeactivateDevice:output_type -> rezify.v1.DeactivateDeviceResponse
-	15, // 26: rezify.v1.SubscriberService.SetPreferences:output_type -> rezify.v1.SetPreferencesResponse
-	17, // 27: rezify.v1.SubscriberService.GetPreferences:output_type -> rezify.v1.GetPreferencesResponse
-	22, // [22:28] is the sub-list for method output_type
-	16, // [16:22] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	14, // 15: rezify.v1.SetPreferencesRequest.quiet_hours:type_name -> rezify.v1.QuietHours
+	13, // 16: rezify.v1.GetPreferencesResponse.preferences:type_name -> rezify.v1.Preference
+	14, // 17: rezify.v1.GetPreferencesResponse.quiet_hours:type_name -> rezify.v1.QuietHours
+	4,  // 18: rezify.v1.SubscriberService.UpsertSubscriber:input_type -> rezify.v1.UpsertSubscriberRequest
+	6,  // 19: rezify.v1.SubscriberService.GetSubscriber:input_type -> rezify.v1.GetSubscriberRequest
+	9,  // 20: rezify.v1.SubscriberService.RegisterDevice:input_type -> rezify.v1.RegisterDeviceRequest
+	11, // 21: rezify.v1.SubscriberService.DeactivateDevice:input_type -> rezify.v1.DeactivateDeviceRequest
+	15, // 22: rezify.v1.SubscriberService.SetPreferences:input_type -> rezify.v1.SetPreferencesRequest
+	17, // 23: rezify.v1.SubscriberService.GetPreferences:input_type -> rezify.v1.GetPreferencesRequest
+	5,  // 24: rezify.v1.SubscriberService.UpsertSubscriber:output_type -> rezify.v1.UpsertSubscriberResponse
+	7,  // 25: rezify.v1.SubscriberService.GetSubscriber:output_type -> rezify.v1.GetSubscriberResponse
+	10, // 26: rezify.v1.SubscriberService.RegisterDevice:output_type -> rezify.v1.RegisterDeviceResponse
+	12, // 27: rezify.v1.SubscriberService.DeactivateDevice:output_type -> rezify.v1.DeactivateDeviceResponse
+	16, // 28: rezify.v1.SubscriberService.SetPreferences:output_type -> rezify.v1.SetPreferencesResponse
+	18, // 29: rezify.v1.SubscriberService.GetPreferences:output_type -> rezify.v1.GetPreferencesResponse
+	24, // [24:30] is the sub-list for method output_type
+	18, // [18:24] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_subscribers_proto_init() }
@@ -1293,7 +1400,7 @@ func file_rezify_v1_subscribers_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_subscribers_proto_rawDesc), len(file_rezify_v1_subscribers_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
