@@ -48,6 +48,17 @@ func TestDashboardKeys(t *testing.T) {
 	if r := dcall(t, http.MethodPost, base+"/"+made.Key.ID+"/revoke", admin, `{}`); r.status != http.StatusOK {
 		t.Fatalf("revoke: %d %s", r.status, r.body)
 	}
+	if r := dcall(t, http.MethodPost, base+"/"+made.Key.ID+"/revoke", admin, `{}`); r.status != http.StatusNotFound {
+		t.Fatalf("revoking twice: %d %s", r.status, r.body)
+	}
+	// The Connect route reaches the same service (it is in the server's prefixes).
+	if r := dcall(t, http.MethodPost, f.url+"/rezify.v1.KeyService/ListKeys", admin, `{"environmentId":"`+f.dev.String()+`"}`); r.status != http.StatusOK || !strings.Contains(r.body, made.Key.ID) {
+		t.Fatalf("ListKeys over Connect: %d %s", r.status, r.body)
+	}
+	dup := dcall(t, http.MethodPost, base, admin, `{"service":"dup","scopes":["subscribers:read","subscribers:read"]}`)
+	if dup.status != http.StatusOK || strings.Count(dup.body, "subscribers:read") != 1 {
+		t.Fatalf("duplicate scopes: %d %s", dup.status, dup.body)
+	}
 	if code, _ := call(t, http.MethodGet, f.envURL(f.dev, "/subscribers/nobody"), made.Secret, ""); code != http.StatusUnauthorized {
 		t.Fatalf("a revoked key: %d", code)
 	}

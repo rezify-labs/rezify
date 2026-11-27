@@ -16,5 +16,6 @@ export default defineConfig({
       "^/rezify\\.v1\\.": api,
     },
   },
-  build: { outDir: "dist", sourcemap: false },
+  // Built into the Go package that embeds it (internal/dashboardui).
+  build: { outDir: "../internal/dashboardui/dist", emptyOutDir: true, sourcemap: false },
 });

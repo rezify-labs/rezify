@@ -35,7 +35,7 @@ function Frame({ me }: { me: Me }) {
     window.location.assign("/login");
   }
   return (
-    <div className="flex min-h-screen">
+    <div className="flex h-screen overflow-hidden">
       <aside className="flex w-60 shrink-0 flex-col bg-ink text-mist">
         <div className="flex items-center gap-2 px-5 py-5">
           <img src="/favicon.svg" alt="" className="h-7 w-7" />
@@ -48,7 +48,7 @@ function Frame({ me }: { me: Me }) {
               to={n.to}
               end={n.to === "/"}
               className={({ isActive }) =>
-                `mb-0.5 block rounded-lg px-3 py-2 text-sm ${isActive ? "bg-pine text-white" : "text-mist/80 hover:bg-white/10"}`
+                `mb-0.5 block rounded-lg px-3 py-2 text-[15px] font-medium ${isActive ? "bg-pine text-white" : "text-mist hover:bg-white/10"}`
               }
             >
               {t(n.label)}
@@ -58,7 +58,7 @@ function Frame({ me }: { me: Me }) {
         <div className="border-t border-white/10 px-5 py-4 text-sm">
           <div className="truncate text-mist/90">{me.email}</div>
           {me.owner && <div className="text-xs text-ember">{t("shell.owner")}</div>}
-          <button onClick={signOut} className="mt-2 text-mist/70 hover:text-white">
+          <button onClick={signOut} className="mt-2 font-medium text-mist/90 hover:text-white">
             {t("shell.signOut")}
           </button>
         </div>
@@ -74,7 +74,7 @@ function Frame({ me }: { me: Me }) {
         />
         <header
           className={`relative z-10 flex items-center justify-end gap-2 border-b px-8 py-3 ${
-            prod ? "border-ember/30 bg-ember/5" : "border-pine/10 bg-white"
+            prod ? "border-ember/30 bg-ember/10 backdrop-blur-xl" : "border-white/60 bg-white/50 backdrop-blur-xl"
           }`}
         >
           <Switcher me={me} />

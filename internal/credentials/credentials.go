@@ -217,7 +217,6 @@ var parsers = map[string]func([]byte) (string, error){
 	},
 }
 
-
 // Parser returns the check for a provider's uploaded credential: it validates the file
 // and names it for people (the fingerprint) without revealing it.
 func Parser(provider string) (func([]byte) (string, error), bool) {

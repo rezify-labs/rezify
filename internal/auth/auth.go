@@ -54,6 +54,15 @@ var knownScopes = []string{ScopeSend, ScopeSubscribersWrite, ScopeSubscribersRea
 // expired and malformed keys are indistinguishable from outside.
 var ErrUnauthenticated = errors.New("auth: invalid or expired API key")
 
+// ErrBadKeyRequest marks CreateKey's rule failures, whose messages are safe to show;
+// any other CreateKey error is the database's.
+var ErrBadKeyRequest = errors.New("auth")
+
+// ErrKeyNotFound is RevokeKey's answer for a key that is missing or already revoked.
+var ErrKeyNotFound = errors.New("auth: key not found or already revoked")
+
+func badKeyRequest(msg string) error { return fmt.Errorf("%w: %s", ErrBadKeyRequest, msg) }
+
 // NewKey returns a new key (show it once), its SHA-256 and the prefix that identifies
 // it in the dashboard.
 func NewKey(live bool) (key string, hash [32]byte, display string) {
@@ -219,21 +228,22 @@ func (a *Authenticator) CreateKey(ctx context.Context, r CreateKeyRequest) (stri
 	}
 	switch {
 	case len(r.EnvIDs) == 0:
-		return "", db.ApiKey{}, errors.New("auth: a key needs at least one environment")
+		return "", db.ApiKey{}, badKeyRequest("a key needs at least one environment")
 	case len(r.Scopes) == 0:
-		return "", db.ApiKey{}, errors.New("auth: a key needs at least one scope")
+		return "", db.ApiKey{}, badKeyRequest("a key needs at least one scope")
 	case r.Lane != "any" && r.Lane != "transactional" && r.Lane != "bulk":
-		return "", db.ApiKey{}, errors.New("auth: lane must be any, transactional or bulk")
+		return "", db.ApiKey{}, badKeyRequest("lane must be any, transactional or bulk")
 	case r.ExpiresAt != nil && !r.ExpiresAt.After(a.now()):
-		return "", db.ApiKey{}, errors.New("auth: expiry must be in the future")
+		return "", db.ApiKey{}, badKeyRequest("expiry must be in the future")
 	case r.Actor == "":
-		return "", db.ApiKey{}, errors.New("auth: the issuing actor is required for the audit log")
+		return "", db.ApiKey{}, badKeyRequest("the issuing actor is required for the audit log")
 	}
 	for _, s := range r.Scopes {
 		if !slices.Contains(knownScopes, s) {
-			return "", db.ApiKey{}, fmt.Errorf("auth: unknown scope %q", s)
+			return "", db.ApiKey{}, badKeyRequest(fmt.Sprintf("unknown scope %q", s))
 		}
 	}
+	r.Scopes = slices.Compact(slices.Sorted(slices.Values(r.Scopes)))
 	r.EnvIDs = slices.Clone(r.EnvIDs)
 	slices.SortFunc(r.EnvIDs, func(x, y uuid.UUID) int { return strings.Compare(x.String(), y.String()) })
 	r.EnvIDs = slices.Compact(r.EnvIDs)
@@ -246,12 +256,12 @@ func (a *Authenticator) CreateKey(ctx context.Context, r CreateKeyRequest) (stri
 			return err
 		}
 		if len(kinds) != len(r.EnvIDs) {
-			return errors.New("auth: unknown environment")
+			return badKeyRequest("unknown environment")
 		}
 		live := kinds[0].Kind == "production"
 		for _, k := range kinds {
 			if (k.Kind == "production") != live {
-				return errors.New("auth: one key cannot cover both development and production environments")
+				return badKeyRequest("one key cannot cover both development and production environments")
 			}
 		}
 		var hash [32]byte
@@ -286,7 +296,7 @@ func (a *Authenticator) RevokeKey(ctx context.Context, keyID uuid.UUID, actor st
 			return err
 		}
 		if n == 0 {
-			return errors.New("auth: key not found or already revoked")
+			return ErrKeyNotFound
 		}
 		return q.AppendAudit(ctx, db.AppendAuditParams{
 			ID: uuid.Must(uuid.NewV7()), ActorType: "member", ActorID: actor,

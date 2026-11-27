@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/google/uuid"
 	"io"
 	"log/slog"
 	"net"
@@ -17,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/errgroup"
 
@@ -25,6 +25,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/buildinfo"
 	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/config"
+	"github.com/rezify-labs/rezify/internal/dashboardui"
 	"github.com/rezify-labs/rezify/internal/deliver"
 	"github.com/rezify-labs/rezify/internal/egress"
 	"github.com/rezify-labs/rezify/internal/freqcap"
@@ -155,6 +156,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			return err
 		}
 		opts.API, opts.APIPrefixes = h, api.Prefixes
+		opts.Dashboard = dashboardui.Handler()
 	}
 
 	tlsCfg, err := tlsConfig(cfg, st, log)

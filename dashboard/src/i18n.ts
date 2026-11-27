@@ -83,6 +83,7 @@ const en = {
   "keys.done": "Done",
   "keys.none": "No keys yet.",
   "keys.revoke": "Revoke",
+  "keys.revokeConfirm": "Click again to revoke",
   "keys.revoked": "Revoked",
   "keys.expired": "Expired",
   "keys.lastUsed": "Last used",

@@ -45,7 +45,7 @@ export default function Login() {
   const input = "mt-1 w-full rounded-lg border border-pine/20 bg-white px-3 py-2 outline-none focus:border-pine focus:ring-2 focus:ring-pine/20";
   return (
     <div className="grid min-h-screen place-items-center bg-ink px-4">
-      <form onSubmit={submit} className="w-full max-w-sm rounded-2xl bg-white p-8 shadow-xl">
+      <form onSubmit={submit} className="w-full max-w-sm glass p-8 !bg-white/70 shadow-xl">
         <img src="/favicon.svg" alt="" className="mb-4 h-10 w-10" />
         {step === "password" ? (
           <>
@@ -62,8 +62,8 @@ export default function Login() {
         ) : (
           <>
             <h1 className="mb-1 text-xl font-semibold">{t("login.totpTitle")}</h1>
-            <p className="mb-6 text-sm text-ink/70">{t("login.totpHint")}</p>
-            <p className="mb-4 truncate text-sm text-ink/60">{email}</p>
+            <p className="mb-6 text-sm text-ink/80">{t("login.totpHint")}</p>
+            <p className="mb-4 truncate text-sm text-ink/75">{email}</p>
             <label className="mb-6 block text-sm font-medium">
               {t("login.totp")}
               <input

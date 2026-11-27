@@ -23,13 +23,13 @@ export default function Setup() {
   if (!env) return null;
   const forbidden = creds.error instanceof ApiError && creds.error.status === 403;
   return (
-    <div className="max-w-3xl">
-      <h1 className="mb-1 text-2xl font-semibold">{t("setup.title")}</h1>
-      <p className="mb-6 text-ink/70">{t("setup.intro")}</p>
+    <div>
+      <h1 className="mb-1 text-2xl font-bold">{t("setup.title")}</h1>
+      <p className="mb-6 text-ink/80">{t("setup.intro")}</p>
       {forbidden ? (
-        <p className="rounded-xl bg-white p-4 text-sm text-ink/70">{t("setup.adminOnly")}</p>
+        <p className="glass max-w-xl p-4 text-sm text-ink/80">{t("setup.adminOnly")}</p>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
           {providers.map((p) => (
             <ProviderCard key={p.id} env={env.id} provider={p} credential={creds.data?.find((c) => c.provider === p.id)} />
           ))}
@@ -47,19 +47,19 @@ function ProviderCard({ env, provider, credential }: { env: string; provider: (t
     onSuccess: () => queries.invalidateQueries({ queryKey: ["credentials", env] }),
   });
   return (
-    <section className="rounded-2xl border border-pine/10 bg-white/90 p-5 backdrop-blur-sm">
-      <div className="flex items-center justify-between gap-4">
+    <section className="glass p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-medium">{provider.name}</h2>
+          <h2 className="font-semibold">{provider.name}</h2>
           {credential ? (
             <p className="text-sm text-pine">
-              ● {t("setup.connected")} · <span className="text-ink/60">{credential.fingerprint}</span>
+              ● {t("setup.connected")} · <span className="text-ink/75">{credential.fingerprint}</span>
             </p>
           ) : (
-            <p className="text-sm text-ink/50">○ {t("setup.notConnected")}</p>
+            <p className="text-sm text-ink/80">○ {t("setup.notConnected")}</p>
           )}
         </div>
-        <div className="flex shrink-0 gap-2 text-sm">
+        <div className="flex flex-wrap gap-2 text-sm">
           {credential && (
             <button onClick={() => setOpen(open === "test" ? null : "test")} className="rounded-lg bg-pine px-3 py-1.5 font-medium text-white hover:bg-ink">
               {t("setup.test")}
@@ -108,7 +108,7 @@ function Upload({ env, provider, done }: { env: string; provider: (typeof provid
   }
   return (
     <form onSubmit={submit} className="mt-4 border-t border-pine/10 pt-4">
-      <p className="mb-3 text-sm text-ink/70">{t(provider.hint)}</p>
+      <p className="mb-3 text-sm text-ink/80">{t(provider.hint)}</p>
       {provider.id === "apns" && (
         <div className="mb-3 grid grid-cols-3 gap-3">
           {(["key_id", "team_id", "bundle_id"] as const).map((k) => (
@@ -161,7 +161,7 @@ function TestForm({ env, provider }: { env: string; provider: string }) {
         {t("setup.token")}
         <textarea className={`${input} font-mono`} rows={2} required value={token} onChange={(e) => setToken(e.target.value)} />
       </label>
-      <p className="mb-3 text-xs text-ink/60">{t("setup.tokenHint")}</p>
+      <p className="mb-3 text-xs text-ink/75">{t("setup.tokenHint")}</p>
       <button disabled={busy} className="rounded-lg bg-pine px-4 py-2 text-sm font-medium text-white hover:bg-ink disabled:opacity-50">
         {busy ? t("setup.sending") : t("setup.send")}
       </button>

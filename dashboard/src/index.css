@@ -10,5 +10,15 @@
 }
 
 body {
-  @apply bg-mist text-ink antialiased;
+  @apply font-medium text-ink antialiased;
+  background:
+    radial-gradient(40rem 30rem at 85% -10%, rgb(15 90 75 / 0.18), transparent 70%),
+    radial-gradient(30rem 24rem at 10% 110%, rgb(255 106 61 / 0.12), transparent 70%),
+    var(--color-mist);
+  background-attachment: fixed;
+}
+
+/* Frosted panel: translucent white over the page's soft brand gradients. */
+@utility glass {
+  @apply rounded-2xl border border-white/70 bg-white/55 shadow-[0_8px_30px_rgb(8_46_39/0.06)] backdrop-blur-xl;
 }

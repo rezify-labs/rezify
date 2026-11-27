@@ -8,7 +8,7 @@ REDOCLY_VERSION := 2.83.0
 SQLC_IMAGE      := sqlc/sqlc:1.31.1@sha256:70f53171d27b2424e9358869975455a6e955a5aa8e58a998a270a6e34e525537
 SQLC            := docker run --rm -u "$$(id -u):$$(id -g)" -v "$$PWD:/src" -w /src $(SQLC_IMAGE)
 
-.PHONY: build test lint vuln spec-lint tidy-check fakes check sqlc-diff sqlc-generate proto-generate proto-check
+.PHONY: dashboard build test lint vuln spec-lint tidy-check fakes check sqlc-diff sqlc-generate proto-generate proto-check
 
 build:
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/rezify ./cmd/rezify
@@ -50,3 +50,7 @@ proto-generate:
 
 proto-check: proto-generate
 	test -z "$$(git status --porcelain -- internal/gen openapi/gen)"
+
+# The dashboard is built into internal/dashboardui/dist and embedded by make build.
+dashboard:
+	cd dashboard && npm ci && npm run build

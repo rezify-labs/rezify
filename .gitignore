@@ -25,3 +25,6 @@ dashboard/dist/
 .vscode/
 .DS_Store
 dev/.state/
+/internal/dashboardui/dist/*
+!/internal/dashboardui/dist/.gitkeep
+/dashboard/node_modules/

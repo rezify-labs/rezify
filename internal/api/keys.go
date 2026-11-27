@@ -91,9 +91,11 @@ func (k *keyAPI) CreateKey(ctx context.Context, req *rezifyv1.CreateKeyRequest) 
 	secret, row, err := auth.New(k.st).CreateKey(ctx, auth.CreateKeyRequest{
 		ServiceID: svc.ID, EnvIDs: []uuid.UUID{env}, Scopes: req.GetScopes(), Lane: req.GetLane(), ExpiresAt: expires, Actor: memberID(who),
 	})
-	if err != nil {
-		// auth's messages name only the rule that failed (scope, lane).
+	if errors.Is(err, auth.ErrBadKeyRequest) {
+		// auth's rule messages name only the rule that failed (scope, lane).
 		return nil, invalid(strings.TrimPrefix(err.Error(), "auth: "))
+	} else if err != nil {
+		return nil, (&subscribers{st: k.st, log: k.log}).dbError("create key", err)
 	}
 	return &rezifyv1.CreateKeyResponse{Secret: secret, Key: &rezifyv1.ApiKey{
 		Id: row.ID.String(), Service: name, Prefix: row.DisplayPrefix, Live: row.Live, Scopes: row.Scopes, Lane: row.Lane,
@@ -131,7 +133,9 @@ func (k *keyAPI) RevokeKey(ctx context.Context, req *rezifyv1.RevokeKeyRequest) 
 	if len(envs) > 1 && (who.member == nil || !who.member.owner) {
 		return nil, connect.NewError(connect.CodePermissionDenied, "this key also reaches other environments: only an owner can revoke it")
 	}
-	if err := auth.New(k.st).RevokeKey(ctx, id, memberID(who)); err != nil {
+	if err := auth.New(k.st).RevokeKey(ctx, id, memberID(who)); errors.Is(err, auth.ErrKeyNotFound) {
+		return nil, errNoKey
+	} else if err != nil {
 		return nil, (&subscribers{st: k.st, log: k.log}).dbError("revoke key", err)
 	}
 	return &rezifyv1.RevokeKeyResponse{}, nil

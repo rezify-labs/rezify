@@ -4,6 +4,7 @@
 #   dev/up.sh        start (or restart) everything; prints the sign-in details
 #   dev/down.sh      stop Rezify and remove the database container
 set -euo pipefail
+umask 077 # dev/.state holds the master key and the owner password
 cd "$(dirname "$0")/.."
 DIR=dev/.state
 mkdir -p "$DIR"

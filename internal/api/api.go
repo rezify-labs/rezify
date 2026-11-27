@@ -44,6 +44,8 @@ var Prefixes = []string{
 	"/" + rezifyv1connect.NotificationServiceName + "/", "/" + rezifyv1connect.DashboardAuthServiceName + "/",
 	"/" + rezifyv1connect.MemberServiceName + "/", "/" + rezifyv1connect.TemplateServiceName + "/",
 	"/" + rezifyv1connect.WorkflowServiceName + "/", "/" + rezifyv1connect.WebhookServiceName + "/",
+	"/" + rezifyv1connect.WorkspaceServiceName + "/", "/" + rezifyv1connect.CredentialServiceName + "/",
+	"/" + rezifyv1connect.KeyServiceName + "/",
 }
 
 // procedureScopes is the scope each procedure needs. A procedure missing here is denied
