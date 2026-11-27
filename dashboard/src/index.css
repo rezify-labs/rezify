@@ -19,8 +19,10 @@
 body {
   @apply text-ink antialiased;
   background:
-    radial-gradient(60rem 28rem at 70% -10%, rgb(45 180 150 / 0.10), transparent 70%),
-    #f6f9f8;
+    radial-gradient(55rem 32rem at 85% -5%, rgb(45 180 150 / 0.20), transparent 65%),
+    radial-gradient(45rem 30rem at 0% 100%, rgb(15 90 75 / 0.14), transparent 65%),
+    radial-gradient(35rem 24rem at 100% 100%, rgb(255 106 61 / 0.06), transparent 65%),
+    linear-gradient(160deg, #e9f4f0 0%, #dcede7 50%, #d2e8e0 100%);
   background-attachment: fixed;
 }
 
