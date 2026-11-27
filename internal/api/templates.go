@@ -2,15 +2,18 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"regexp"
+	"strconv"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/rezify-labs/rezify/internal/auth"
@@ -253,6 +256,10 @@ func (t *templates) GetWorkflow(ctx context.Context, req *rezifyv1.GetWorkflowRe
 	if err != nil {
 		return nil, t.dbError("get workflow", err)
 	}
+	return &rezifyv1.GetWorkflowResponse{Workflow: workflowOut(w)}, nil
+}
+
+func workflowOut(w db.Workflow) *rezifyv1.Workflow {
 	lane := rezifyv1.Lane_LANE_BULK
 	if w.Lane == "transactional" {
 		lane = rezifyv1.Lane_LANE_TRANSACTIONAL
@@ -261,7 +268,182 @@ func (t *templates) GetWorkflow(ctx context.Context, req *rezifyv1.GetWorkflowRe
 	if w.CapCount != nil && w.CapWindowSeconds != nil {
 		out.FrequencyCap = &rezifyv1.FrequencyCap{Count: *w.CapCount, WindowSeconds: *w.CapWindowSeconds}
 	}
-	return &rezifyv1.GetWorkflowResponse{Workflow: out}, nil
+	return out
+}
+
+// pageSize is a request's page size: 0 means the default, more than the maximum is refused.
+func pageSize(n int32) (int32, error) {
+	switch {
+	case n == 0:
+		return defaultLogPage, nil
+	case n < 0 || n > maxLogPage:
+		return 0, invalid("page_size must be 1 to 100")
+	}
+	return n, nil
+}
+
+// keyCursor is a page token over keys; a key is only [a-z0-9_-], checked on the way back.
+func keyCursor(key string) string { return base64.RawURLEncoding.EncodeToString([]byte(key)) }
+
+func parseKeyCursor(tok string) (string, error) {
+	if tok == "" {
+		return "", nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(tok)
+	if err != nil || !keyRE.Match(b) {
+		return "", errBadPageToken
+	}
+	return string(b), nil
+}
+
+func (t *templates) ListTemplates(ctx context.Context, req *rezifyv1.ListTemplatesRequest) (*rezifyv1.ListTemplatesResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	n, err := pageSize(req.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
+	after, err := parseKeyCursor(req.GetPageToken())
+	if err != nil {
+		return nil, err
+	}
+	var rows []db.ListTemplatesPageRow
+	if err := t.st.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListTemplatesPage(ctx, db.ListTemplatesPageParams{EnvID: env, After: after, N: n + 1})
+		return err
+	}); err != nil {
+		return nil, t.dbError("list templates", err)
+	}
+	out := &rezifyv1.ListTemplatesResponse{}
+	if len(rows) > int(n) {
+		rows = rows[:n]
+		out.NextPageToken = keyCursor(rows[n-1].Key)
+	}
+	for _, r := range rows {
+		out.Templates = append(out.Templates, &rezifyv1.TemplateSummary{
+			Key: r.Key, Version: r.Version, Title: r.Title, UsesSubscriber: r.UsesSubscriber, UpdatedAt: timestamppb.New(r.CreatedAt),
+		})
+	}
+	return out, nil
+}
+
+func (t *templates) ListTemplateVersions(ctx context.Context, req *rezifyv1.ListTemplateVersionsRequest) (*rezifyv1.ListTemplateVersionsResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	if !keyRE.MatchString(req.GetKey()) {
+		return nil, invalid("key must be a template key")
+	}
+	n, err := pageSize(req.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
+	var before int64
+	if tok := req.GetPageToken(); tok != "" {
+		b, err := base64.RawURLEncoding.DecodeString(tok)
+		if err == nil {
+			before, err = strconv.ParseInt(string(b), 10, 32)
+		}
+		if err != nil || before < 2 {
+			return nil, errBadPageToken
+		}
+	}
+	var rows []db.ListTemplateVersionsPageRow
+	if err := t.st.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListTemplateVersionsPage(ctx, db.ListTemplateVersionsPageParams{EnvID: env, Key: req.GetKey(), Before: int32(before), N: n + 1})
+		return err
+	}); err != nil {
+		return nil, t.dbError("list template versions", err)
+	}
+	if len(rows) == 0 && before == 0 {
+		return nil, connect.NewError(connect.CodeNotFound, "template not found")
+	}
+	out := &rezifyv1.ListTemplateVersionsResponse{}
+	if len(rows) > int(n) {
+		rows = rows[:n]
+		out.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(int(rows[n-1].Version))))
+	}
+	for _, r := range rows {
+		out.Versions = append(out.Versions, &rezifyv1.TemplateVersion{Version: r.Version, CreatedBy: r.CreatedBy, CreatedAt: timestamppb.New(r.CreatedAt)})
+	}
+	return out, nil
+}
+
+// maxPreviewSample bounds the sample payload and subscriber of a preview, as a send's
+// payload is bounded.
+const maxPreviewSample = 64 << 10
+
+func (t *templates) RenderPreview(ctx context.Context, req *rezifyv1.RenderPreviewRequest) (*rezifyv1.RenderPreviewResponse, error) {
+	if _, err := environment(ctx, req.GetEnvironmentId()); err != nil {
+		return nil, err
+	}
+	c, uses, err := templateContent(req.GetContent())
+	if err != nil {
+		return nil, err
+	}
+	payload, err := protojson.Marshal(req.GetPayload())
+	if err != nil || len(payload) > maxPreviewSample {
+		return nil, invalid("payload must be a JSON object of at most 64 KiB")
+	}
+	var subscriber map[string]any
+	if s := req.GetSubscriber(); s != nil {
+		if b, err := protojson.Marshal(s); err != nil || len(b) > maxPreviewSample {
+			return nil, invalid("subscriber must be a JSON object of at most 64 KiB")
+		}
+		subscriber = s.AsMap()
+	}
+	if loc := req.GetLocale(); loc != "" {
+		if _, ok := c.Localized[loc]; !ok {
+			return nil, invalid("the content has no variant for this locale")
+		}
+	}
+	c.Templated, c.Payload = true, payload
+	r, err := pipeline.NewRenderer(c)
+	if err == nil {
+		var m pipeline.Message
+		if m, err = r.Message(req.GetLocale(), subscriber); err == nil {
+			return &rezifyv1.RenderPreviewResponse{Title: m.Title, Body: m.Body, ImageUrl: m.ImageURL, Data: m.Data, UsesSubscriber: uses}, nil
+		}
+	}
+	// A render error names the rule a template broke (a limit, a size), never data.
+	return nil, invalid(err.Error())
+}
+
+func (t *templates) ListWorkflows(ctx context.Context, req *rezifyv1.ListWorkflowsRequest) (*rezifyv1.ListWorkflowsResponse, error) {
+	env, err := environment(ctx, req.GetEnvironmentId())
+	if err != nil {
+		return nil, err
+	}
+	n, err := pageSize(req.GetPageSize())
+	if err != nil {
+		return nil, err
+	}
+	after, err := parseKeyCursor(req.GetPageToken())
+	if err != nil {
+		return nil, err
+	}
+	var rows []db.Workflow
+	if err := t.st.InEnv(ctx, env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListWorkflowsPage(ctx, db.ListWorkflowsPageParams{EnvID: env, After: after, N: n + 1})
+		return err
+	}); err != nil {
+		return nil, t.dbError("list workflows", err)
+	}
+	out := &rezifyv1.ListWorkflowsResponse{}
+	if len(rows) > int(n) {
+		rows = rows[:n]
+		out.NextPageToken = keyCursor(rows[n-1].Key)
+	}
+	for _, w := range rows {
+		out.Workflows = append(out.Workflows, workflowOut(w))
+	}
+	return out, nil
 }
 
 // actorRef is the caller as one string, such as "service:<id>" or "member:<id>".

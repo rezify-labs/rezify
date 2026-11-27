@@ -10,6 +10,7 @@ import (
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -651,11 +652,656 @@ func (x *GetWorkflowResponse) GetWorkflow() *Workflow {
 	return nil
 }
 
+type ListTemplatesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	// 1 to 100; 0 means 50.
+	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// From a previous response's next_page_token.
+	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTemplatesRequest) Reset() {
+	*x = ListTemplatesRequest{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTemplatesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTemplatesRequest) ProtoMessage() {}
+
+func (x *ListTemplatesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTemplatesRequest.ProtoReflect.Descriptor instead.
+func (*ListTemplatesRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListTemplatesRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *ListTemplatesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListTemplatesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type TemplateSummary struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The latest version.
+	Version int32 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	// The latest version's default title, as template source.
+	Title          string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	UsesSubscriber bool   `protobuf:"varint,4,opt,name=uses_subscriber,json=usesSubscriber,proto3" json:"uses_subscriber,omitempty"`
+	// When the latest version was saved.
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateSummary) Reset() {
+	*x = TemplateSummary{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateSummary) ProtoMessage() {}
+
+func (x *TemplateSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateSummary.ProtoReflect.Descriptor instead.
+func (*TemplateSummary) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *TemplateSummary) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *TemplateSummary) GetVersion() int32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *TemplateSummary) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *TemplateSummary) GetUsesSubscriber() bool {
+	if x != nil {
+		return x.UsesSubscriber
+	}
+	return false
+}
+
+func (x *TemplateSummary) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+type ListTemplatesResponse struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Templates []*TemplateSummary     `protobuf:"bytes,1,rep,name=templates,proto3" json:"templates,omitempty"`
+	// Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTemplatesResponse) Reset() {
+	*x = ListTemplatesResponse{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTemplatesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTemplatesResponse) ProtoMessage() {}
+
+func (x *ListTemplatesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTemplatesResponse.ProtoReflect.Descriptor instead.
+func (*ListTemplatesResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ListTemplatesResponse) GetTemplates() []*TemplateSummary {
+	if x != nil {
+		return x.Templates
+	}
+	return nil
+}
+
+func (x *ListTemplatesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type ListTemplateVersionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// 1 to 100; 0 means 50.
+	PageSize      int32  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTemplateVersionsRequest) Reset() {
+	*x = ListTemplateVersionsRequest{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTemplateVersionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTemplateVersionsRequest) ProtoMessage() {}
+
+func (x *ListTemplateVersionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTemplateVersionsRequest.ProtoReflect.Descriptor instead.
+func (*ListTemplateVersionsRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ListTemplateVersionsRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *ListTemplateVersionsRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ListTemplateVersionsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListTemplateVersionsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type TemplateVersion struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Version int32                  `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	// Who saved it: "member:<id>" or "service:<id>".
+	CreatedBy     string                 `protobuf:"bytes,2,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateVersion) Reset() {
+	*x = TemplateVersion{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateVersion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateVersion) ProtoMessage() {}
+
+func (x *TemplateVersion) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateVersion.ProtoReflect.Descriptor instead.
+func (*TemplateVersion) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *TemplateVersion) GetVersion() int32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *TemplateVersion) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *TemplateVersion) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+type ListTemplateVersionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Versions      []*TemplateVersion     `protobuf:"bytes,1,rep,name=versions,proto3" json:"versions,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTemplateVersionsResponse) Reset() {
+	*x = ListTemplateVersionsResponse{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTemplateVersionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTemplateVersionsResponse) ProtoMessage() {}
+
+func (x *ListTemplateVersionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTemplateVersionsResponse.ProtoReflect.Descriptor instead.
+func (*ListTemplateVersionsResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ListTemplateVersionsResponse) GetVersions() []*TemplateVersion {
+	if x != nil {
+		return x.Versions
+	}
+	return nil
+}
+
+func (x *ListTemplateVersionsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type RenderPreviewRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	// Template source, as SaveTemplate takes it.
+	Content *Content `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	// A sample send payload.
+	Payload *structpb.Struct `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
+	// A sample subscriber: their attributes, plus external_id.
+	Subscriber *structpb.Struct `protobuf:"bytes,4,opt,name=subscriber,proto3" json:"subscriber,omitempty"`
+	// Which localized variant to render; empty for the default.
+	Locale        string `protobuf:"bytes,5,opt,name=locale,proto3" json:"locale,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenderPreviewRequest) Reset() {
+	*x = RenderPreviewRequest{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenderPreviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenderPreviewRequest) ProtoMessage() {}
+
+func (x *RenderPreviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenderPreviewRequest.ProtoReflect.Descriptor instead.
+func (*RenderPreviewRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RenderPreviewRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *RenderPreviewRequest) GetContent() *Content {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *RenderPreviewRequest) GetPayload() *structpb.Struct {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *RenderPreviewRequest) GetSubscriber() *structpb.Struct {
+	if x != nil {
+		return x.Subscriber
+	}
+	return nil
+}
+
+func (x *RenderPreviewRequest) GetLocale() string {
+	if x != nil {
+		return x.Locale
+	}
+	return ""
+}
+
+type RenderPreviewResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Title          string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	Body           string                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
+	ImageUrl       string                 `protobuf:"bytes,3,opt,name=image_url,json=imageUrl,proto3" json:"image_url,omitempty"`
+	Data           map[string]string      `protobuf:"bytes,4,rep,name=data,proto3" json:"data,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	UsesSubscriber bool                   `protobuf:"varint,5,opt,name=uses_subscriber,json=usesSubscriber,proto3" json:"uses_subscriber,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RenderPreviewResponse) Reset() {
+	*x = RenderPreviewResponse{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenderPreviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenderPreviewResponse) ProtoMessage() {}
+
+func (x *RenderPreviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenderPreviewResponse.ProtoReflect.Descriptor instead.
+func (*RenderPreviewResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *RenderPreviewResponse) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *RenderPreviewResponse) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *RenderPreviewResponse) GetImageUrl() string {
+	if x != nil {
+		return x.ImageUrl
+	}
+	return ""
+}
+
+func (x *RenderPreviewResponse) GetData() map[string]string {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *RenderPreviewResponse) GetUsesSubscriber() bool {
+	if x != nil {
+		return x.UsesSubscriber
+	}
+	return false
+}
+
+type ListWorkflowsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	// 1 to 100; 0 means 50.
+	PageSize      int32  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorkflowsRequest) Reset() {
+	*x = ListWorkflowsRequest{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorkflowsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorkflowsRequest) ProtoMessage() {}
+
+func (x *ListWorkflowsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorkflowsRequest.ProtoReflect.Descriptor instead.
+func (*ListWorkflowsRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListWorkflowsRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *ListWorkflowsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListWorkflowsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListWorkflowsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Workflows     []*Workflow            `protobuf:"bytes,1,rep,name=workflows,proto3" json:"workflows,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorkflowsResponse) Reset() {
+	*x = ListWorkflowsResponse{}
+	mi := &file_rezify_v1_templates_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorkflowsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorkflowsResponse) ProtoMessage() {}
+
+func (x *ListWorkflowsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_templates_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorkflowsResponse.ProtoReflect.Descriptor instead.
+func (*ListWorkflowsResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_templates_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ListWorkflowsResponse) GetWorkflows() []*Workflow {
+	if x != nil {
+		return x.Workflows
+	}
+	return nil
+}
+
+func (x *ListWorkflowsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
 var File_rezify_v1_templates_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_templates_proto_rawDesc = "" +
 	"\n" +
-	"\x19rezify/v1/templates.proto\x12\trezify.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1drezify/v1/notifications.proto\"|\n" +
+	"\x19rezify/v1/templates.proto\x12\trezify.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1drezify/v1/notifications.proto\"|\n" +
 	"\x13SaveTemplateRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12,\n" +
@@ -694,13 +1340,72 @@ const file_rezify_v1_templates_proto_rawDesc = "" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\"F\n" +
 	"\x13GetWorkflowResponse\x12/\n" +
-	"\bworkflow\x18\x01 \x01(\v2\x13.rezify.v1.WorkflowR\bworkflow2\xab\x02\n" +
+	"\bworkflow\x18\x01 \x01(\v2\x13.rezify.v1.WorkflowR\bworkflow\"y\n" +
+	"\x14ListTemplatesRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"\xb7\x01\n" +
+	"\x0fTemplateSummary\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x05R\aversion\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12'\n" +
+	"\x0fuses_subscriber\x18\x04 \x01(\bR\x0eusesSubscriber\x129\n" +
+	"\n" +
+	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"y\n" +
+	"\x15ListTemplatesResponse\x128\n" +
+	"\ttemplates\x18\x01 \x03(\v2\x1a.rezify.v1.TemplateSummaryR\ttemplates\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x92\x01\n" +
+	"\x1bListTemplateVersionsRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"\x85\x01\n" +
+	"\x0fTemplateVersion\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\x05R\aversion\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x02 \x01(\tR\tcreatedBy\x129\n" +
+	"\n" +
+	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"~\n" +
+	"\x1cListTemplateVersionsResponse\x126\n" +
+	"\bversions\x18\x01 \x03(\v2\x1a.rezify.v1.TemplateVersionR\bversions\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xef\x01\n" +
+	"\x14RenderPreviewRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12,\n" +
+	"\acontent\x18\x02 \x01(\v2\x12.rezify.v1.ContentR\acontent\x121\n" +
+	"\apayload\x18\x03 \x01(\v2\x17.google.protobuf.StructR\apayload\x127\n" +
+	"\n" +
+	"subscriber\x18\x04 \x01(\v2\x17.google.protobuf.StructR\n" +
+	"subscriber\x12\x16\n" +
+	"\x06locale\x18\x05 \x01(\tR\x06locale\"\x80\x02\n" +
+	"\x15RenderPreviewResponse\x12\x14\n" +
+	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
+	"\x04body\x18\x02 \x01(\tR\x04body\x12\x1b\n" +
+	"\timage_url\x18\x03 \x01(\tR\bimageUrl\x12>\n" +
+	"\x04data\x18\x04 \x03(\v2*.rezify.v1.RenderPreviewResponse.DataEntryR\x04data\x12'\n" +
+	"\x0fuses_subscriber\x18\x05 \x01(\bR\x0eusesSubscriber\x1a7\n" +
+	"\tDataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"y\n" +
+	"\x14ListWorkflowsRequest\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"r\n" +
+	"\x15ListWorkflowsResponse\x121\n" +
+	"\tworkflows\x18\x01 \x03(\v2\x13.rezify.v1.WorkflowR\tworkflows\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken2\xf8\x05\n" +
 	"\x0fTemplateService\x12\x8d\x01\n" +
 	"\fSaveTemplate\x12\x1e.rezify.v1.SaveTemplateRequest\x1a\x1f.rezify.v1.SaveTemplateResponse\"<\x82\xd3\xe4\x93\x026:\x01*\x1a1/v1/environments/{environment_id}/templates/{key}\x12\x87\x01\n" +
-	"\vGetTemplate\x12\x1d.rezify.v1.GetTemplateRequest\x1a\x1e.rezify.v1.GetTemplateResponse\"9\x82\xd3\xe4\x93\x023\x121/v1/environments/{environment_id}/templates/{key}2\xab\x02\n" +
+	"\vGetTemplate\x12\x1d.rezify.v1.GetTemplateRequest\x1a\x1e.rezify.v1.GetTemplateResponse\"9\x82\xd3\xe4\x93\x023\x121/v1/environments/{environment_id}/templates/{key}\x12\x87\x01\n" +
+	"\rListTemplates\x12\x1f.rezify.v1.ListTemplatesRequest\x1a .rezify.v1.ListTemplatesResponse\"3\x82\xd3\xe4\x93\x02-\x12+/v1/environments/{environment_id}/templates\x12\xab\x01\n" +
+	"\x14ListTemplateVersions\x12&.rezify.v1.ListTemplateVersionsRequest\x1a'.rezify.v1.ListTemplateVersionsResponse\"B\x82\xd3\xe4\x93\x02<\x12:/v1/environments/{environment_id}/templates/{key}/versions\x12\x92\x01\n" +
+	"\rRenderPreview\x12\x1f.rezify.v1.RenderPreviewRequest\x1a .rezify.v1.RenderPreviewResponse\">\x82\xd3\xe4\x93\x028:\x01*\"3/v1/environments/{environment_id}/templates:preview2\xb5\x03\n" +
 	"\x0fWorkflowService\x12\x8d\x01\n" +
 	"\fSaveWorkflow\x12\x1e.rezify.v1.SaveWorkflowRequest\x1a\x1f.rezify.v1.SaveWorkflowResponse\"<\x82\xd3\xe4\x93\x026:\x01*\x1a1/v1/environments/{environment_id}/workflows/{key}\x12\x87\x01\n" +
-	"\vGetWorkflow\x12\x1d.rezify.v1.GetWorkflowRequest\x1a\x1e.rezify.v1.GetWorkflowResponse\"9\x82\xd3\xe4\x93\x023\x121/v1/environments/{environment_id}/workflows/{key}B?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
+	"\vGetWorkflow\x12\x1d.rezify.v1.GetWorkflowRequest\x1a\x1e.rezify.v1.GetWorkflowResponse\"9\x82\xd3\xe4\x93\x023\x121/v1/environments/{environment_id}/workflows/{key}\x12\x87\x01\n" +
+	"\rListWorkflows\x12\x1f.rezify.v1.ListWorkflowsRequest\x1a .rezify.v1.ListWorkflowsResponse\"3\x82\xd3\xe4\x93\x02-\x12+/v1/environments/{environment_id}/workflowsB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
 
 var (
 	file_rezify_v1_templates_proto_rawDescOnce sync.Once
@@ -714,45 +1419,74 @@ func file_rezify_v1_templates_proto_rawDescGZIP() []byte {
 	return file_rezify_v1_templates_proto_rawDescData
 }
 
-var file_rezify_v1_templates_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_rezify_v1_templates_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_rezify_v1_templates_proto_goTypes = []any{
-	(*SaveTemplateRequest)(nil),   // 0: rezify.v1.SaveTemplateRequest
-	(*SaveTemplateResponse)(nil),  // 1: rezify.v1.SaveTemplateResponse
-	(*GetTemplateRequest)(nil),    // 2: rezify.v1.GetTemplateRequest
-	(*Template)(nil),              // 3: rezify.v1.Template
-	(*GetTemplateResponse)(nil),   // 4: rezify.v1.GetTemplateResponse
-	(*Workflow)(nil),              // 5: rezify.v1.Workflow
-	(*FrequencyCap)(nil),          // 6: rezify.v1.FrequencyCap
-	(*SaveWorkflowRequest)(nil),   // 7: rezify.v1.SaveWorkflowRequest
-	(*SaveWorkflowResponse)(nil),  // 8: rezify.v1.SaveWorkflowResponse
-	(*GetWorkflowRequest)(nil),    // 9: rezify.v1.GetWorkflowRequest
-	(*GetWorkflowResponse)(nil),   // 10: rezify.v1.GetWorkflowResponse
-	(*Content)(nil),               // 11: rezify.v1.Content
-	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
-	(Lane)(0),                     // 13: rezify.v1.Lane
+	(*SaveTemplateRequest)(nil),          // 0: rezify.v1.SaveTemplateRequest
+	(*SaveTemplateResponse)(nil),         // 1: rezify.v1.SaveTemplateResponse
+	(*GetTemplateRequest)(nil),           // 2: rezify.v1.GetTemplateRequest
+	(*Template)(nil),                     // 3: rezify.v1.Template
+	(*GetTemplateResponse)(nil),          // 4: rezify.v1.GetTemplateResponse
+	(*Workflow)(nil),                     // 5: rezify.v1.Workflow
+	(*FrequencyCap)(nil),                 // 6: rezify.v1.FrequencyCap
+	(*SaveWorkflowRequest)(nil),          // 7: rezify.v1.SaveWorkflowRequest
+	(*SaveWorkflowResponse)(nil),         // 8: rezify.v1.SaveWorkflowResponse
+	(*GetWorkflowRequest)(nil),           // 9: rezify.v1.GetWorkflowRequest
+	(*GetWorkflowResponse)(nil),          // 10: rezify.v1.GetWorkflowResponse
+	(*ListTemplatesRequest)(nil),         // 11: rezify.v1.ListTemplatesRequest
+	(*TemplateSummary)(nil),              // 12: rezify.v1.TemplateSummary
+	(*ListTemplatesResponse)(nil),        // 13: rezify.v1.ListTemplatesResponse
+	(*ListTemplateVersionsRequest)(nil),  // 14: rezify.v1.ListTemplateVersionsRequest
+	(*TemplateVersion)(nil),              // 15: rezify.v1.TemplateVersion
+	(*ListTemplateVersionsResponse)(nil), // 16: rezify.v1.ListTemplateVersionsResponse
+	(*RenderPreviewRequest)(nil),         // 17: rezify.v1.RenderPreviewRequest
+	(*RenderPreviewResponse)(nil),        // 18: rezify.v1.RenderPreviewResponse
+	(*ListWorkflowsRequest)(nil),         // 19: rezify.v1.ListWorkflowsRequest
+	(*ListWorkflowsResponse)(nil),        // 20: rezify.v1.ListWorkflowsResponse
+	nil,                                  // 21: rezify.v1.RenderPreviewResponse.DataEntry
+	(*Content)(nil),                      // 22: rezify.v1.Content
+	(*timestamppb.Timestamp)(nil),        // 23: google.protobuf.Timestamp
+	(Lane)(0),                            // 24: rezify.v1.Lane
+	(*structpb.Struct)(nil),              // 25: google.protobuf.Struct
 }
 var file_rezify_v1_templates_proto_depIdxs = []int32{
-	11, // 0: rezify.v1.SaveTemplateRequest.content:type_name -> rezify.v1.Content
-	11, // 1: rezify.v1.Template.content:type_name -> rezify.v1.Content
-	12, // 2: rezify.v1.Template.created_at:type_name -> google.protobuf.Timestamp
+	22, // 0: rezify.v1.SaveTemplateRequest.content:type_name -> rezify.v1.Content
+	22, // 1: rezify.v1.Template.content:type_name -> rezify.v1.Content
+	23, // 2: rezify.v1.Template.created_at:type_name -> google.protobuf.Timestamp
 	3,  // 3: rezify.v1.GetTemplateResponse.template:type_name -> rezify.v1.Template
-	13, // 4: rezify.v1.Workflow.lane:type_name -> rezify.v1.Lane
+	24, // 4: rezify.v1.Workflow.lane:type_name -> rezify.v1.Lane
 	6,  // 5: rezify.v1.Workflow.frequency_cap:type_name -> rezify.v1.FrequencyCap
 	5,  // 6: rezify.v1.SaveWorkflowRequest.workflow:type_name -> rezify.v1.Workflow
 	5,  // 7: rezify.v1.GetWorkflowResponse.workflow:type_name -> rezify.v1.Workflow
-	0,  // 8: rezify.v1.TemplateService.SaveTemplate:input_type -> rezify.v1.SaveTemplateRequest
-	2,  // 9: rezify.v1.TemplateService.GetTemplate:input_type -> rezify.v1.GetTemplateRequest
-	7,  // 10: rezify.v1.WorkflowService.SaveWorkflow:input_type -> rezify.v1.SaveWorkflowRequest
-	9,  // 11: rezify.v1.WorkflowService.GetWorkflow:input_type -> rezify.v1.GetWorkflowRequest
-	1,  // 12: rezify.v1.TemplateService.SaveTemplate:output_type -> rezify.v1.SaveTemplateResponse
-	4,  // 13: rezify.v1.TemplateService.GetTemplate:output_type -> rezify.v1.GetTemplateResponse
-	8,  // 14: rezify.v1.WorkflowService.SaveWorkflow:output_type -> rezify.v1.SaveWorkflowResponse
-	10, // 15: rezify.v1.WorkflowService.GetWorkflow:output_type -> rezify.v1.GetWorkflowResponse
-	12, // [12:16] is the sub-list for method output_type
-	8,  // [8:12] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	23, // 8: rezify.v1.TemplateSummary.updated_at:type_name -> google.protobuf.Timestamp
+	12, // 9: rezify.v1.ListTemplatesResponse.templates:type_name -> rezify.v1.TemplateSummary
+	23, // 10: rezify.v1.TemplateVersion.created_at:type_name -> google.protobuf.Timestamp
+	15, // 11: rezify.v1.ListTemplateVersionsResponse.versions:type_name -> rezify.v1.TemplateVersion
+	22, // 12: rezify.v1.RenderPreviewRequest.content:type_name -> rezify.v1.Content
+	25, // 13: rezify.v1.RenderPreviewRequest.payload:type_name -> google.protobuf.Struct
+	25, // 14: rezify.v1.RenderPreviewRequest.subscriber:type_name -> google.protobuf.Struct
+	21, // 15: rezify.v1.RenderPreviewResponse.data:type_name -> rezify.v1.RenderPreviewResponse.DataEntry
+	5,  // 16: rezify.v1.ListWorkflowsResponse.workflows:type_name -> rezify.v1.Workflow
+	0,  // 17: rezify.v1.TemplateService.SaveTemplate:input_type -> rezify.v1.SaveTemplateRequest
+	2,  // 18: rezify.v1.TemplateService.GetTemplate:input_type -> rezify.v1.GetTemplateRequest
+	11, // 19: rezify.v1.TemplateService.ListTemplates:input_type -> rezify.v1.ListTemplatesRequest
+	14, // 20: rezify.v1.TemplateService.ListTemplateVersions:input_type -> rezify.v1.ListTemplateVersionsRequest
+	17, // 21: rezify.v1.TemplateService.RenderPreview:input_type -> rezify.v1.RenderPreviewRequest
+	7,  // 22: rezify.v1.WorkflowService.SaveWorkflow:input_type -> rezify.v1.SaveWorkflowRequest
+	9,  // 23: rezify.v1.WorkflowService.GetWorkflow:input_type -> rezify.v1.GetWorkflowRequest
+	19, // 24: rezify.v1.WorkflowService.ListWorkflows:input_type -> rezify.v1.ListWorkflowsRequest
+	1,  // 25: rezify.v1.TemplateService.SaveTemplate:output_type -> rezify.v1.SaveTemplateResponse
+	4,  // 26: rezify.v1.TemplateService.GetTemplate:output_type -> rezify.v1.GetTemplateResponse
+	13, // 27: rezify.v1.TemplateService.ListTemplates:output_type -> rezify.v1.ListTemplatesResponse
+	16, // 28: rezify.v1.TemplateService.ListTemplateVersions:output_type -> rezify.v1.ListTemplateVersionsResponse
+	18, // 29: rezify.v1.TemplateService.RenderPreview:output_type -> rezify.v1.RenderPreviewResponse
+	8,  // 30: rezify.v1.WorkflowService.SaveWorkflow:output_type -> rezify.v1.SaveWorkflowResponse
+	10, // 31: rezify.v1.WorkflowService.GetWorkflow:output_type -> rezify.v1.GetWorkflowResponse
+	20, // 32: rezify.v1.WorkflowService.ListWorkflows:output_type -> rezify.v1.ListWorkflowsResponse
+	25, // [25:33] is the sub-list for method output_type
+	17, // [17:25] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_templates_proto_init() }
@@ -767,7 +1501,7 @@ func file_rezify_v1_templates_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_templates_proto_rawDesc), len(file_rezify_v1_templates_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

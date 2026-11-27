@@ -100,3 +100,33 @@ export const listKeys = (env: string) => api<{ keys?: ApiKey[] }>("GET", keyBase
 export const createKey = (env: string, body: { service: string; scopes: string[]; lane: string; expiresInDays: number }) =>
   api<{ key: ApiKey; secret: string }>("POST", keyBase(env), body);
 export const revokeKey = (env: string, id: string) => api("POST", `${keyBase(env)}/${id}/revoke`, {});
+
+export type Content = { title?: string; body?: string; imageUrl?: string; data?: Record<string, string>; localized?: Record<string, { title?: string; body?: string; imageUrl?: string }> };
+export type TemplateSummary = { key: string; version: number; title?: string; usesSubscriber?: boolean; updatedAt?: string };
+export type TemplateVersion = { version: number; createdBy: string; createdAt: string };
+export type Template = { key: string; version: number; content?: Content; usesSubscriber?: boolean; createdAt?: string };
+export type Workflow = { key: string; category: string; lane?: string; critical?: boolean; templateKey: string; frequencyCap?: { count: number; windowSeconds: number } };
+export type Preview = { title?: string; body?: string; imageUrl?: string; data?: Record<string, string>; usesSubscriber?: boolean };
+export type Page<T> = { items: T[]; next?: string };
+
+const envBase = (env: string) => `/v1/environments/${env}`;
+const qs = (p: Record<string, string | number | undefined>) =>
+  "?" + Object.entries(p).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join("&");
+
+export const listTemplates = (env: string, pageToken?: string) =>
+  api<{ templates?: TemplateSummary[]; nextPageToken?: string }>("GET", `${envBase(env)}/templates${qs({ pageSize: 100, pageToken })}`).then(
+    (r): Page<TemplateSummary> => ({ items: r.templates ?? [], next: r.nextPageToken }),
+  );
+export const listTemplateVersions = (env: string, key: string) =>
+  api<{ versions?: TemplateVersion[] }>("GET", `${envBase(env)}/templates/${key}/versions${qs({ pageSize: 100 })}`).then((r) => r.versions ?? []);
+export const getTemplate = (env: string, key: string, version = 0) =>
+  api<{ template: Template }>("GET", `${envBase(env)}/templates/${key}${qs({ version: version || undefined })}`).then((r) => r.template);
+export const saveTemplate = (env: string, key: string, content: Content) =>
+  api<{ version: number }>("PUT", `${envBase(env)}/templates/${key}`, { content }).then((r) => r.version);
+export const renderPreview = (env: string, body: { content: Content; payload?: unknown; subscriber?: unknown; locale?: string }) =>
+  api<Preview>("POST", `${envBase(env)}/templates:preview`, body);
+export const listWorkflows = (env: string, pageToken?: string) =>
+  api<{ workflows?: Workflow[]; nextPageToken?: string }>("GET", `${envBase(env)}/workflows${qs({ pageSize: 100, pageToken })}`).then(
+    (r): Page<Workflow> => ({ items: r.workflows ?? [], next: r.nextPageToken }),
+  );
+export const saveWorkflow = (env: string, w: Workflow) => api("PUT", `${envBase(env)}/workflows/${w.key}`, { workflow: w });

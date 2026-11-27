@@ -191,3 +191,29 @@ DELETE FROM notification_approvals WHERE notification_id IN (
     SELECT notification_id FROM notification_approvals
     WHERE env_id = @env_id::uuid AND decision IS NOT NULL AND decided_at < now() - interval '30 days'
     LIMIT 10000);
+
+-- name: ListTemplatesPage :many
+-- Each template's latest version, by key after @after (keyset), at most @n. One index
+-- probe per key (UNIQUE (env_id, key, version)), never a scan of every version.
+WITH RECURSIVE k AS (
+    (SELECT key FROM templates WHERE env_id = @env_id::uuid AND key > @after::text ORDER BY key LIMIT 1)
+    UNION ALL
+    SELECT (SELECT t.key FROM templates t WHERE t.env_id = @env_id::uuid AND t.key > k.key ORDER BY t.key LIMIT 1)
+    FROM k WHERE k.key IS NOT NULL
+)
+SELECT l.key, l.version, l.title, l.uses_subscriber, l.created_at
+FROM (SELECT key FROM k WHERE key IS NOT NULL LIMIT @n::integer) keys
+JOIN LATERAL (
+    SELECT t.key, t.version, COALESCE(t.content->>'title', '')::text AS title, t.uses_subscriber, t.created_at
+    FROM templates t WHERE t.env_id = @env_id::uuid AND t.key = keys.key ORDER BY t.version DESC LIMIT 1
+) l ON true
+ORDER BY l.key;
+
+-- name: ListTemplateVersionsPage :many
+-- One template's versions below @before (0: from the newest), newest first.
+SELECT version, created_by, created_at FROM templates
+WHERE env_id = @env_id::uuid AND key = @key::text AND (@before::integer = 0 OR version < @before::integer)
+ORDER BY version DESC LIMIT @n::integer;
+
+-- name: ListWorkflowsPage :many
+SELECT * FROM workflows WHERE env_id = @env_id::uuid AND key > @after::text ORDER BY key LIMIT @n::integer;

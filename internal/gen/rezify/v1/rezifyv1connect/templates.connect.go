@@ -32,12 +32,24 @@ const (
 	// TemplateServiceGetTemplateProcedure is the procedure name of the TemplateService's GetTemplate
 	// RPC.
 	TemplateServiceGetTemplateProcedure = "/rezify.v1.TemplateService/GetTemplate"
+	// TemplateServiceListTemplatesProcedure is the procedure name of the TemplateService's
+	// ListTemplates RPC.
+	TemplateServiceListTemplatesProcedure = "/rezify.v1.TemplateService/ListTemplates"
+	// TemplateServiceListTemplateVersionsProcedure is the procedure name of the TemplateService's
+	// ListTemplateVersions RPC.
+	TemplateServiceListTemplateVersionsProcedure = "/rezify.v1.TemplateService/ListTemplateVersions"
+	// TemplateServiceRenderPreviewProcedure is the procedure name of the TemplateService's
+	// RenderPreview RPC.
+	TemplateServiceRenderPreviewProcedure = "/rezify.v1.TemplateService/RenderPreview"
 	// WorkflowServiceSaveWorkflowProcedure is the procedure name of the WorkflowService's SaveWorkflow
 	// RPC.
 	WorkflowServiceSaveWorkflowProcedure = "/rezify.v1.WorkflowService/SaveWorkflow"
 	// WorkflowServiceGetWorkflowProcedure is the procedure name of the WorkflowService's GetWorkflow
 	// RPC.
 	WorkflowServiceGetWorkflowProcedure = "/rezify.v1.WorkflowService/GetWorkflow"
+	// WorkflowServiceListWorkflowsProcedure is the procedure name of the WorkflowService's
+	// ListWorkflows RPC.
+	WorkflowServiceListWorkflowsProcedure = "/rezify.v1.WorkflowService/ListWorkflows"
 )
 
 var (
@@ -55,6 +67,27 @@ var (
 			Procedure:  TemplateServiceGetTemplateProcedure,
 		}
 	})
+	templateServiceListTemplatesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_templates_proto.Services().ByName("TemplateService").Methods().ByName("ListTemplates"),
+			Procedure:  TemplateServiceListTemplatesProcedure,
+		}
+	})
+	templateServiceListTemplateVersionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_templates_proto.Services().ByName("TemplateService").Methods().ByName("ListTemplateVersions"),
+			Procedure:  TemplateServiceListTemplateVersionsProcedure,
+		}
+	})
+	templateServiceRenderPreviewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_templates_proto.Services().ByName("TemplateService").Methods().ByName("RenderPreview"),
+			Procedure:  TemplateServiceRenderPreviewProcedure,
+		}
+	})
 )
 
 // TemplateServiceClient is a client for the rezify.v1.TemplateService service.
@@ -62,6 +95,13 @@ type TemplateServiceClient interface {
 	SaveTemplate(context.Context, *v1.SaveTemplateRequest) (*v1.SaveTemplateResponse, error)
 	// GetTemplate returns a version; version 0 is the latest.
 	GetTemplate(context.Context, *v1.GetTemplateRequest) (*v1.GetTemplateResponse, error)
+	// ListTemplates lists templates by key, each with its latest version.
+	ListTemplates(context.Context, *v1.ListTemplatesRequest) (*v1.ListTemplatesResponse, error)
+	// ListTemplateVersions lists one template's versions, newest first.
+	ListTemplateVersions(context.Context, *v1.ListTemplateVersionsRequest) (*v1.ListTemplateVersionsResponse, error)
+	// RenderPreview renders content as one subscriber would receive it, without sending
+	// or storing anything.
+	RenderPreview(context.Context, *v1.RenderPreviewRequest) (*v1.RenderPreviewResponse, error)
 }
 
 // NewTemplateServiceClient constructs a client for the rezify.v1.TemplateService service. Multiple
@@ -75,6 +115,13 @@ type TemplateServiceHandler interface {
 	SaveTemplate(context.Context, *v1.SaveTemplateRequest) (*v1.SaveTemplateResponse, error)
 	// GetTemplate returns a version; version 0 is the latest.
 	GetTemplate(context.Context, *v1.GetTemplateRequest) (*v1.GetTemplateResponse, error)
+	// ListTemplates lists templates by key, each with its latest version.
+	ListTemplates(context.Context, *v1.ListTemplatesRequest) (*v1.ListTemplatesResponse, error)
+	// ListTemplateVersions lists one template's versions, newest first.
+	ListTemplateVersions(context.Context, *v1.ListTemplateVersionsRequest) (*v1.ListTemplateVersionsResponse, error)
+	// RenderPreview renders content as one subscriber would receive it, without sending
+	// or storing anything.
+	RenderPreview(context.Context, *v1.RenderPreviewRequest) (*v1.RenderPreviewResponse, error)
 }
 
 // RegisterTemplateServiceHandler registers svc as the rezify.v1.TemplateService implementation on
@@ -84,6 +131,9 @@ func RegisterTemplateServiceHandler(server *connect.Server, svc TemplateServiceH
 	server.Register(
 		connect.Method{Spec: templateServiceSaveTemplateSpec(), Handler: adapter.saveTemplate},
 		connect.Method{Spec: templateServiceGetTemplateSpec(), Handler: adapter.getTemplate},
+		connect.Method{Spec: templateServiceListTemplatesSpec(), Handler: adapter.listTemplates},
+		connect.Method{Spec: templateServiceListTemplateVersionsSpec(), Handler: adapter.listTemplateVersions},
+		connect.Method{Spec: templateServiceRenderPreviewSpec(), Handler: adapter.renderPreview},
 	)
 }
 
@@ -96,6 +146,18 @@ func (UnimplementedTemplateServiceHandler) SaveTemplate(context.Context, *v1.Sav
 
 func (UnimplementedTemplateServiceHandler) GetTemplate(context.Context, *v1.GetTemplateRequest) (*v1.GetTemplateResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.TemplateService.GetTemplate is not implemented")
+}
+
+func (UnimplementedTemplateServiceHandler) ListTemplates(context.Context, *v1.ListTemplatesRequest) (*v1.ListTemplatesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.TemplateService.ListTemplates is not implemented")
+}
+
+func (UnimplementedTemplateServiceHandler) ListTemplateVersions(context.Context, *v1.ListTemplateVersionsRequest) (*v1.ListTemplateVersionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.TemplateService.ListTemplateVersions is not implemented")
+}
+
+func (UnimplementedTemplateServiceHandler) RenderPreview(context.Context, *v1.RenderPreviewRequest) (*v1.RenderPreviewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.TemplateService.RenderPreview is not implemented")
 }
 
 type templateServiceClient struct {
@@ -113,6 +175,30 @@ func (c *templateServiceClient) SaveTemplate(ctx context.Context, req *v1.SaveTe
 func (c *templateServiceClient) GetTemplate(ctx context.Context, req *v1.GetTemplateRequest) (*v1.GetTemplateResponse, error) {
 	var res v1.GetTemplateResponse
 	if err := c.client.CallUnary(ctx, templateServiceGetTemplateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *templateServiceClient) ListTemplates(ctx context.Context, req *v1.ListTemplatesRequest) (*v1.ListTemplatesResponse, error) {
+	var res v1.ListTemplatesResponse
+	if err := c.client.CallUnary(ctx, templateServiceListTemplatesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *templateServiceClient) ListTemplateVersions(ctx context.Context, req *v1.ListTemplateVersionsRequest) (*v1.ListTemplateVersionsResponse, error) {
+	var res v1.ListTemplateVersionsResponse
+	if err := c.client.CallUnary(ctx, templateServiceListTemplateVersionsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *templateServiceClient) RenderPreview(ctx context.Context, req *v1.RenderPreviewRequest) (*v1.RenderPreviewResponse, error) {
+	var res v1.RenderPreviewResponse
+	if err := c.client.CallUnary(ctx, templateServiceRenderPreviewSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -144,6 +230,42 @@ func (h templateServiceHandler) getTemplate(ctx context.Context, _ connect.Spec,
 	return stream.Send(res)
 }
 
+func (h templateServiceHandler) listTemplates(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListTemplatesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListTemplates(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h templateServiceHandler) listTemplateVersions(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListTemplateVersionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListTemplateVersions(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h templateServiceHandler) renderPreview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenderPreviewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RenderPreview(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 var (
 	workflowServiceSaveWorkflowSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
@@ -159,12 +281,21 @@ var (
 			Procedure:  WorkflowServiceGetWorkflowProcedure,
 		}
 	})
+	workflowServiceListWorkflowsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_templates_proto.Services().ByName("WorkflowService").Methods().ByName("ListWorkflows"),
+			Procedure:  WorkflowServiceListWorkflowsProcedure,
+		}
+	})
 )
 
 // WorkflowServiceClient is a client for the rezify.v1.WorkflowService service.
 type WorkflowServiceClient interface {
 	SaveWorkflow(context.Context, *v1.SaveWorkflowRequest) (*v1.SaveWorkflowResponse, error)
 	GetWorkflow(context.Context, *v1.GetWorkflowRequest) (*v1.GetWorkflowResponse, error)
+	// ListWorkflows lists workflows by key.
+	ListWorkflows(context.Context, *v1.ListWorkflowsRequest) (*v1.ListWorkflowsResponse, error)
 }
 
 // NewWorkflowServiceClient constructs a client for the rezify.v1.WorkflowService service. Multiple
@@ -177,6 +308,8 @@ func NewWorkflowServiceClient(client *connect.Client) WorkflowServiceClient {
 type WorkflowServiceHandler interface {
 	SaveWorkflow(context.Context, *v1.SaveWorkflowRequest) (*v1.SaveWorkflowResponse, error)
 	GetWorkflow(context.Context, *v1.GetWorkflowRequest) (*v1.GetWorkflowResponse, error)
+	// ListWorkflows lists workflows by key.
+	ListWorkflows(context.Context, *v1.ListWorkflowsRequest) (*v1.ListWorkflowsResponse, error)
 }
 
 // RegisterWorkflowServiceHandler registers svc as the rezify.v1.WorkflowService implementation on
@@ -186,6 +319,7 @@ func RegisterWorkflowServiceHandler(server *connect.Server, svc WorkflowServiceH
 	server.Register(
 		connect.Method{Spec: workflowServiceSaveWorkflowSpec(), Handler: adapter.saveWorkflow},
 		connect.Method{Spec: workflowServiceGetWorkflowSpec(), Handler: adapter.getWorkflow},
+		connect.Method{Spec: workflowServiceListWorkflowsSpec(), Handler: adapter.listWorkflows},
 	)
 }
 
@@ -198,6 +332,10 @@ func (UnimplementedWorkflowServiceHandler) SaveWorkflow(context.Context, *v1.Sav
 
 func (UnimplementedWorkflowServiceHandler) GetWorkflow(context.Context, *v1.GetWorkflowRequest) (*v1.GetWorkflowResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WorkflowService.GetWorkflow is not implemented")
+}
+
+func (UnimplementedWorkflowServiceHandler) ListWorkflows(context.Context, *v1.ListWorkflowsRequest) (*v1.ListWorkflowsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.WorkflowService.ListWorkflows is not implemented")
 }
 
 type workflowServiceClient struct {
@@ -215,6 +353,14 @@ func (c *workflowServiceClient) SaveWorkflow(ctx context.Context, req *v1.SaveWo
 func (c *workflowServiceClient) GetWorkflow(ctx context.Context, req *v1.GetWorkflowRequest) (*v1.GetWorkflowResponse, error) {
 	var res v1.GetWorkflowResponse
 	if err := c.client.CallUnary(ctx, workflowServiceGetWorkflowSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workflowServiceClient) ListWorkflows(ctx context.Context, req *v1.ListWorkflowsRequest) (*v1.ListWorkflowsResponse, error) {
+	var res v1.ListWorkflowsResponse
+	if err := c.client.CallUnary(ctx, workflowServiceListWorkflowsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -240,6 +386,18 @@ func (h workflowServiceHandler) getWorkflow(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.GetWorkflow(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workflowServiceHandler) listWorkflows(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListWorkflowsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListWorkflows(ctx, &req)
 	if err != nil {
 		return err
 	}

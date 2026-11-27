@@ -108,6 +108,10 @@ var procedurePermissions = map[string]permission{
 	rezifyv1connect.TemplateServiceGetTemplateProcedure:              permEnvViewer,
 	rezifyv1connect.TemplateServiceSaveTemplateProcedure:             permEnvEditor,
 	rezifyv1connect.WorkflowServiceGetWorkflowProcedure:              permEnvViewer,
+	rezifyv1connect.TemplateServiceListTemplatesProcedure:            permEnvViewer,
+	rezifyv1connect.TemplateServiceListTemplateVersionsProcedure:     permEnvViewer,
+	rezifyv1connect.TemplateServiceRenderPreviewProcedure:            permEnvViewer,
+	rezifyv1connect.WorkflowServiceListWorkflowsProcedure:            permEnvViewer,
 	rezifyv1connect.WorkflowServiceSaveWorkflowProcedure:             permEnvEditor, // critical ones need admin (mayCritical)
 	rezifyv1connect.WebhookServiceListWebhookEndpointsProcedure:      permEnvViewer,
 	rezifyv1connect.WebhookServiceGetWebhookEndpointProcedure:        permEnvViewer,

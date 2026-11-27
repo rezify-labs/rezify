@@ -3,6 +3,7 @@ syntax = "proto3";
 package rezify.v1;
 
 import "google/api/annotations.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "rezify/v1/notifications.proto";
 
@@ -27,6 +28,25 @@ service TemplateService {
   rpc GetTemplate(GetTemplateRequest) returns (GetTemplateResponse) {
     option (google.api.http) = {get: "/v1/environments/{environment_id}/templates/{key}"};
   }
+
+  // ListTemplates lists templates by key, each with its latest version.
+  rpc ListTemplates(ListTemplatesRequest) returns (ListTemplatesResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/templates"};
+  }
+
+  // ListTemplateVersions lists one template's versions, newest first.
+  rpc ListTemplateVersions(ListTemplateVersionsRequest) returns (ListTemplateVersionsResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/templates/{key}/versions"};
+  }
+
+  // RenderPreview renders content as one subscriber would receive it, without sending
+  // or storing anything.
+  rpc RenderPreview(RenderPreviewRequest) returns (RenderPreviewResponse) {
+    option (google.api.http) = {
+      post: "/v1/environments/{environment_id}/templates:preview"
+      body: "*"
+    };
+  }
 }
 
 // WorkflowService stores workflows: what a notification sent by key does. Needs the
@@ -41,6 +61,11 @@ service WorkflowService {
 
   rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse) {
     option (google.api.http) = {get: "/v1/environments/{environment_id}/workflows/{key}"};
+  }
+
+  // ListWorkflows lists workflows by key.
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse) {
+    option (google.api.http) = {get: "/v1/environments/{environment_id}/workflows"};
   }
 }
 
@@ -117,4 +142,81 @@ message GetWorkflowRequest {
 
 message GetWorkflowResponse {
   Workflow workflow = 1;
+}
+
+message ListTemplatesRequest {
+  string environment_id = 1;
+  // 1 to 100; 0 means 50.
+  int32 page_size = 2;
+  // From a previous response's next_page_token.
+  string page_token = 3;
+}
+
+message TemplateSummary {
+  string key = 1;
+  // The latest version.
+  int32 version = 2;
+  // The latest version's default title, as template source.
+  string title = 3;
+  bool uses_subscriber = 4;
+  // When the latest version was saved.
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+message ListTemplatesResponse {
+  repeated TemplateSummary templates = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+message ListTemplateVersionsRequest {
+  string environment_id = 1;
+  string key = 2;
+  // 1 to 100; 0 means 50.
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message TemplateVersion {
+  int32 version = 1;
+  // Who saved it: "member:<id>" or "service:<id>".
+  string created_by = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message ListTemplateVersionsResponse {
+  repeated TemplateVersion versions = 1;
+  string next_page_token = 2;
+}
+
+message RenderPreviewRequest {
+  string environment_id = 1;
+  // Template source, as SaveTemplate takes it.
+  Content content = 2;
+  // A sample send payload.
+  google.protobuf.Struct payload = 3;
+  // A sample subscriber: their attributes, plus external_id.
+  google.protobuf.Struct subscriber = 4;
+  // Which localized variant to render; empty for the default.
+  string locale = 5;
+}
+
+message RenderPreviewResponse {
+  string title = 1;
+  string body = 2;
+  string image_url = 3;
+  map<string, string> data = 4;
+  bool uses_subscriber = 5;
+}
+
+message ListWorkflowsRequest {
+  string environment_id = 1;
+  // 1 to 100; 0 means 50.
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListWorkflowsResponse {
+  repeated Workflow workflows = 1;
+  string next_page_token = 2;
 }
