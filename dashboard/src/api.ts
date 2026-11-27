@@ -247,3 +247,10 @@ export const listSessions = () => api<{ sessions?: Session[] }>("GET", "/v1/dash
 export const revokeSession = (id: string) => api("POST", `/v1/dashboard/sessions/${id}:revoke`, {});
 export const enrollTotp = () => api<{ provisioningUri: string }>("POST", "/v1/dashboard/totp:enroll", {}).then((r) => r.provisioningUri);
 export const confirmTotp = (code: string) => api("POST", "/v1/dashboard/totp:confirm", { code });
+
+export type Preferences = {
+  preferences?: { category: string; channel?: string; enabled?: boolean }[];
+  quietHours?: { startMinute?: number; endMinute?: number; timezone?: string };
+};
+export const getPreferences = (env: string, externalId: string) =>
+  api<Preferences>("GET", `${envBase(env)}/subscribers/${encodeURIComponent(externalId)}/preferences`);

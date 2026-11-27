@@ -95,7 +95,16 @@ function All({ env }: { env: string }) {
 }
 
 function Detail({ env, n }: { env: string; n: NotificationSummary }) {
-  const d = useQuery({ queryKey: ["notification", env, n.id], queryFn: () => getNotification(env, n.id) });
+  // Counts are polled every 2 s while a send may still be delivering (spec section 5).
+  const d = useQuery({
+    queryKey: ["notification", env, n.id],
+    queryFn: () => getNotification(env, n.id),
+    refetchInterval: (q) => {
+      const s = (q.state.data?.status ?? n.status).replace("NOTIFICATION_STATUS_", "");
+      const recent = Date.now() - new Date(n.createdAt).getTime() < 15 * 60_000;
+      return recent && !["FAILED", "REJECTED", "EXPIRED", "PENDING_APPROVAL"].includes(s) ? 2000 : false;
+    },
+  });
   const counts: [string, string | undefined, string][] = [
     ["Sent", d.data?.deliveries?.sent, "text-pine"],
     ["Invalid", d.data?.deliveries?.invalid, "text-amber-700"],
