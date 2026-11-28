@@ -43,6 +43,10 @@ reports the open and opens the push's `url` data when it is on your own origin, 
 Errors are `RezifyError` (`status`, `message`, `retryable`). Registration retries a few
 times in the page; what still fails is finished by the next `start()`.
 
+`unsubscribe()` turns push off for this browser until `subscribe()` is called again.
+The SDK keeps the user's hash in localStorage until logout completes: like any token in
+the page, keep your origin free of XSS.
+
 The SDK calls the client API over the Connect protocol (`POST /rezify.v1.ClientService/...`),
 which the server's CORS policy allows from any origin.
 

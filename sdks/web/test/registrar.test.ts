@@ -102,15 +102,77 @@ describe("Registrar", () => {
     expect(api.calls.slice(1)).toEqual(["deactivate t1 as alice", "register t1 as anon"]);
   });
 
-  it("a refused deactivate still ends anonymous", async () => {
+  it("a refused deactivate asks for a new subscription, which then registers anonymously", async () => {
     const r = reg();
     r.setToken("t1");
     r.login("alice", A);
     await r.sync();
     r.logout();
     api.failDeactivate = new RezifyError(401, "unauthenticated", false);
+    // The server keeps t1 with alice: an anonymous register of t1 would change nothing.
+    expect(await r.sync()).toBe("renew");
+    expect(r.token()).toBeNull();
+    expect(api.calls).toEqual(["register t1 as alice"]);
+    api.failDeactivate = null;
+    r.setToken("t2");
     expect(await r.sync()).toBe("done");
-    expect(api.calls[api.calls.length - 1]).toBe("register t1 as anon");
+    expect(api.calls[api.calls.length - 1]).toBe("register t2 as anon");
+  });
+
+  it("queues logouts instead of replacing an earlier one", async () => {
+    const r = reg();
+    r.setToken("t1");
+    r.login("alice", A);
+    await r.sync();
+    api.failDeactivate = new RezifyError(0, "offline", true);
+    r.logout(); // alice, offline
+    r.login("bob", B);
+    r.logout(); // bob, offline
+    expect(await r.sync()).toBe("retry");
+    api.failDeactivate = null;
+    expect(await r.sync()).toBe("done");
+    expect(api.calls.slice(1)).toEqual(["deactivate t1 as alice", "deactivate t1 as bob", "register t1 as anon"]);
+  });
+
+  it("keeps the rest of the queue when one deactivate cannot reach the server", async () => {
+    const r = reg();
+    r.setToken("t1");
+    r.login("alice", A);
+    r.logout();
+    r.login("bob", B);
+    r.logout();
+    let n = 0;
+    api.deactivateDevice = async (token: string, who: Identity | null) => {
+      if (++n === 2) throw new RezifyError(503, "x", true);
+      api.calls.push(`deactivate ${token} as ${who?.externalId}`);
+    };
+    expect(await r.sync()).toBe("retry");
+    expect(await r.sync()).toBe("done");
+    expect(api.calls).toEqual(["deactivate t1 as alice", "deactivate t1 as bob", "register t1 as anon"]);
+  });
+
+  it("passes the server's Retry-After on", async () => {
+    const r = reg();
+    r.setToken("t1");
+    api.fail = new RezifyError(429, "slow down", true, 9);
+    expect(await r.sync()).toBe("retry");
+    expect(r.retryAfterMs).toBe(9000);
+    api.fail = null;
+    await r.sync();
+    expect(r.retryAfterMs).toBe(0);
+  });
+
+  it("an unsubscribe is remembered until the next subscription", async () => {
+    const r = reg();
+    r.setToken("t1");
+    await r.sync();
+    r.markUnsubscribed();
+    expect(r.unsubscribed()).toBe(true);
+    expect(r.token()).toBeNull();
+    expect(await r.needsSync()).toBe(false);
+    r.setToken("t2");
+    expect(r.unsubscribed()).toBe(false);
+    expect(await r.needsSync()).toBe(true);
   });
 
   it("retries retryable and unknown failures, stops on refusals", async () => {

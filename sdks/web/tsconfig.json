@@ -9,7 +9,7 @@
     "exactOptionalPropertyTypes": false,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "types": []
+    "types": ["node"]
   },
   "include": ["src", "test", "e2e", "*.config.ts"]
 }

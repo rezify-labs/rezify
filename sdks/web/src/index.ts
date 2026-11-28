@@ -26,6 +26,8 @@ export interface RezifyOptions {
 }
 
 const RETRY_DELAYS_MS = [1_000, 4_000];
+// A longer Retry-After waits for the next start() instead of holding the page.
+const MAX_IN_PAGE_WAIT_MS = 60_000;
 
 /**
  * Rezify web push. Create it once per page:
@@ -71,15 +73,12 @@ export class Rezify {
    * any registration, login or logout that did not reach the server. Never prompts.
    */
   async start(): Promise<void> {
-    if (!Rezify.isSupported() || Notification.permission !== "granted") return this.sync();
+    // After unsubscribe() only pending logouts run: the user turned push off.
+    if (!Rezify.isSupported() || Notification.permission !== "granted" || this.registrar.unsubscribed()) return this.sync();
     const reg = await navigator.serviceWorker.getRegistration(this.swScope);
-    const sub = await reg?.pushManager.getSubscription();
-    if (reg && sub && sameKey(sub, this.vapidKey)) {
-      this.registrar.setToken(tokenOf(sub));
-    } else if (reg && Notification.permission === "granted") {
+    if (reg) {
       // Granted but no usable subscription (expired, or the VAPID key changed): renew quietly.
-      await this.subscribeWith(reg);
-      return;
+      this.registrar.setToken(await this.subscription(reg, false));
     }
     await this.sync();
   }
@@ -96,7 +95,8 @@ export class Rezify {
       ...(this.swScope ? { scope: this.swScope } : {}),
       ...(this.opts.serviceWorkerType ? { type: this.opts.serviceWorkerType } : {}),
     });
-    await this.subscribeWith(reg);
+    this.registrar.setToken(await this.subscription(reg, false));
+    await this.sync();
     return true;
   }
 
@@ -104,6 +104,7 @@ export class Rezify {
   async unsubscribe(): Promise<void> {
     const token = this.registrar.token();
     if (token) await this.client.deactivateDevice(token, this.registrar.identity());
+    this.registrar.markUnsubscribed();
     if (Rezify.isSupported()) {
       const reg = await navigator.serviceWorker.getRegistration(this.swScope);
       await (await reg?.pushManager.getSubscription())?.unsubscribe();
@@ -140,15 +141,24 @@ export class Rezify {
     return w;
   }
 
-  private async subscribeWith(reg: ServiceWorkerRegistration): Promise<void> {
+  /** The current subscription as a token; a new one when [fresh] or the VAPID key changed. */
+  private async subscription(reg: ServiceWorkerRegistration, fresh: boolean): Promise<string> {
     let sub = await reg.pushManager.getSubscription();
-    if (sub && !sameKey(sub, this.vapidKey)) {
+    if (sub && (fresh || !sameKey(sub, this.vapidKey))) {
       await sub.unsubscribe();
       sub = null;
     }
     sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: this.vapidKey as BufferSource });
-    this.registrar.setToken(tokenOf(sub));
-    await this.sync();
+    return tokenOf(sub);
+  }
+
+  /** After a refused logout: a new subscription, so the old user's pushes stop here. */
+  private async renew(): Promise<boolean> {
+    if (!Rezify.isSupported() || Notification.permission !== "granted") return false;
+    const reg = await navigator.serviceWorker.getRegistration(this.swScope);
+    if (!reg) return false;
+    this.registrar.setToken(await this.subscription(reg, true));
+    return true;
   }
 
   /**
@@ -161,9 +171,13 @@ export class Rezify {
         const r = await this.registrar.sync();
         if (r === "done") return;
         if (r === "failed") throw new RezifyError(400, "Rezify refused the registration; check appKey and the subscriber hash", false);
-        const delay = RETRY_DELAYS_MS[i];
-        if (delay === undefined) return;
-        await new Promise((res) => setTimeout(res, delay));
+        if (r === "renew") {
+          if (!(await this.renew())) return;
+          continue;
+        }
+        const base = RETRY_DELAYS_MS[i];
+        if (base === undefined || this.registrar.retryAfterMs > MAX_IN_PAGE_WAIT_MS) return;
+        await new Promise((res) => setTimeout(res, Math.max(base, this.registrar.retryAfterMs)));
       }
     };
     const next = (this.syncing ?? Promise.resolve()).catch(() => undefined).then(run);

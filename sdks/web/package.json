@@ -9,7 +9,11 @@
     "url": "git+https://github.com/rezify-labs/rezify.git",
     "directory": "sdks/web"
   },
-  "files": ["dist", "LICENSE", "README.md"],
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -29,6 +33,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.56.1",
+    "@types/node": "22.20.7",
     "typescript": "5.9.3",
     "vitest": "3.2.6"
   }
