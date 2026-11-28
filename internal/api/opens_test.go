@@ -205,3 +205,35 @@ func TestReportOpenedIsLimitedPerDevice(t *testing.T) {
 		t.Fatal("another device limited by the first device's reports")
 	}
 }
+
+// Maintenance deletes opens older than 90 days and keeps the rest.
+func TestOldOpensAreDeleted(t *testing.T) {
+	f := opensFixture(t, api.Options{})
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, storetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx) //nolint:errcheck // test cleanup
+	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('rezify.env_id', $1, true)", f.dev.String()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO delivery_opens (env_id, notification_id, device_id, opened_at)
+			VALUES ($1, gen_random_uuid(), gen_random_uuid(), now() - interval '91 days'),
+			       ($1, gen_random_uuid(), gen_random_uuid(), now() - interval '89 days')`, f.dev)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var deleted int64
+	if err := f.st.InEnv(ctx, f.dev, func(q *db.Queries) (err error) {
+		deleted, err = q.DeleteOldOpens(ctx, f.dev)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if left := envCount(t, f.dev, `SELECT count(*) FROM delivery_opens`); deleted != 1 || left != 1 {
+		t.Fatalf("deleted %d, %d left; want 1 and 1", deleted, left)
+	}
+}

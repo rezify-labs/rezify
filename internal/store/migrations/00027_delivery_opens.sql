@@ -38,6 +38,10 @@ ALTER TABLE webhook_deliveries ADD CONSTRAINT webhook_deliveries_event_type_chec
     CHECK (event_type IN ('notification.accepted', 'delivery.sent', 'delivery.failed', 'device.invalidated', 'delivery.opened')) NOT VALID;
 
 -- +goose Down
+-- Forced RLS hides every row from the owner too; lift it for the cleanup.
+ALTER TABLE webhook_deliveries NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhook_events NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhook_endpoints NO FORCE ROW LEVEL SECURITY;
 DELETE FROM webhook_deliveries WHERE event_type = 'delivery.opened';
 ALTER TABLE webhook_deliveries DROP CONSTRAINT webhook_deliveries_event_type_check;
 ALTER TABLE webhook_deliveries ADD CONSTRAINT webhook_deliveries_event_type_check
@@ -46,10 +50,13 @@ DELETE FROM webhook_events WHERE type = 'delivery.opened';
 ALTER TABLE webhook_events DROP CONSTRAINT webhook_events_type_check;
 ALTER TABLE webhook_events ADD CONSTRAINT webhook_events_type_check
     CHECK (type IN ('notification.accepted', 'delivery.sent', 'delivery.failed', 'device.invalidated')) NOT VALID;
-UPDATE webhook_endpoints SET events = array_remove(events, 'delivery.opened');
-DELETE FROM webhook_endpoints WHERE cardinality(events) = 0;
+DELETE FROM webhook_endpoints WHERE events = ARRAY['delivery.opened'];
+UPDATE webhook_endpoints SET events = array_remove(events, 'delivery.opened') WHERE 'delivery.opened' = ANY(events);
 ALTER TABLE webhook_endpoints DROP CONSTRAINT webhook_endpoints_events_check;
 ALTER TABLE webhook_endpoints ADD CONSTRAINT webhook_endpoints_events_check
     CHECK (cardinality(events) BETWEEN 1 AND 4
         AND events <@ ARRAY['notification.accepted', 'delivery.sent', 'delivery.failed', 'device.invalidated']);
+ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhook_events FORCE ROW LEVEL SECURITY;
+ALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY;
 DROP TABLE delivery_opens;

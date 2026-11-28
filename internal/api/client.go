@@ -461,7 +461,8 @@ func (c *clientDevices) ReportOpened(ctx context.Context, req *rezifyv1.ClientSe
 		}
 		ext := ""
 		if row.SubscriberID != nil {
-			if ext, err = q.SubscriberExternalID(ctx, db.SubscriberExternalIDParams{EnvID: who.env, ID: *row.SubscriberID}); err != nil {
+			// A subscriber deleted since the insert read the device: report it as anonymous.
+			if ext, err = q.SubscriberExternalID(ctx, db.SubscriberExternalIDParams{EnvID: who.env, ID: *row.SubscriberID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 		}
