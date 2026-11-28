@@ -21,8 +21,9 @@ android {
     lint {
         warningsAsErrors = true
         abortOnError = true
-        // New versions of these dependencies appear weekly; pins move by review, not by lint.
-        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        // New versions (dependencies, AGP, target API) appear all the time and depend on the
+        // machine's SDK; pins move by review, not by lint.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
     }
 }
 

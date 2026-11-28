@@ -27,7 +27,7 @@ android {
     lint {
         warningsAsErrors = true
         abortOnError = true
-        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "SetTextI18n", "HardcodedText")
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi", "SetTextI18n", "HardcodedText")
     }
 }
 
