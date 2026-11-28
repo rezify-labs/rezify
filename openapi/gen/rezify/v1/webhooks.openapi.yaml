@@ -317,7 +317,7 @@ components:
           items:
             type: string
           title: events
-          description: notification.accepted, delivery.sent, delivery.failed, device.invalidated.
+          description: notification.accepted, delivery.sent, delivery.failed, device.invalidated, delivery.opened.
         description:
           type: string
           title: description
