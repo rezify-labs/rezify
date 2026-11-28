@@ -61,6 +61,11 @@ func heldRows(t *testing.T, st *store.Store, env, notification uuid.UUID) (n int
 
 var inline = pipeline.Content{Title: "Weekly deals"}
 
+// quietDay is midnight UTC two days ahead. The worker takes its clock from the test, but
+// the database releases held rows by its own now(), so the tests' days must stay future:
+// a fixed date made them fail once it passed.
+var quietDay = time.Now().UTC().Truncate(24 * time.Hour).AddDate(0, 0, 2)
+
 // At 23:00 in Dhaka (17:00 UTC), a subscriber quiet 22:00-07:00 Dhaka time is held until
 // 07:00 Dhaka (01:00 UTC); one in London (17:00 there) is sent now, as is one without
 // quiet hours. A redelivered batch holds them once. Transactional sends are never held.
@@ -70,7 +75,7 @@ func TestQuietHoursHoldBulkSends(t *testing.T) {
 	ps := people(t, st, dev, 3, "", "fcm")
 	setQuiet(t, st, dev, ps[0].id, "Asia/Dhaka")
 	setQuiet(t, st, dev, ps[1].id, "Europe/London")
-	now := time.Date(2026, 11, 27, 17, 0, 0, 0, time.UTC)
+	now := quietDay.Add(17 * time.Hour)
 	aud := pipeline.Audience{Subscribers: []string{ps[0].ext, ps[1].ext, ps[2].ext}}
 	ctx := context.Background()
 
@@ -98,7 +103,7 @@ func TestQuietHoursHoldBulkSends(t *testing.T) {
 		return err
 	})
 	sqlScan(t, dev, `SELECT due_at FROM held_sends WHERE notification_id = $1`, []any{id}, &due)
-	if want := time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC); !due.Equal(want) {
+	if want := quietDay.Add(25 * time.Hour); !due.Equal(want) {
 		t.Fatalf("due %v; want %v (07:00 in Dhaka)", due, want)
 	}
 
@@ -121,7 +126,7 @@ func TestHeldBatchIsReleased(t *testing.T) {
 	ps := people(t, st, dev, 2, "", "fcm")
 	setQuiet(t, st, dev, ps[0].id, "Asia/Dhaka")
 	setQuiet(t, st, dev, ps[1].id, "Asia/Dhaka")
-	now := time.Date(2026, 11, 27, 17, 0, 0, 0, time.UTC)
+	now := quietDay.Add(17 * time.Hour)
 	ctx := context.Background()
 	id, at := bulk(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext, ps[1].ext}}, inline, "bulk")
 	o := Options{Store: st, Queue: memqueue.New(), Log: quiet, Now: func() time.Time { return now }}
@@ -172,7 +177,7 @@ func TestHeldBatchMustMatchItsNotification(t *testing.T) {
 	dev, _ := storetest.NewEnvs(t, st)
 	ps := people(t, st, dev, 1, "", "fcm")
 	setQuiet(t, st, dev, ps[0].id, "Asia/Dhaka")
-	now := time.Date(2026, 11, 27, 17, 0, 0, 0, time.UTC)
+	now := quietDay.Add(17 * time.Hour)
 	ctx := context.Background()
 	id, at := bulk(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext}}, inline, "bulk")
 	other, oat := bulk(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext}}, inline, "bulk")
@@ -207,7 +212,7 @@ func TestRetryAddsToAnExistingHeldRow(t *testing.T) {
 	}
 	id, at := bulk(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext, ps[1].ext}}, inline, "bulk")
 	job := batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, List: true})
-	first := time.Date(2026, 11, 27, 15, 59, 50, 0, time.UTC) // 21:59:50 in Dhaka
+	first := quietDay.Add(15*time.Hour + 59*time.Minute + 50*time.Second) // 21:59:50 in Dhaka
 	o := Options{Store: st, Queue: &failAfter{Driver: memqueue.New()}, Log: quiet, Now: func() time.Time { return first }}
 	if err := Handler(o)(ctx, job); err == nil {
 		t.Fatal("attempt 1 should fail to queue B")
