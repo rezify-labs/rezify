@@ -60,6 +60,14 @@ type Delivery struct {
 	Ts                time.Time
 }
 
+type DeliveryOpen struct {
+	EnvID          uuid.UUID
+	NotificationID uuid.UUID
+	DeviceID       uuid.UUID
+	SubscriberID   *uuid.UUID
+	OpenedAt       time.Time
+}
+
 type DeliveryStat struct {
 	EnvID      uuid.UUID
 	Bucket     time.Time

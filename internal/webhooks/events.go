@@ -225,3 +225,26 @@ func emitAccepted(ctx context.Context, q *db.Queries, env, notification uuid.UUI
 	}
 	return p.write(ctx, q, env, at)
 }
+
+type openedData struct {
+	NotificationID string    `json:"notificationId"`
+	DeviceID       string    `json:"deviceId"`
+	SubscriberID   string    `json:"subscriberId,omitempty"` // the external id
+	OpenedAt       time.Time `json:"openedAt"`
+}
+
+// EmitDeliveryOpened writes delivery.opened in the caller's transaction, when an enabled
+// endpoint wants it. subscriber is the external id, empty for an anonymous device.
+func EmitDeliveryOpened(ctx context.Context, q *db.Queries, env, notification, device uuid.UUID, subscriber string, at time.Time) error {
+	return guarded(ctx, q, func() error {
+		want, err := wanted(ctx, q, env)
+		if err != nil || !want[EventDeliveryOpened] {
+			return err
+		}
+		var p pending
+		if err := p.add(EventDeliveryOpened, at, openedData{NotificationID: notification.String(), DeviceID: device.String(), SubscriberID: subscriber, OpenedAt: at}); err != nil {
+			return err
+		}
+		return p.write(ctx, q, env, at)
+	})
+}

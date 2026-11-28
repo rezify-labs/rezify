@@ -163,6 +163,7 @@ message DeliveryCounts {
   int64 failed = 3; // refused, no credential, or retries ran out
   int64 skipped = 4; // not sent on purpose: opted out, or at the frequency cap
   int64 held = 5; // subscribers (not phones) waiting for their quiet hours to end
+  int64 opened = 6; // devices that reported opening it (the SDKs, ReportOpened)
 }
 
 message PendingApproval {

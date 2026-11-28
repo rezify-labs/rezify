@@ -998,3 +998,41 @@ func TestRecordEmitsWebhookEvents(t *testing.T) {
 		t.Fatalf("events %v", types)
 	}
 }
+
+// captureSender records the messages it is given.
+type captureSender struct {
+	mu   sync.Mutex
+	data []map[string]string
+}
+
+func (c *captureSender) Send(_ context.Context, _ provider.Target, m pipeline.Message) provider.Result {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.data = append(c.data, m.Data)
+	return provider.Result{Class: provider.Sent}
+}
+
+// Every push carries its notification's id, for the SDKs' open reports, without
+// changing the message other devices of the job share.
+func TestPushCarriesNotificationID(t *testing.T) {
+	f := setup(t, "demo-project", fakeproviders.Behavior{})
+	c := &captureSender{}
+	f.o.Factories["fcm"] = func([]byte) (provider.Sender, error) { return c, nil }
+	ds := f.devices(t, 3)
+	id, at := f.notification(t, "")
+	if err := Handler(f.o)(context.Background(), job(t, id, at, f.env, ds, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.data) != 3 {
+		t.Fatalf("sent %d messages, want 3", len(c.data))
+	}
+	for _, d := range c.data {
+		if d[DataNotificationID] != id.String() {
+			t.Fatalf("data %v lacks %s=%s", d, DataNotificationID, id)
+		}
+	}
+	c.data[0]["x"] = "changed"
+	if c.data[1]["x"] != "" {
+		t.Fatal("devices share one data map")
+	}
+}

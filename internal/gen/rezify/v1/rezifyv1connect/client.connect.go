@@ -33,6 +33,8 @@ const (
 	// ClientServiceSetPreferencesProcedure is the procedure name of the ClientService's SetPreferences
 	// RPC.
 	ClientServiceSetPreferencesProcedure = "/rezify.v1.ClientService/SetPreferences"
+	// ClientServiceReportOpenedProcedure is the procedure name of the ClientService's ReportOpened RPC.
+	ClientServiceReportOpenedProcedure = "/rezify.v1.ClientService/ReportOpened"
 	// ClientServiceGetPreferencesProcedure is the procedure name of the ClientService's GetPreferences
 	// RPC.
 	ClientServiceGetPreferencesProcedure = "/rezify.v1.ClientService/GetPreferences"
@@ -60,6 +62,13 @@ var (
 			Procedure:  ClientServiceSetPreferencesProcedure,
 		}
 	})
+	clientServiceReportOpenedSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_client_proto.Services().ByName("ClientService").Methods().ByName("ReportOpened"),
+			Procedure:  ClientServiceReportOpenedProcedure,
+		}
+	})
 	clientServiceGetPreferencesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -82,6 +91,9 @@ type ClientServiceClient interface {
 	// SetPreferences changes the verified subscriber's opt-outs, as the server API does.
 	// An anonymous caller is refused: preferences belong to a known subscriber.
 	SetPreferences(context.Context, *v1.ClientServiceSetPreferencesRequest) (*v1.ClientServiceSetPreferencesResponse, error)
+	// ReportOpened records that the user opened a notification on this device (once per
+	// device). It answers the same whether or not anything was recorded.
+	ReportOpened(context.Context, *v1.ClientServiceReportOpenedRequest) (*v1.ClientServiceReportOpenedResponse, error)
 	GetPreferences(context.Context, *v1.ClientServiceGetPreferencesRequest) (*v1.ClientServiceGetPreferencesResponse, error)
 }
 
@@ -104,6 +116,9 @@ type ClientServiceHandler interface {
 	// SetPreferences changes the verified subscriber's opt-outs, as the server API does.
 	// An anonymous caller is refused: preferences belong to a known subscriber.
 	SetPreferences(context.Context, *v1.ClientServiceSetPreferencesRequest) (*v1.ClientServiceSetPreferencesResponse, error)
+	// ReportOpened records that the user opened a notification on this device (once per
+	// device). It answers the same whether or not anything was recorded.
+	ReportOpened(context.Context, *v1.ClientServiceReportOpenedRequest) (*v1.ClientServiceReportOpenedResponse, error)
 	GetPreferences(context.Context, *v1.ClientServiceGetPreferencesRequest) (*v1.ClientServiceGetPreferencesResponse, error)
 }
 
@@ -115,6 +130,7 @@ func RegisterClientServiceHandler(server *connect.Server, svc ClientServiceHandl
 		connect.Method{Spec: clientServiceRegisterDeviceSpec(), Handler: adapter.registerDevice},
 		connect.Method{Spec: clientServiceDeactivateDeviceSpec(), Handler: adapter.deactivateDevice},
 		connect.Method{Spec: clientServiceSetPreferencesSpec(), Handler: adapter.setPreferences},
+		connect.Method{Spec: clientServiceReportOpenedSpec(), Handler: adapter.reportOpened},
 		connect.Method{Spec: clientServiceGetPreferencesSpec(), Handler: adapter.getPreferences},
 	)
 }
@@ -132,6 +148,10 @@ func (UnimplementedClientServiceHandler) DeactivateDevice(context.Context, *v1.C
 
 func (UnimplementedClientServiceHandler) SetPreferences(context.Context, *v1.ClientServiceSetPreferencesRequest) (*v1.ClientServiceSetPreferencesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.ClientService.SetPreferences is not implemented")
+}
+
+func (UnimplementedClientServiceHandler) ReportOpened(context.Context, *v1.ClientServiceReportOpenedRequest) (*v1.ClientServiceReportOpenedResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.ClientService.ReportOpened is not implemented")
 }
 
 func (UnimplementedClientServiceHandler) GetPreferences(context.Context, *v1.ClientServiceGetPreferencesRequest) (*v1.ClientServiceGetPreferencesResponse, error) {
@@ -161,6 +181,14 @@ func (c *clientServiceClient) DeactivateDevice(ctx context.Context, req *v1.Clie
 func (c *clientServiceClient) SetPreferences(ctx context.Context, req *v1.ClientServiceSetPreferencesRequest) (*v1.ClientServiceSetPreferencesResponse, error) {
 	var res v1.ClientServiceSetPreferencesResponse
 	if err := c.client.CallUnary(ctx, clientServiceSetPreferencesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *clientServiceClient) ReportOpened(ctx context.Context, req *v1.ClientServiceReportOpenedRequest) (*v1.ClientServiceReportOpenedResponse, error) {
+	var res v1.ClientServiceReportOpenedResponse
+	if err := c.client.CallUnary(ctx, clientServiceReportOpenedSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -206,6 +234,18 @@ func (h clientServiceHandler) setPreferences(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.SetPreferences(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h clientServiceHandler) reportOpened(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClientServiceReportOpenedRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReportOpened(ctx, &req)
 	if err != nil {
 		return err
 	}

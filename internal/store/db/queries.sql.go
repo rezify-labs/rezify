@@ -218,6 +218,22 @@ func (q *Queries) CountDeliveries(ctx context.Context, arg CountDeliveriesParams
 	return items, nil
 }
 
+const countOpens = `-- name: CountOpens :one
+SELECT count(*)::bigint FROM delivery_opens WHERE env_id = $1::uuid AND notification_id = $2::uuid
+`
+
+type CountOpensParams struct {
+	EnvID          uuid.UUID
+	NotificationID uuid.UUID
+}
+
+func (q *Queries) CountOpens(ctx context.Context, arg CountOpensParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpens, arg.EnvID, arg.NotificationID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPushServers = `-- name: CountPushServers :one
 SELECT count(*) FROM push_servers
 `
@@ -477,6 +493,20 @@ DELETE FROM delivery_stats WHERE ctid IN (
 // Buckets older than 90 days, a bounded number per call.
 func (q *Queries) DeleteOldDeliveryStats(ctx context.Context, envID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldDeliveryStats, envID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOldOpens = `-- name: DeleteOldOpens :execrows
+DELETE FROM delivery_opens WHERE ctid IN (
+    SELECT ctid FROM delivery_opens WHERE env_id = $1::uuid AND opened_at < now() - interval '90 days' LIMIT 10000)
+`
+
+// Opens older than 90 days, a bounded number per call.
+func (q *Queries) DeleteOldOpens(ctx context.Context, envID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldOpens, envID)
 	if err != nil {
 		return 0, err
 	}
@@ -2183,6 +2213,47 @@ func (q *Queries) PutTLSCache(ctx context.Context, arg PutTLSCacheParams) error 
 	return err
 }
 
+const recordOpen = `-- name: RecordOpen :one
+INSERT INTO delivery_opens (env_id, notification_id, device_id, subscriber_id)
+SELECT d.env_id, n.id, d.id, d.subscriber_id
+FROM devices d
+JOIN notifications n ON n.env_id = d.env_id AND n.id = $1::uuid
+    AND n.created_at = $2::timestamptz AND n.created_at > now() - interval '30 days'
+WHERE d.env_id = $3::uuid AND d.provider = $4::text AND d.token = $5::text AND d.active
+ON CONFLICT DO NOTHING
+RETURNING device_id, subscriber_id, opened_at
+`
+
+type RecordOpenParams struct {
+	NotificationID uuid.UUID
+	CreatedAt      time.Time
+	EnvID          uuid.UUID
+	Provider       string
+	Token          string
+}
+
+type RecordOpenRow struct {
+	DeviceID     uuid.UUID
+	SubscriberID *uuid.UUID
+	OpenedAt     time.Time
+}
+
+// An open from the device holding the token, for a notification of this environment at
+// most 30 days old (the notifications partition key bounds the lookup). No row: not
+// recorded (unknown token or notification, or already opened on this device).
+func (q *Queries) RecordOpen(ctx context.Context, arg RecordOpenParams) (RecordOpenRow, error) {
+	row := q.db.QueryRow(ctx, recordOpen,
+		arg.NotificationID,
+		arg.CreatedAt,
+		arg.EnvID,
+		arg.Provider,
+		arg.Token,
+	)
+	var i RecordOpenRow
+	err := row.Scan(&i.DeviceID, &i.SubscriberID, &i.OpenedAt)
+	return i, err
+}
+
 const releaseLease = `-- name: ReleaseLease :exec
 UPDATE leader_leases SET expires_at = now() WHERE name = $1::text AND holder = $2::uuid
 `
@@ -2367,6 +2438,22 @@ type ShortenIDVSecretsParams struct {
 func (q *Queries) ShortenIDVSecrets(ctx context.Context, arg ShortenIDVSecretsParams) error {
 	_, err := q.db.Exec(ctx, shortenIDVSecrets, arg.EnvID, arg.ExpiresAt)
 	return err
+}
+
+const subscriberExternalID = `-- name: SubscriberExternalID :one
+SELECT external_id FROM subscribers WHERE env_id = $1::uuid AND id = $2::uuid
+`
+
+type SubscriberExternalIDParams struct {
+	EnvID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) SubscriberExternalID(ctx context.Context, arg SubscriberExternalIDParams) (string, error) {
+	row := q.db.QueryRow(ctx, subscriberExternalID, arg.EnvID, arg.ID)
+	var external_id string
+	err := row.Scan(&external_id)
+	return external_id, err
 }
 
 const touchAPIKey = `-- name: TouchAPIKey :exec

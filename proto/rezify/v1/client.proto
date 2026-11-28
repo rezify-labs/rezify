@@ -49,6 +49,15 @@ service ClientService {
     };
   }
 
+  // ReportOpened records that the user opened a notification on this device (once per
+  // device). It answers the same whether or not anything was recorded.
+  rpc ReportOpened(ClientServiceReportOpenedRequest) returns (ClientServiceReportOpenedResponse) {
+    option (google.api.http) = {
+      post: "/v1/client/opens"
+      body: "*"
+    };
+  }
+
   rpc GetPreferences(ClientServiceGetPreferencesRequest) returns (ClientServiceGetPreferencesResponse) {
     option (google.api.http) = {get: "/v1/client/preferences"};
   }
@@ -89,3 +98,13 @@ message ClientServiceGetPreferencesResponse {
   repeated Preference preferences = 1;
   QuietHours quiet_hours = 2;
 }
+
+message ClientServiceReportOpenedRequest {
+  // The rezify_nid value of the push's data.
+  string notification_id = 1;
+  Provider provider = 2;
+  // This device's push token, as registered. Never logged.
+  string token = 3;
+}
+
+message ClientServiceReportOpenedResponse {}

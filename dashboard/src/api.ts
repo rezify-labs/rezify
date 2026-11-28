@@ -204,7 +204,7 @@ export type WebhookDelivery = {
   at: string;
   replay?: boolean;
 };
-export const webhookEvents = ["notification.accepted", "delivery.sent", "delivery.failed", "device.invalidated"] as const;
+export const webhookEvents = ["notification.accepted", "delivery.sent", "delivery.failed", "device.invalidated", "delivery.opened"] as const;
 
 const hookBase = (env: string) => `${envBase(env)}/webhooks`;
 export const listWebhooks = (env: string) => api<{ endpoints?: WebhookEndpoint[] }>("GET", hookBase(env)).then((r) => r.endpoints ?? []);

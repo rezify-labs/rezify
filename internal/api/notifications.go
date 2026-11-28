@@ -89,8 +89,8 @@ func content(c *rezifyv1.Content) (pipeline.Content, error) {
 		return out, invalid("data can have at most 30 keys")
 	}
 	for k, v := range out.Data {
-		if k == "" || len(k) > maxDataKeyLen || reservedDataKeys[k] || strings.HasPrefix(k, "google.") || strings.HasPrefix(k, "gcm.") || !validText(k) || !validText(v) {
-			return out, invalid("data keys must be 1 to 64 characters, not reserved (from, notification, message_type, aps, rezify, google.*, gcm.*), and data must not contain NUL characters")
+		if k == "" || len(k) > maxDataKeyLen || reservedDataKeys[k] || strings.HasPrefix(k, "rezify_") || strings.HasPrefix(k, "google.") || strings.HasPrefix(k, "gcm.") || !validText(k) || !validText(v) {
+			return out, invalid("data keys must be 1 to 64 characters, not reserved (from, notification, message_type, aps, rezify, rezify_*, google.*, gcm.*), and data must not contain NUL characters")
 		}
 	}
 	if len(c.GetLocalized()) > maxLocales {
@@ -381,7 +381,7 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 	}
 	var row db.Notification
 	var counts []db.CountDeliveriesRow
-	var held int64
+	var held, opened int64
 	err = n.st.InEnv(ctx, env, func(q *db.Queries) error {
 		if row, err = q.GetNotification(ctx, db.GetNotificationParams{EnvID: env, ID: id, CreatedAt: at}); err != nil {
 			return err
@@ -389,7 +389,10 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 		if counts, err = q.CountDeliveries(ctx, db.CountDeliveriesParams{EnvID: env, NotificationID: id, Since: at}); err != nil {
 			return err
 		}
-		held, err = q.CountHeld(ctx, db.CountHeldParams{EnvID: env, NotificationID: id})
+		if held, err = q.CountHeld(ctx, db.CountHeldParams{EnvID: env, NotificationID: id}); err != nil {
+			return err
+		}
+		opened, err = q.CountOpens(ctx, db.CountOpensParams{EnvID: env, NotificationID: id})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -399,7 +402,7 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 		return nil, (&subscribers{st: n.st, log: n.log}).dbError("get notification", err)
 	}
 	out := toNotification(row)
-	out.Deliveries = &rezifyv1.DeliveryCounts{Held: held}
+	out.Deliveries = &rezifyv1.DeliveryCounts{Held: held, Opened: opened}
 	for _, c := range counts {
 		switch c.Status {
 		case "sent":

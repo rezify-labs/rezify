@@ -180,6 +180,11 @@ components:
           title: held
           format: int64
           description: subscribers (not phones) waiting for their quiet hours to end
+        opened:
+          type: string
+          title: opened
+          format: int64
+          description: devices that reported opening it (the SDKs, ReportOpened)
       title: DeliveryCounts
       additionalProperties: false
     rezify.v1.EstimateAudienceRequest:

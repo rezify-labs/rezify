@@ -69,7 +69,7 @@ func (w *webhookAPI) checkEndpoint(ctx context.Context, url string, events []str
 		return invalid("description must be at most 200 characters")
 	}
 	if err := webhooks.ValidEvents(events); err != nil {
-		return invalid("events must list 1 to 4 of notification.accepted, delivery.sent, delivery.failed and device.invalidated, each once")
+		return invalid("events must list 1 to 5 of notification.accepted, delivery.sent, delivery.failed, device.invalidated and delivery.opened, each once")
 	}
 	if _, err := w.guard.CheckURL(ctx, url); err != nil {
 		if errors.Is(err, egress.ErrBlocked) {

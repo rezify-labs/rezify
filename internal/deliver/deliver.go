@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -571,7 +572,20 @@ func sendOne(ctx context.Context, s provider.Sender, t db.ListDeliveryTargetsRow
 			r, panicked = provider.Result{Detail: fmt.Sprintf("sender panicked (%T)", v)}, true
 		}
 	}()
-	return s.Send(ctx, provider.Target{Token: t.Token, Platform: t.Platform, Transactional: transactional, CollapseID: collapse}, m), false
+	return s.Send(ctx, provider.Target{Token: t.Token, Platform: t.Platform, Transactional: transactional, CollapseID: collapse}, withNotificationID(m, collapse)), false
+}
+
+// DataNotificationID is the data key that tells the app which notification it holds, so
+// the SDK can report the open. Senders refuse data keys starting with "rezify_".
+const DataNotificationID = "rezify_nid"
+
+// withNotificationID copies the data, never changing the shared rendered message.
+func withNotificationID(m pipeline.Message, id string) pipeline.Message {
+	data := make(map[string]string, len(m.Data)+1)
+	maps.Copy(data, m.Data)
+	data[DataNotificationID] = id
+	m.Data = data
+	return m
 }
 
 func truncate(s string, n int) string {
