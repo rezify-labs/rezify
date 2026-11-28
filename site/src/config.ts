@@ -1,6 +1,5 @@
-// TODO(owner): replace with the real sales and support address before sharing the site.
 // Every contact button on the site uses this one value.
-export const CONTACT_EMAIL = "hello@rezify.example";
+export const CONTACT_EMAIL = "mdarifahammedreza@gmail.com";
 
 export const contactHref = (subject: string) => `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}`;
 
