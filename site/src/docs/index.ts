@@ -1,3 +1,4 @@
+import aiAgents from "./ai-agents.md?raw";
 import introduction from "./introduction.md?raw";
 import quickStart from "./quick-start.md?raw";
 import concepts from "./concepts.md?raw";
@@ -13,11 +14,13 @@ import dashboard from "./dashboard.md?raw";
 import security from "./security.md?raw";
 import operations from "./operations.md?raw";
 import apiReference from "./api-reference.md?raw";
+import scaling from "./scaling.md?raw";
 
 export type Doc = { slug: string; title: string; group: string; body: string };
 
 // The sidebar's order. Each page's title is its first "# " heading.
 const pages: [string, string, string][] = [
+  ["AI agents", "ai-agents", aiAgents],
   ["Get started", "introduction", introduction],
   ["Get started", "quick-start", quickStart],
   ["Get started", "concepts", concepts],
@@ -32,6 +35,7 @@ const pages: [string, string, string][] = [
   ["Run", "dashboard", dashboard],
   ["Run", "security", security],
   ["Run", "operations", operations],
+  ["Run", "scaling", scaling],
   ["Run", "api-reference", apiReference],
 ];
 
@@ -42,5 +46,6 @@ export const docs: Doc[] = pages.map(([group, slug, body]) => ({
   title: body.match(/^# (.+)$/m)?.[1] ?? slug,
 }));
 
-export const firstDoc = docs[0].slug;
+// /docs opens the introduction; the AI agents page sits above it in the sidebar.
+export const firstDoc = "introduction";
 export const groups = [...new Set(docs.map((d) => d.group))];

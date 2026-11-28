@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, useParams } from "react-router";
 import { ArrowLeft, ArrowRight, BookOpen, ChevronDown, Search } from "lucide-react";
 import { Marked } from "marked";
-import { docs, groups } from "../docs";
+import { docs, firstDoc, groups } from "../docs";
 import { GlassCard } from "../components/Card";
 
 const slugify = (s: string) =>
@@ -72,7 +72,7 @@ export default function Docs() {
     });
   }, [html]);
 
-  if (!doc) return <Navigate to={`/docs/${docs[0].slug}`} replace />;
+  if (!doc) return <Navigate to={`/docs/${firstDoc}`} replace />;
   const q = query.trim().toLowerCase();
   const shown = docs.filter((d) => !q || d.title.toLowerCase().includes(q) || d.body.toLowerCase().includes(q));
   const prev = docs[index - 1];

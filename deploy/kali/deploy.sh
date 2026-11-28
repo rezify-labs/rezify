@@ -52,6 +52,8 @@ fi
 docker compose up -d --remove-orphans --wait db redis
 docker compose run --rm -T migrate </dev/null >/dev/null
 docker compose up -d --remove-orphans rezify web
+# Mounted config and site files change without changing the container: reload nginx.
+docker compose restart web >/dev/null
 if [ ! -f owner.txt ]; then
   email=owner@rezify.local
   password=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
