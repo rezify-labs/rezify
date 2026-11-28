@@ -44,6 +44,7 @@ class LiveServerTest {
             val m = mutableMapOf<String, String>()
             override fun get(key: String) = m[key]
             override fun put(values: Map<String, String?>) = values.forEach { (k, v) -> if (v == null) m.remove(k) else m[k] = v }
+            override fun getOrPut(key: String, make: () -> String) = m.getOrPut(key, make)
         }
         val reg = Registration(kv).apply { setAppVersion("0.1.0-live"); setToken(token) }
         reg.sync(client, "Google")

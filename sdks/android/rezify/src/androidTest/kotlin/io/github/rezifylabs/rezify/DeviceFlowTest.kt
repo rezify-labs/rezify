@@ -7,6 +7,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,10 +35,11 @@ class DeviceFlowTest {
         val user = args.getString("user").orEmpty()
         val hash = args.getString("hash").orEmpty()
         assumeTrue("run through emulator-test.sh", key.isNotEmpty() && user.isNotEmpty() && hash.isNotEmpty())
-        ctx.getSharedPreferences("rezify", 0).edit().clear().commit()
+        java.io.File(androidx.core.content.ContextCompat.getNoBackupFilesDir(ctx), "rezify-state.json").delete()
 
         Rezify.init(ctx, key, args.getString("baseUrl") ?: "http://10.0.2.2:8080")
         val reg = Rezify.registration(ctx)
+        assertTrue("state is kept outside backups", java.io.File(androidx.core.content.ContextCompat.getNoBackupFilesDir(ctx), "rezify-state.json").exists())
         val token = "emu-" + UUID.randomUUID()
         Rezify.onNewToken(token)
         waitFor("anonymous registration") { reg.get(Registration.K_SENT_TOKEN) == token }

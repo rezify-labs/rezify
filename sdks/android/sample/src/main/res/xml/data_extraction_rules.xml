@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Rezify SDK's storage (token, installation id, the user's hash) belongs to this
-     phone; restoring it on another phone would carry the old identity over. -->
+<!-- The Rezify SDK keeps its state in noBackupFilesDir, which is never backed up.
+     Nothing else in the sample needs excluding. -->
 <data-extraction-rules>
-    <cloud-backup>
-        <exclude domain="sharedpref" path="rezify.xml" />
-    </cloud-backup>
-    <device-transfer>
-        <exclude domain="sharedpref" path="rezify.xml" />
-    </device-transfer>
+    <cloud-backup />
+    <device-transfer />
 </data-extraction-rules>

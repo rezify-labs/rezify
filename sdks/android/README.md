@@ -86,9 +86,9 @@ vivo, Huawei/Honor and Samsung, and falls back to Android's battery optimisation
 
 ## Backups
 
-The SDK keeps its state (token, installation id, the user's hash) in the shared
-preferences file `rezify.xml`. Leave it out of backups, so a restore on another phone does
-not carry this phone's identity over: see `sample/src/main/res/xml/` for the rules.
+The SDK keeps its state (token, installation id, the user's hash) in
+`noBackupFilesDir/rezify-state.json`, which Android never backs up, so a restore on another
+phone does not carry this phone's identity over. No backup rules are needed for it.
 
 ## Developing
 

@@ -18,6 +18,7 @@ private class MapKV : KeyValue {
     val m = mutableMapOf<String, String>()
     override fun get(key: String) = m[key]
     override fun put(values: Map<String, String?>) = values.forEach { (k, v) -> if (v == null) m.remove(k) else m[k] = v }
+    override fun getOrPut(key: String, make: () -> String) = m.getOrPut(key, make)
 }
 
 class RegistrationTest {

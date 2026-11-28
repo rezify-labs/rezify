@@ -6,12 +6,10 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -22,6 +20,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.google.firebase.messaging.FirebaseMessaging
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -44,7 +45,7 @@ object Rezify {
     @JvmStatic
     fun init(context: Context, appKey: String, baseUrl: String) {
         val app = context.applicationContext
-        val registration = Registration(Prefs(app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)))
+        val registration = Registration(FileStore.at(app))
         registration.setAppVersion(appVersion(app))
         state = State(app, RezifyClient(baseUrl, appKey), registration)
         (app as? Application)?.registerActivityLifecycleCallbacks(OpenTracker)
@@ -125,7 +126,7 @@ object Rezify {
     fun batteryGuidance(context: Context): BatteryGuidance? = Battery.guidance(context.applicationContext)
 
     internal fun registration(context: Context): Registration =
-        state?.registration ?: Registration(Prefs(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)))
+        state?.registration ?: Registration(FileStore.at(context))
 
     internal fun client(): RezifyClient? = state?.client
 
@@ -149,7 +150,6 @@ object Rezify {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     }.getOrDefault("")
 
-    private const val PREFS = "rezify"
     private const val SYNC_WORK = "rezify.sync"
 
     private object OpenTracker : Application.ActivityLifecycleCallbacks {
@@ -165,10 +165,45 @@ object Rezify {
     }
 }
 
-internal class Prefs(private val sp: SharedPreferences) : KeyValue {
-    override fun get(key: String): String? = sp.getString(key, null)
-    override fun put(values: Map<String, String?>) = sp.edit(commit = true) {
-        values.forEach { (k, v) -> if (v == null) remove(k) else putString(k, v) }
+/**
+ * The SDK's state (token, installation id, the user's hash) as one JSON file in
+ * noBackupFilesDir: it belongs to this phone, and Auto Backup must not restore it onto
+ * another. One instance per process, so the app and its workers share a lock.
+ */
+internal class FileStore private constructor(private val file: File) : KeyValue {
+    private var cache: MutableMap<String, String>? = null
+
+    @Synchronized override fun get(key: String): String? = load()[key]
+
+    @Synchronized override fun put(values: Map<String, String?>) {
+        val m = load()
+        values.forEach { (k, v) -> if (v == null) m.remove(k) else m[k] = v }
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(JSONObject(m as Map<*, *>).toString())
+        if (!tmp.renameTo(file)) throw IOException("could not save Rezify state")
+    }
+
+    @Synchronized override fun getOrPut(key: String, make: () -> String): String =
+        load()[key] ?: make().also { put(mapOf(key to it)) }
+
+    private fun load(): MutableMap<String, String> = cache ?: run {
+        val m = mutableMapOf<String, String>()
+        runCatching {
+            if (file.exists()) {
+                val o = JSONObject(file.readText())
+                o.keys().forEach { k -> m[k] = o.getString(k) }
+            }
+        } // an unreadable file starts over: the next sync registers again
+        m
+    }.also { cache = it }
+
+    companion object {
+        private val stores = mutableMapOf<String, FileStore>()
+
+        @Synchronized fun at(context: Context): FileStore {
+            val f = File(ContextCompat.getNoBackupFilesDir(context.applicationContext), "rezify-state.json")
+            return stores.getOrPut(f.absolutePath) { FileStore(f) }
+        }
     }
 }
 

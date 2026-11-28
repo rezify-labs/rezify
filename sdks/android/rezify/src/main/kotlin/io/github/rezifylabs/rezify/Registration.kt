@@ -4,6 +4,9 @@ package io.github.rezifylabs.rezify
 internal interface KeyValue {
     fun get(key: String): String?
     fun put(values: Map<String, String?>)
+
+    /** The value at [key], creating it with [make] atomically when absent. */
+    fun getOrPut(key: String, make: () -> String): String
 }
 
 /**
@@ -20,7 +23,7 @@ internal class Registration(private val kv: KeyValue) {
     val identity: Identity? get() = identityAt(K_ID, K_HASH)
 
     val installationId: String
-        get() = kv.get(K_INSTALLATION) ?: java.util.UUID.randomUUID().toString().also { kv.put(mapOf(K_INSTALLATION to it)) }
+        get() = kv.getOrPut(K_INSTALLATION) { java.util.UUID.randomUUID().toString() }
 
     fun setToken(token: String) {
         require(token.isNotEmpty())
