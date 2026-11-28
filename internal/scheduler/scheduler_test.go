@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -620,5 +621,50 @@ func TestPendingApprovalsExpire(t *testing.T) {
 	}
 	if n := len(drain(t, o.Queue)); n != 0 {
 		t.Fatalf("%d plan jobs for an expired send", n)
+	}
+}
+
+// The hourly maintenance deletes the counts of notifications past retention, by the time
+// inside their UUIDv7 ids, and keeps the rest.
+func TestMaintainDeletesOldNotificationStats(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	idAt := func(at time.Time) uuid.UUID {
+		id := uuid.Must(uuid.NewV7())
+		f := uuidV7Floor(at)
+		copy(id[:6], f[:6])
+		return id
+	}
+	old, kept := idAt(time.Now().AddDate(0, -15, 0)), idAt(time.Now().AddDate(0, -12, 0))
+	for _, id := range []uuid.UUID{old, kept} {
+		p := db.InsertDeliveriesParams{EnvID: dev, NotificationID: id, Batch: 1, Provider: "fcm",
+			Ids: []uuid.UUID{uuid.Must(uuid.NewV7())}, SubscriberIds: []uuid.UUID{uuid.New()}, DeviceIds: []uuid.UUID{uuid.New()},
+			Statuses: []string{"sent"}, ErrorClasses: []string{""}, ProviderMessageIds: []string{""}, Attempts: []int32{1}}
+		if err := st.InEnv(ctx, dev, func(q *db.Queries) error { return q.InsertDeliveries(ctx, p) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Maintain(ctx, Options{Store: st, Log: quiet}); err != nil {
+		t.Fatal(err)
+	}
+	var left []db.NotificationStatsForRow
+	_ = st.InEnv(ctx, dev, func(q *db.Queries) (err error) {
+		left, err = q.NotificationStatsFor(ctx, db.NotificationStatsForParams{EnvID: dev, Ids: []uuid.UUID{old, kept}})
+		return err
+	})
+	if len(left) != 1 || left[0].NotificationID != kept {
+		t.Fatalf("left %+v; want only the 12-month-old notification's counts", left)
+	}
+}
+
+func TestUUIDV7Floor(t *testing.T) {
+	at := time.Now()
+	id := uuid.Must(uuid.NewV7())
+	if f := uuidV7Floor(at.Add(time.Second)); bytes.Compare(id[:], f[:]) >= 0 {
+		t.Fatalf("an id made now (%s) is not below the floor a second later (%s)", id, f)
+	}
+	if f := uuidV7Floor(at.Add(-time.Second)); bytes.Compare(id[:], f[:]) <= 0 {
+		t.Fatalf("an id made now (%s) is not above the floor a second earlier (%s)", id, f)
 	}
 }

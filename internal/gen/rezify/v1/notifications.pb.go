@@ -1247,6 +1247,8 @@ type NotificationSummary struct {
 	// Every subscriber, or this many listed external ids.
 	AudienceAll   bool  `protobuf:"varint,6,opt,name=audience_all,json=audienceAll,proto3" json:"audience_all,omitempty"`
 	AudienceCount int32 `protobuf:"varint,7,opt,name=audience_count,json=audienceCount,proto3" json:"audience_count,omitempty"`
+	// Outcomes so far, as GetNotification counts them, except held (always 0 here).
+	Deliveries    *DeliveryCounts `protobuf:"bytes,8,opt,name=deliveries,proto3" json:"deliveries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1328,6 +1330,13 @@ func (x *NotificationSummary) GetAudienceCount() int32 {
 		return x.AudienceCount
 	}
 	return 0
+}
+
+func (x *NotificationSummary) GetDeliveries() *DeliveryCounts {
+	if x != nil {
+		return x.Deliveries
+	}
+	return nil
 }
 
 type ListNotificationsResponse struct {
@@ -1580,7 +1589,7 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x03 \x01(\tR\tpageToken\"\x9c\x02\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"\xd7\x02\n" +
 	"\x13NotificationSummary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x125\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1d.rezify.v1.NotificationStatusR\x06status\x12#\n" +
@@ -1589,7 +1598,10 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x14\n" +
 	"\x05title\x18\x05 \x01(\tR\x05title\x12!\n" +
 	"\faudience_all\x18\x06 \x01(\bR\vaudienceAll\x12%\n" +
-	"\x0eaudience_count\x18\a \x01(\x05R\raudienceCount\"\x89\x01\n" +
+	"\x0eaudience_count\x18\a \x01(\x05R\raudienceCount\x129\n" +
+	"\n" +
+	"deliveries\x18\b \x01(\v2\x19.rezify.v1.DeliveryCountsR\n" +
+	"deliveries\"\x89\x01\n" +
 	"\x19ListNotificationsResponse\x12D\n" +
 	"\rnotifications\x18\x01 \x03(\v2\x1e.rezify.v1.NotificationSummaryR\rnotifications\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"q\n" +
@@ -1690,28 +1702,29 @@ var file_rezify_v1_notifications_proto_depIdxs = []int32{
 	1,  // 19: rezify.v1.NotificationSummary.status:type_name -> rezify.v1.NotificationStatus
 	0,  // 20: rezify.v1.NotificationSummary.lane:type_name -> rezify.v1.Lane
 	27, // 21: rezify.v1.NotificationSummary.created_at:type_name -> google.protobuf.Timestamp
-	20, // 22: rezify.v1.ListNotificationsResponse.notifications:type_name -> rezify.v1.NotificationSummary
-	2,  // 23: rezify.v1.EstimateAudienceRequest.audience:type_name -> rezify.v1.Audience
-	5,  // 24: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
-	6,  // 25: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
-	8,  // 26: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
-	19, // 27: rezify.v1.NotificationService.ListNotifications:input_type -> rezify.v1.ListNotificationsRequest
-	22, // 28: rezify.v1.NotificationService.EstimateAudience:input_type -> rezify.v1.EstimateAudienceRequest
-	13, // 29: rezify.v1.NotificationService.ListPendingApprovals:input_type -> rezify.v1.ListPendingApprovalsRequest
-	15, // 30: rezify.v1.NotificationService.ApproveNotification:input_type -> rezify.v1.ApproveNotificationRequest
-	17, // 31: rezify.v1.NotificationService.RejectNotification:input_type -> rezify.v1.RejectNotificationRequest
-	7,  // 32: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
-	9,  // 33: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
-	21, // 34: rezify.v1.NotificationService.ListNotifications:output_type -> rezify.v1.ListNotificationsResponse
-	23, // 35: rezify.v1.NotificationService.EstimateAudience:output_type -> rezify.v1.EstimateAudienceResponse
-	14, // 36: rezify.v1.NotificationService.ListPendingApprovals:output_type -> rezify.v1.ListPendingApprovalsResponse
-	16, // 37: rezify.v1.NotificationService.ApproveNotification:output_type -> rezify.v1.ApproveNotificationResponse
-	18, // 38: rezify.v1.NotificationService.RejectNotification:output_type -> rezify.v1.RejectNotificationResponse
-	32, // [32:39] is the sub-list for method output_type
-	25, // [25:32] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	11, // 22: rezify.v1.NotificationSummary.deliveries:type_name -> rezify.v1.DeliveryCounts
+	20, // 23: rezify.v1.ListNotificationsResponse.notifications:type_name -> rezify.v1.NotificationSummary
+	2,  // 24: rezify.v1.EstimateAudienceRequest.audience:type_name -> rezify.v1.Audience
+	5,  // 25: rezify.v1.Content.LocalizedEntry.value:type_name -> rezify.v1.LocalizedContent
+	6,  // 26: rezify.v1.NotificationService.SendNotification:input_type -> rezify.v1.SendNotificationRequest
+	8,  // 27: rezify.v1.NotificationService.GetNotification:input_type -> rezify.v1.GetNotificationRequest
+	19, // 28: rezify.v1.NotificationService.ListNotifications:input_type -> rezify.v1.ListNotificationsRequest
+	22, // 29: rezify.v1.NotificationService.EstimateAudience:input_type -> rezify.v1.EstimateAudienceRequest
+	13, // 30: rezify.v1.NotificationService.ListPendingApprovals:input_type -> rezify.v1.ListPendingApprovalsRequest
+	15, // 31: rezify.v1.NotificationService.ApproveNotification:input_type -> rezify.v1.ApproveNotificationRequest
+	17, // 32: rezify.v1.NotificationService.RejectNotification:input_type -> rezify.v1.RejectNotificationRequest
+	7,  // 33: rezify.v1.NotificationService.SendNotification:output_type -> rezify.v1.SendNotificationResponse
+	9,  // 34: rezify.v1.NotificationService.GetNotification:output_type -> rezify.v1.GetNotificationResponse
+	21, // 35: rezify.v1.NotificationService.ListNotifications:output_type -> rezify.v1.ListNotificationsResponse
+	23, // 36: rezify.v1.NotificationService.EstimateAudience:output_type -> rezify.v1.EstimateAudienceResponse
+	14, // 37: rezify.v1.NotificationService.ListPendingApprovals:output_type -> rezify.v1.ListPendingApprovalsResponse
+	16, // 38: rezify.v1.NotificationService.ApproveNotification:output_type -> rezify.v1.ApproveNotificationResponse
+	18, // 39: rezify.v1.NotificationService.RejectNotification:output_type -> rezify.v1.RejectNotificationResponse
+	33, // [33:40] is the sub-list for method output_type
+	26, // [26:33] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_notifications_proto_init() }

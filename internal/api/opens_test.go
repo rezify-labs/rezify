@@ -172,6 +172,24 @@ func TestReportOpened(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &got); code != http.StatusOK || err != nil || got.Deliveries.Opened != "2" {
 		t.Fatalf("GetNotification: %d %s", code, raw)
 	}
+	// The list counts the same opens.
+	code, raw = call(t, http.MethodGet, f.envURL(f.dev, "/notifications"), key, "")
+	var list struct {
+		Notifications []struct {
+			ID         string
+			Deliveries struct {
+				Opened string `json:"opened"`
+			} `json:"deliveries"`
+		} `json:"notifications"`
+	}
+	if err := json.Unmarshal([]byte(raw), &list); code != http.StatusOK || err != nil {
+		t.Fatalf("ListNotifications: %d %s", code, raw)
+	}
+	for _, n := range list.Notifications {
+		if n.ID == nid && n.Deliveries.Opened != "2" {
+			t.Fatalf("listed opens: %s", raw)
+		}
+	}
 }
 
 func TestReportOpenedValidation(t *testing.T) {

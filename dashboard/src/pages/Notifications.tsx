@@ -49,6 +49,19 @@ export default function Notifications() {
   );
 }
 
+// The list columns: status, what was sent, outcome counts, time. One template for the
+// header and every row, so the columns line up.
+const cols = "grid grid-cols-[88px_minmax(0,1fr)_auto] items-center gap-4 md:grid-cols-[88px_minmax(0,1fr)_repeat(4,52px)_116px] md:gap-3";
+
+function Count({ v, cls, label }: { v?: string; cls: string; label: string }) {
+  const n = Number(v ?? 0);
+  return (
+    <span title={label} className={`text-right text-sm tabular-nums ${n ? `font-semibold ${cls}` : "text-ink/30"}`}>
+      {n.toLocaleString()}
+    </span>
+  );
+}
+
 function All({ env }: { env: string }) {
   const [open, setOpen] = useState<NotificationSummary | null>(null);
   const list = useInfiniteQuery({
@@ -56,26 +69,57 @@ function All({ env }: { env: string }) {
     queryFn: ({ pageParam }) => listNotifications(env, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (p) => p.next || undefined,
+    // Counts move while recent sends deliver; refresh only then.
+    refetchInterval: (q) => {
+      const first = q.state.data?.pages[0]?.items[0];
+      return first && Date.now() - new Date(first.createdAt).getTime() < 15 * 60_000 ? 5000 : false;
+    },
   });
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <>
       <GlassCard className="!p-0">
+        {items.length > 0 && (
+          <div className={`${cols} border-b border-pine/10 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-ink/50`}>
+            <span>{t("ntf.colStatus")}</span>
+            <span>{t("ntf.colNotification")}</span>
+            <span className="hidden text-right md:block">{t("ntf.colSent")}</span>
+            <span className="hidden text-right md:block" title={t("ntf.failedHint")}>{t("ntf.colFailed")}</span>
+            <span className="hidden text-right md:block">{t("ntf.colSkipped")}</span>
+            <span className="hidden text-right md:block">{t("ntf.colOpened")}</span>
+            <span className="text-right">{t("ntf.colTime")}</span>
+          </div>
+        )}
         {list.isPending ? (
           [0, 1, 2, 3].map((i) => <RowSkeleton key={i} />)
         ) : items.length ? (
-          items.map((x) => (
-            <button key={x.id} onClick={() => setOpen(x)} className="flex w-full items-center gap-4 border-b border-pine/10 px-5 py-3.5 text-left transition last:border-0 hover:bg-white/60">
-              <Status s={x.status} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-ink">{x.title || "—"}</p>
-                <p className="truncate text-xs text-ink/60">
-                  {x.audienceAll ? t("ntf.everyone") : `${x.audienceCount ?? 0} ${t("ntf.recipients")}`} · {x.lane === "LANE_TRANSACTIONAL" ? "Transactional" : "Bulk"}
-                </p>
-              </div>
-              <span className="shrink-0 text-xs tabular-nums text-ink/60">{new Date(x.createdAt).toLocaleString()}</span>
-            </button>
-          ))
+          items.map((x) => {
+            const d = x.deliveries;
+            const failed = String(Number(d?.failed ?? 0) + Number(d?.invalid ?? 0));
+            return (
+              <button key={x.id} onClick={() => setOpen(x)} className={`${cols} w-full border-b border-pine/10 px-5 py-3.5 text-left transition last:border-0 hover:bg-white/60`}>
+                <Status s={x.status} />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-ink">{x.title || "—"}</p>
+                  <p className="truncate text-xs text-ink/60">
+                    {x.audienceAll ? t("ntf.everyone") : `${x.audienceCount ?? 0} ${t("ntf.recipients")}`} · {x.lane === "LANE_TRANSACTIONAL" ? "Transactional" : "Bulk"}
+                    <span className="md:hidden">
+                      {" "}· {t("ntf.colSent")} {Number(d?.sent ?? 0)} · {t("ntf.colFailed")} {failed} · {t("ntf.colSkipped")} {Number(d?.skipped ?? 0)} · {t("ntf.colOpened")} {Number(d?.opened ?? 0)}
+                    </span>
+                  </p>
+                </div>
+                <span className="hidden md:contents">
+                  <Count v={d?.sent} cls="text-pine" label={t("ntf.colSent")} />
+                  <Count v={failed} cls="text-ember" label={t("ntf.failedHint")} />
+                  <Count v={d?.skipped} cls="text-ink/70" label={t("ntf.colSkipped")} />
+                  <Count v={d?.opened} cls="text-teal-700" label={t("ntf.colOpened")} />
+                </span>
+                <span title={new Date(x.createdAt).toLocaleString()} className="text-right text-xs tabular-nums text-ink/60">
+                  {new Date(x.createdAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+                </span>
+              </button>
+            );
+          })
         ) : (
           <p className="p-5 text-sm text-ink/80">{t("ntf.none")}</p>
         )}

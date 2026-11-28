@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -404,16 +405,7 @@ func (n *notifications) GetNotification(ctx context.Context, req *rezifyv1.GetNo
 	out := toNotification(row)
 	out.Deliveries = &rezifyv1.DeliveryCounts{Held: held, Opened: opened}
 	for _, c := range counts {
-		switch c.Status {
-		case "sent":
-			out.Deliveries.Sent = c.N
-		case "invalid":
-			out.Deliveries.Invalid = c.N
-		case "failed":
-			out.Deliveries.Failed = c.N
-		case "skipped":
-			out.Deliveries.Skipped = c.N
-		}
+		addCount(out.Deliveries, c.Status, c.N)
 	}
 	return &rezifyv1.GetNotificationResponse{Notification: out}, nil
 }
@@ -665,18 +657,38 @@ func (n *notifications) ListNotifications(ctx context.Context, req *rezifyv1.Lis
 		p.BeforeAt, p.BeforeID = &at, id
 	}
 	var rows []db.ListNotificationsPageRow
+	var stats []db.NotificationStatsForRow
+	more := false
 	if err := n.st.InEnv(ctx, env, func(q *db.Queries) error {
 		var err error
-		rows, err = q.ListNotificationsPage(ctx, p)
+		if rows, err = q.ListNotificationsPage(ctx, p); err != nil {
+			return err
+		}
+		if more = len(rows) > int(size); more {
+			rows = rows[:size]
+		}
+		ids := make([]uuid.UUID, len(rows))
+		for i, r := range rows {
+			ids[i] = r.ID
+		}
+		stats, err = q.NotificationStatsFor(ctx, db.NotificationStatsForParams{EnvID: env, Ids: ids})
 		return err
 	}); err != nil {
 		return nil, (&subscribers{st: n.st, log: n.log}).dbError("list notifications", err)
 	}
 	out := &rezifyv1.ListNotificationsResponse{}
-	if len(rows) > int(size) {
-		rows = rows[:size]
-		last := rows[size-1]
+	if more {
+		last := rows[len(rows)-1]
 		out.NextPageToken = logCursor(last.CreatedAt, last.ID)
+	}
+	counts := make(map[uuid.UUID]*rezifyv1.DeliveryCounts, len(rows))
+	for _, s := range stats {
+		c := counts[s.NotificationID]
+		if c == nil {
+			c = &rezifyv1.DeliveryCounts{}
+			counts[s.NotificationID] = c
+		}
+		addCount(c, s.Status, s.N)
 	}
 	for _, r := range rows {
 		lane := rezifyv1.Lane_LANE_BULK
@@ -686,9 +698,26 @@ func (n *notifications) ListNotifications(ctx context.Context, req *rezifyv1.Lis
 		out.Notifications = append(out.Notifications, &rezifyv1.NotificationSummary{
 			Id: r.ID.String(), Status: statusValues[r.Status], Lane: lane, CreatedAt: timestamppb.New(r.CreatedAt),
 			Title: r.Title, AudienceAll: r.AudienceAll, AudienceCount: r.AudienceCount,
+			Deliveries: cmp.Or(counts[r.ID], &rezifyv1.DeliveryCounts{}),
 		})
 	}
 	return out, nil
+}
+
+// addCount adds n outcomes of a status to c. "replaced" (the token moved on) is not shown.
+func addCount(c *rezifyv1.DeliveryCounts, status string, n int64) {
+	switch status {
+	case "sent":
+		c.Sent += n
+	case "invalid":
+		c.Invalid += n
+	case "failed":
+		c.Failed += n
+	case "skipped":
+		c.Skipped += n
+	case "opened":
+		c.Opened += n
+	}
 }
 
 // estimateCap bounds the count of an audience of everyone, so an estimate stays cheap.

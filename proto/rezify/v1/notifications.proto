@@ -221,6 +221,8 @@ message NotificationSummary {
   // Every subscriber, or this many listed external ids.
   bool audience_all = 6;
   int32 audience_count = 7;
+  // Outcomes so far, as GetNotification counts them, except held (always 0 here).
+  DeliveryCounts deliveries = 8;
 }
 
 message ListNotificationsResponse {

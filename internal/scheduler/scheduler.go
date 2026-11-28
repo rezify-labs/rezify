@@ -254,6 +254,9 @@ func Maintain(ctx context.Context, o Options) error {
 		return errors.Join(append(errs, err)...)
 	}
 	before := o.Now().Add(-o.IdempotencyTTL)
+	// Counts outlive no notification: kept for the months notifications are, plus the current one.
+	now := o.Now().UTC()
+	statsBefore := uuidV7Floor(time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -o.NotificationMonths, 0))
 	for _, env := range envs {
 		errs = append(errs, o.Store.InEnv(ctx, env, func(q *db.Queries) error {
 			if _, err := q.PruneIdempotencyKeys(ctx, db.PruneIdempotencyKeysParams{EnvID: env, Before: before}); err != nil {
@@ -266,6 +269,9 @@ func Maintain(ctx context.Context, o Options) error {
 				return err
 			}
 			if _, err := q.DeleteOldDeliveryStats(ctx, env); err != nil {
+				return err
+			}
+			if _, err := q.DeleteOldNotificationStats(ctx, db.DeleteOldNotificationStatsParams{EnvID: env, Before: statsBefore}); err != nil {
 				return err
 			}
 			n, err := q.DeleteAbandonedHeldSends(ctx, env)
@@ -459,4 +465,15 @@ func pruneEvents(ctx context.Context, o Options, env uuid.UUID) error {
 		}
 	}
 	return nil
+}
+
+// uuidV7Floor is the smallest UUIDv7 created at t: every id made earlier sorts below it.
+func uuidV7Floor(t time.Time) uuid.UUID {
+	var u uuid.UUID
+	ms := uint64(t.UnixMilli()) //nolint:gosec // times after 1970
+	for i := range 6 {
+		u[i] = byte(ms >> (40 - 8*i))
+	}
+	u[6] = 0x70
+	return u
 }

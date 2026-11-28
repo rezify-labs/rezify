@@ -373,6 +373,10 @@ components:
           type: integer
           title: audience_count
           format: int32
+        deliveries:
+          title: deliveries
+          description: Outcomes so far, as GetNotification counts them, except held (always 0 here).
+          $ref: '#/components/schemas/rezify.v1.DeliveryCounts'
       title: NotificationSummary
       additionalProperties: false
     rezify.v1.PendingApproval:
