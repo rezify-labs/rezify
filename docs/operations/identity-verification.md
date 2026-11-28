@@ -63,6 +63,23 @@ Apps (Android, iOS, web) call Rezify directly to register their push tokens. The
 - **Deactivation:** a verified user can deactivate only its own devices, and an anonymous caller only anonymous ones.
 - **Responses** are the same whether or not anything changed. They never reveal whether a subscriber or token exists.
 
+## Reporting opens
+
+When the user taps a notification, the SDK reports it with the `rezify_nid` value from the push's data:
+
+```
+POST /v1/client/opens
+X-Rezify-App-Key: pk_live_…
+{"notificationId":"<rezify_nid>","provider":"PROVIDER_FCM","token":"<FCM token>"}
+```
+
+- **Who can call:** anonymous or verified callers; the token proves the device, as for registration.
+- **What is recorded:** one open per device and notification, only for an active device of this environment and a notification at most 30 days old. Repeats are ignored.
+- **The answer is always `{}`,** so it reveals neither tokens nor notifications. Only a malformed id is refused (400).
+- **Limits:** the per-device limit below applies.
+- **Counts are client-reported.** Every recipient of a broadcast holds its id, and the server does not check that a device was a target, so a user who registers made-up tokens can raise the count. Treat open counts as analytics.
+- **Results:** `GetNotification` reports `deliveries.opened`, and endpoints subscribed to `delivery.opened` get one event per open.
+
 ## Rotating the secret
 
 ```sh
@@ -122,4 +139,5 @@ Client calls have their own limits, separate from the server API's. Phones share
 - `internal/api/client.go`
 - `proto/rezify/v1/client.proto`
 - `internal/store/migrations/00006_identity_verification.sql`
+- `internal/store/migrations/00027_delivery_opens.sql` (opens)
 - `internal/cli/admin.go`

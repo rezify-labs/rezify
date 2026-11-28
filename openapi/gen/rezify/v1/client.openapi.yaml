@@ -115,6 +115,26 @@ components:
       type: object
       title: ClientServiceRegisterDeviceResponse
       additionalProperties: false
+    rezify.v1.ClientServiceReportOpenedRequest:
+      type: object
+      properties:
+        notificationId:
+          type: string
+          title: notification_id
+          description: The rezify_nid value of the push's data.
+        provider:
+          title: provider
+          $ref: '#/components/schemas/rezify.v1.Provider'
+        token:
+          type: string
+          title: token
+          description: This device's push token, as registered. Never logged.
+      title: ClientServiceReportOpenedRequest
+      additionalProperties: false
+    rezify.v1.ClientServiceReportOpenedResponse:
+      type: object
+      title: ClientServiceReportOpenedResponse
+      additionalProperties: false
     rezify.v1.ClientServiceSetPreferencesRequest:
       type: object
       properties:
@@ -256,6 +276,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.ClientServiceDeactivateDeviceResponse'
+  /v1/client/opens:
+    post:
+      tags:
+        - rezify.v1.ClientService
+      summary: ReportOpened
+      description: |-
+        ReportOpened records that the user opened a notification on this device (once per
+         device). It answers the same whether or not anything was recorded.
+      operationId: rezify.v1.ClientService.ReportOpened
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.ClientServiceReportOpenedRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ClientServiceReportOpenedResponse'
   /v1/client/preferences:
     get:
       tags:

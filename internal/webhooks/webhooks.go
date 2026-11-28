@@ -35,10 +35,11 @@ const (
 	EventDeliverySent         = "delivery.sent"
 	EventDeliveryFailed       = "delivery.failed"
 	EventDeviceInvalidated    = "device.invalidated"
+	EventDeliveryOpened       = "delivery.opened"
 )
 
 // Events lists them all.
-var Events = []string{EventNotificationAccepted, EventDeliverySent, EventDeliveryFailed, EventDeviceInvalidated}
+var Events = []string{EventNotificationAccepted, EventDeliverySent, EventDeliveryFailed, EventDeviceInvalidated, EventDeliveryOpened}
 
 const (
 	// SecretPrefix marks webhook secrets, so secret scanners can find leaks.
@@ -69,10 +70,10 @@ type Service struct {
 // New returns a Service.
 func New(st *store.Store, keys *secrets.KeyRing) *Service { return &Service{st: st, keys: keys} }
 
-// ValidEvents checks a subscription: 1 to 4 known events, each once.
+// ValidEvents checks a subscription: 1 to 5 known events, each once.
 func ValidEvents(events []string) error {
 	if len(events) == 0 || len(events) > len(Events) {
-		return errors.New("webhooks: subscribe to 1 to 4 events")
+		return errors.New("webhooks: subscribe to 1 to 5 events")
 	}
 	seen := map[string]bool{}
 	for _, e := range events {

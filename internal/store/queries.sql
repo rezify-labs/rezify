@@ -501,3 +501,27 @@ SELECT
     (SELECT count(*) FROM recent)::bigint AS notifications_24h,
     (SELECT count(*) FROM recent WHERE status = 'failed')::bigint AS failed_24h,
     (SELECT count(*) FROM api_keys WHERE @env_id::uuid = ANY(env_ids) AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))::bigint AS keys;
+
+-- name: RecordOpen :one
+-- An open from the device holding the token, for a notification of this environment at
+-- most 30 days old (the notifications partition key bounds the lookup). No row: not
+-- recorded (unknown token or notification, or already opened on this device).
+INSERT INTO delivery_opens (env_id, notification_id, device_id, subscriber_id)
+SELECT d.env_id, n.id, d.id, d.subscriber_id
+FROM devices d
+JOIN notifications n ON n.env_id = d.env_id AND n.id = @notification_id::uuid
+    AND n.created_at = @created_at::timestamptz AND n.created_at > now() - interval '30 days'
+WHERE d.env_id = @env_id::uuid AND d.provider = @provider::text AND d.token = @token::text AND d.active
+ON CONFLICT DO NOTHING
+RETURNING device_id, subscriber_id, opened_at;
+
+-- name: CountOpens :one
+SELECT count(*)::bigint FROM delivery_opens WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid;
+
+-- name: DeleteOldOpens :execrows
+-- Opens older than 90 days, a bounded number per call.
+DELETE FROM delivery_opens WHERE ctid IN (
+    SELECT ctid FROM delivery_opens WHERE env_id = @env_id::uuid AND opened_at < now() - interval '90 days' LIMIT 10000);
+
+-- name: SubscriberExternalID :one
+SELECT external_id FROM subscribers WHERE env_id = @env_id::uuid AND id = @id::uuid;

@@ -745,6 +745,7 @@ type DeliveryCounts struct {
 	Failed        int64                  `protobuf:"varint,3,opt,name=failed,proto3" json:"failed,omitempty"`   // refused, no credential, or retries ran out
 	Skipped       int64                  `protobuf:"varint,4,opt,name=skipped,proto3" json:"skipped,omitempty"` // not sent on purpose: opted out, or at the frequency cap
 	Held          int64                  `protobuf:"varint,5,opt,name=held,proto3" json:"held,omitempty"`       // subscribers (not phones) waiting for their quiet hours to end
+	Opened        int64                  `protobuf:"varint,6,opt,name=opened,proto3" json:"opened,omitempty"`   // devices that reported opening it (the SDKs, ReportOpened)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -810,6 +811,13 @@ func (x *DeliveryCounts) GetSkipped() int64 {
 func (x *DeliveryCounts) GetHeld() int64 {
 	if x != nil {
 		return x.Held
+	}
+	return 0
+}
+
+func (x *DeliveryCounts) GetOpened() int64 {
+	if x != nil {
+		return x.Opened
 	}
 	return 0
 }
@@ -1541,13 +1549,14 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"deliveries\x18\x05 \x01(\v2\x19.rezify.v1.DeliveryCountsR\n" +
-	"deliveries\"\x84\x01\n" +
+	"deliveries\"\x9c\x01\n" +
 	"\x0eDeliveryCounts\x12\x12\n" +
 	"\x04sent\x18\x01 \x01(\x03R\x04sent\x12\x18\n" +
 	"\ainvalid\x18\x02 \x01(\x03R\ainvalid\x12\x16\n" +
 	"\x06failed\x18\x03 \x01(\x03R\x06failed\x12\x18\n" +
 	"\askipped\x18\x04 \x01(\x03R\askipped\x12\x12\n" +
-	"\x04held\x18\x05 \x01(\x03R\x04held\"\xd9\x01\n" +
+	"\x04held\x18\x05 \x01(\x03R\x04held\x12\x16\n" +
+	"\x06opened\x18\x06 \x01(\x03R\x06opened\"\xd9\x01\n" +
 	"\x0fPendingApproval\x12;\n" +
 	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification\x12!\n" +
 	"\frequested_by\x18\x02 \x01(\tR\vrequestedBy\x121\n" +

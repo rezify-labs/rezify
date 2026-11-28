@@ -28,7 +28,7 @@ type WebhookEndpoint struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// https only; at most 2048 bytes; it must not resolve to a private address.
 	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	// notification.accepted, delivery.sent, delivery.failed, device.invalidated.
+	// notification.accepted, delivery.sent, delivery.failed, device.invalidated, delivery.opened.
 	Events []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
 	// At most 200 characters.
 	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`

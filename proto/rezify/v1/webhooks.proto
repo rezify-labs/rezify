@@ -73,7 +73,7 @@ message WebhookEndpoint {
   string id = 1;
   // https only; at most 2048 bytes; it must not resolve to a private address.
   string url = 2;
-  // notification.accepted, delivery.sent, delivery.failed, device.invalidated.
+  // notification.accepted, delivery.sent, delivery.failed, device.invalidated, delivery.opened.
   repeated string events = 3;
   // At most 200 characters.
   string description = 4;

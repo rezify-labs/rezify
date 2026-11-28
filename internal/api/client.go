@@ -24,6 +24,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
+	"github.com/rezify-labs/rezify/internal/webhooks"
 )
 
 // Client SDK headers (spec 9.4).
@@ -47,6 +48,7 @@ var clientProcedures = map[string]bool{
 	rezifyv1connect.ClientServiceDeactivateDeviceProcedure: true,
 	rezifyv1connect.ClientServiceSetPreferencesProcedure:   true,
 	rezifyv1connect.ClientServiceGetPreferencesProcedure:   true,
+	rezifyv1connect.ClientServiceReportOpenedProcedure:     true,
 }
 
 // IsClientProcedure reports whether a procedure belongs to the client SDK API.
@@ -420,4 +422,57 @@ func cors(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// ReportOpened records an open from the device holding the token. Whatever was or was
+// not recorded, the answer is the same, so it reveals neither tokens nor notifications.
+func (c *clientDevices) ReportOpened(ctx context.Context, req *rezifyv1.ClientServiceReportOpenedRequest) (*rezifyv1.ClientServiceReportOpenedResponse, error) {
+	who, err := clientFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	name, ok := providerNames[req.GetProvider()]
+	if !ok {
+		return nil, invalid("provider is required")
+	}
+	token, err := c.subs.storedToken(req.GetProvider(), req.GetToken())
+	if err != nil {
+		return nil, err
+	}
+	id, err := uuid.Parse(req.GetNotificationId())
+	if err != nil {
+		return nil, invalid("notification_id must be a UUID")
+	}
+	if err := c.deviceLimit(ctx, who.env, name, token); err != nil {
+		return nil, err
+	}
+	done := &rezifyv1.ClientServiceReportOpenedResponse{}
+	at, ok := createdAt(id)
+	if !ok {
+		return done, nil
+	}
+	err = c.subs.st.InEnv(ctx, who.env, func(q *db.Queries) error {
+		row, err := q.RecordOpen(ctx, db.RecordOpenParams{EnvID: who.env, NotificationID: id, CreatedAt: at, Provider: name, Token: token})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ext := ""
+		if row.SubscriberID != nil {
+			// A subscriber deleted since the insert read the device: report it as anonymous.
+			if ext, err = q.SubscriberExternalID(ctx, db.SubscriberExternalIDParams{EnvID: who.env, ID: *row.SubscriberID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if err := webhooks.EmitDeliveryOpened(ctx, q, who.env, id, row.DeviceID, ext, row.OpenedAt); err != nil && !errors.Is(err, webhooks.ErrEventsDropped) {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, c.subs.dbError("client report opened", err)
+	}
+	return done, nil
 }
