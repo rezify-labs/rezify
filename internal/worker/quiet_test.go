@@ -64,7 +64,7 @@ var inline = pipeline.Content{Title: "Weekly deals"}
 // quietDay is midnight UTC two days ahead. The worker takes its clock from the test, but
 // the database releases held rows by its own now(), so the tests' days must stay future:
 // a fixed date made them fail once it passed.
-var quietDay = time.Now().UTC().Truncate(24 * time.Hour).AddDate(0, 0, 2)
+var quietDay = time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 2)
 
 // At 23:00 in Dhaka (17:00 UTC), a subscriber quiet 22:00-07:00 Dhaka time is held until
 // 07:00 Dhaka (01:00 UTC); one in London (17:00 there) is sent now, as is one without
