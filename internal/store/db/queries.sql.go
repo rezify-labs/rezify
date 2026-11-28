@@ -218,22 +218,6 @@ func (q *Queries) CountDeliveries(ctx context.Context, arg CountDeliveriesParams
 	return items, nil
 }
 
-const countOpens = `-- name: CountOpens :one
-SELECT count(*)::bigint FROM delivery_opens WHERE env_id = $1::uuid AND notification_id = $2::uuid
-`
-
-type CountOpensParams struct {
-	EnvID          uuid.UUID
-	NotificationID uuid.UUID
-}
-
-func (q *Queries) CountOpens(ctx context.Context, arg CountOpensParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpens, arg.EnvID, arg.NotificationID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const countPushServers = `-- name: CountPushServers :one
 SELECT count(*) FROM push_servers
 `
@@ -493,6 +477,25 @@ DELETE FROM delivery_stats WHERE ctid IN (
 // Buckets older than 90 days, a bounded number per call.
 func (q *Queries) DeleteOldDeliveryStats(ctx context.Context, envID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldDeliveryStats, envID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOldNotificationStats = `-- name: DeleteOldNotificationStats :execrows
+DELETE FROM notification_stats WHERE ctid IN (
+    SELECT ctid FROM notification_stats WHERE env_id = $1::uuid AND notification_id < $2::uuid LIMIT 10000)
+`
+
+type DeleteOldNotificationStatsParams struct {
+	EnvID  uuid.UUID
+	Before uuid.UUID
+}
+
+// Rows of notifications created before the UUIDv7 @before, a bounded number per call.
+func (q *Queries) DeleteOldNotificationStats(ctx context.Context, arg DeleteOldNotificationStatsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldNotificationStats, arg.EnvID, arg.Before)
 	if err != nil {
 		return 0, err
 	}
@@ -1099,6 +1102,12 @@ WITH ins AS (
            unnest($8::text[]), NULLIF(unnest($9::text[]), ''),
            NULLIF(unnest($10::text[]), ''), unnest($11::integer[])
     RETURNING status, error_class
+), per_notification AS (
+    INSERT INTO notification_stats (env_id, notification_id, status, shard, n)
+    SELECT $1::uuid, $4::uuid, status,
+           (extract(microseconds FROM clock_timestamp())::integer % 8)::smallint, count(*)
+    FROM ins GROUP BY status ORDER BY status
+    ON CONFLICT (env_id, notification_id, status, shard) DO UPDATE SET n = notification_stats.n + EXCLUDED.n
 )
 INSERT INTO delivery_stats (env_id, bucket, provider, status, error_class, shard, n)
 SELECT $1::uuid, date_bin('5 minutes', now(), '2000-01-01'), $2::text, status, COALESCE(error_class, ''),
@@ -1122,8 +1131,8 @@ type InsertDeliveriesParams struct {
 }
 
 // One statement per delivery job (up to 500 rows): the provider worker's bulk write. It
-// also adds the job's outcomes to delivery_stats; rows are added in key order, so two
-// jobs lock shared rows in the same order and cannot deadlock.
+// also adds the job's outcomes to delivery_stats and notification_stats; rows are added
+// in key order, so two jobs lock shared rows in the same order and cannot deadlock.
 func (q *Queries) InsertDeliveries(ctx context.Context, arg InsertDeliveriesParams) error {
 	_, err := q.db.Exec(ctx, insertDeliveries,
 		arg.EnvID,
@@ -2091,6 +2100,44 @@ func (q *Queries) ListValidIDVSecrets(ctx context.Context, envID uuid.UUID) ([]L
 	return items, nil
 }
 
+const notificationStatsFor = `-- name: NotificationStatsFor :many
+SELECT notification_id, status, sum(n)::bigint AS n FROM notification_stats
+WHERE env_id = $1::uuid AND notification_id = ANY($2::uuid[])
+GROUP BY 1, 2
+`
+
+type NotificationStatsForParams struct {
+	EnvID uuid.UUID
+	Ids   []uuid.UUID
+}
+
+type NotificationStatsForRow struct {
+	NotificationID uuid.UUID
+	Status         string
+	N              int64
+}
+
+// Outcomes of a page of notifications (at most 100 ids, each at most 6 statuses x 8 shards).
+func (q *Queries) NotificationStatsFor(ctx context.Context, arg NotificationStatsForParams) ([]NotificationStatsForRow, error) {
+	rows, err := q.db.Query(ctx, notificationStatsFor, arg.EnvID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotificationStatsForRow
+	for rows.Next() {
+		var i NotificationStatsForRow
+		if err := rows.Scan(&i.NotificationID, &i.Status, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const overviewCounts = `-- name: OverviewCounts :one
 WITH recent AS (
     SELECT status FROM notifications WHERE env_id = $1::uuid AND created_at >= now() - interval '24 hours'
@@ -2214,14 +2261,21 @@ func (q *Queries) PutTLSCache(ctx context.Context, arg PutTLSCacheParams) error 
 }
 
 const recordOpen = `-- name: RecordOpen :one
-INSERT INTO delivery_opens (env_id, notification_id, device_id, subscriber_id)
-SELECT d.env_id, n.id, d.id, d.subscriber_id
-FROM devices d
-JOIN notifications n ON n.env_id = d.env_id AND n.id = $1::uuid
-    AND n.created_at = $2::timestamptz AND n.created_at > now() - interval '30 days'
-WHERE d.env_id = $3::uuid AND d.provider = $4::text AND d.token = $5::text AND d.active
-ON CONFLICT DO NOTHING
-RETURNING device_id, subscriber_id, opened_at
+WITH ins AS (
+    INSERT INTO delivery_opens (env_id, notification_id, device_id, subscriber_id)
+    SELECT d.env_id, n.id, d.id, d.subscriber_id
+    FROM devices d
+    JOIN notifications n ON n.env_id = d.env_id AND n.id = $1::uuid
+        AND n.created_at = $2::timestamptz AND n.created_at > now() - interval '30 days'
+    WHERE d.env_id = $3::uuid AND d.provider = $4::text AND d.token = $5::text AND d.active
+    ON CONFLICT DO NOTHING
+    RETURNING env_id, notification_id, device_id, subscriber_id, opened_at
+), counted AS (
+    INSERT INTO notification_stats (env_id, notification_id, status, shard, n)
+    SELECT env_id, notification_id, 'opened', (extract(microseconds FROM clock_timestamp())::integer % 8)::smallint, 1 FROM ins
+    ON CONFLICT (env_id, notification_id, status, shard) DO UPDATE SET n = notification_stats.n + EXCLUDED.n
+)
+SELECT device_id, subscriber_id, opened_at FROM ins
 `
 
 type RecordOpenParams struct {
@@ -2241,6 +2295,7 @@ type RecordOpenRow struct {
 // An open from the device holding the token, for a notification of this environment at
 // most 30 days old (the notifications partition key bounds the lookup). No row: not
 // recorded (unknown token or notification, or already opened on this device).
+// It also adds the open to notification_stats.
 func (q *Queries) RecordOpen(ctx context.Context, arg RecordOpenParams) (RecordOpenRow, error) {
 	row := q.db.QueryRow(ctx, recordOpen,
 		arg.NotificationID,

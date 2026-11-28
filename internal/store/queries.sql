@@ -360,8 +360,8 @@ SELECT rezify_drop_old_notification_partitions(@keep_months::integer)::integer A
 
 -- name: InsertDeliveries :exec
 -- One statement per delivery job (up to 500 rows): the provider worker's bulk write. It
--- also adds the job's outcomes to delivery_stats; rows are added in key order, so two
--- jobs lock shared rows in the same order and cannot deadlock.
+-- also adds the job's outcomes to delivery_stats and notification_stats; rows are added
+-- in key order, so two jobs lock shared rows in the same order and cannot deadlock.
 WITH ins AS (
     INSERT INTO deliveries (id, env_id, notification_id, batch, subscriber_id, device_id, provider, status, error_class, provider_message_id, attempts)
     SELECT unnest(@ids::uuid[]), @env_id::uuid, @notification_id::uuid, @batch::integer,
@@ -369,6 +369,12 @@ WITH ins AS (
            unnest(@statuses::text[]), NULLIF(unnest(@error_classes::text[]), ''),
            NULLIF(unnest(@provider_message_ids::text[]), ''), unnest(@attempts::integer[])
     RETURNING status, error_class
+), per_notification AS (
+    INSERT INTO notification_stats (env_id, notification_id, status, shard, n)
+    SELECT @env_id::uuid, @notification_id::uuid, status,
+           (extract(microseconds FROM clock_timestamp())::integer % 8)::smallint, count(*)
+    FROM ins GROUP BY status ORDER BY status
+    ON CONFLICT (env_id, notification_id, status, shard) DO UPDATE SET n = notification_stats.n + EXCLUDED.n
 )
 INSERT INTO delivery_stats (env_id, bucket, provider, status, error_class, shard, n)
 SELECT @env_id::uuid, date_bin('5 minutes', now(), '2000-01-01'), @provider::text, status, COALESCE(error_class, ''),
@@ -455,6 +461,17 @@ WHERE env_id = @env_id::uuid
   AND (sqlc.narg('before_at')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('before_at')::timestamptz, @before_id::uuid))
 ORDER BY created_at DESC, id DESC LIMIT @n::integer;
 
+-- name: NotificationStatsFor :many
+-- Outcomes of a page of notifications (at most 100 ids, each at most 6 statuses x 8 shards).
+SELECT notification_id, status, sum(n)::bigint AS n FROM notification_stats
+WHERE env_id = @env_id::uuid AND notification_id = ANY(@ids::uuid[])
+GROUP BY 1, 2;
+
+-- name: DeleteOldNotificationStats :execrows
+-- Rows of notifications created before the UUIDv7 @before, a bounded number per call.
+DELETE FROM notification_stats WHERE ctid IN (
+    SELECT ctid FROM notification_stats WHERE env_id = @env_id::uuid AND notification_id < @before::uuid LIMIT 10000);
+
 -- name: EstimateListAudience :one
 -- The subscribers of a list audience that exist, and their active devices.
 SELECT count(DISTINCT s.id)::bigint AS subscribers, count(d.id)::bigint AS devices
@@ -506,17 +523,22 @@ SELECT
 -- An open from the device holding the token, for a notification of this environment at
 -- most 30 days old (the notifications partition key bounds the lookup). No row: not
 -- recorded (unknown token or notification, or already opened on this device).
-INSERT INTO delivery_opens (env_id, notification_id, device_id, subscriber_id)
-SELECT d.env_id, n.id, d.id, d.subscriber_id
-FROM devices d
-JOIN notifications n ON n.env_id = d.env_id AND n.id = @notification_id::uuid
-    AND n.created_at = @created_at::timestamptz AND n.created_at > now() - interval '30 days'
-WHERE d.env_id = @env_id::uuid AND d.provider = @provider::text AND d.token = @token::text AND d.active
-ON CONFLICT DO NOTHING
-RETURNING device_id, subscriber_id, opened_at;
-
--- name: CountOpens :one
-SELECT count(*)::bigint FROM delivery_opens WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid;
+-- It also adds the open to notification_stats.
+WITH ins AS (
+    INSERT INTO delivery_opens (env_id, notification_id, device_id, subscriber_id)
+    SELECT d.env_id, n.id, d.id, d.subscriber_id
+    FROM devices d
+    JOIN notifications n ON n.env_id = d.env_id AND n.id = @notification_id::uuid
+        AND n.created_at = @created_at::timestamptz AND n.created_at > now() - interval '30 days'
+    WHERE d.env_id = @env_id::uuid AND d.provider = @provider::text AND d.token = @token::text AND d.active
+    ON CONFLICT DO NOTHING
+    RETURNING env_id, notification_id, device_id, subscriber_id, opened_at
+), counted AS (
+    INSERT INTO notification_stats (env_id, notification_id, status, shard, n)
+    SELECT env_id, notification_id, 'opened', (extract(microseconds FROM clock_timestamp())::integer % 8)::smallint, 1 FROM ins
+    ON CONFLICT (env_id, notification_id, status, shard) DO UPDATE SET n = notification_stats.n + EXCLUDED.n
+)
+SELECT device_id, subscriber_id, opened_at FROM ins;
 
 -- name: DeleteOldOpens :execrows
 -- Opens older than 90 days, a bounded number per call.

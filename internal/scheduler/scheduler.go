@@ -12,6 +12,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"log/slog"
 	"time"
@@ -254,6 +255,9 @@ func Maintain(ctx context.Context, o Options) error {
 		return errors.Join(append(errs, err)...)
 	}
 	before := o.Now().Add(-o.IdempotencyTTL)
+	// Counts outlive no notification: kept for the months notifications are, plus the current one.
+	now := o.Now().UTC()
+	statsBefore := uuidV7Floor(time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -o.NotificationMonths, 0))
 	for _, env := range envs {
 		errs = append(errs, o.Store.InEnv(ctx, env, func(q *db.Queries) error {
 			if _, err := q.PruneIdempotencyKeys(ctx, db.PruneIdempotencyKeysParams{EnvID: env, Before: before}); err != nil {
@@ -267,6 +271,17 @@ func Maintain(ctx context.Context, o Options) error {
 			}
 			if _, err := q.DeleteOldDeliveryStats(ctx, env); err != nil {
 				return err
+			}
+			// 10,000 rows a call, up to 100 calls an hour: far above what a busy
+			// environment adds, so a backlog drains.
+			for range 100 {
+				n, err := q.DeleteOldNotificationStats(ctx, db.DeleteOldNotificationStatsParams{EnvID: env, Before: statsBefore})
+				if err != nil {
+					return err
+				}
+				if n < 10_000 {
+					break
+				}
 			}
 			n, err := q.DeleteAbandonedHeldSends(ctx, env)
 			if n > 0 {
@@ -459,4 +474,14 @@ func pruneEvents(ctx context.Context, o Options, env uuid.UUID) error {
 		}
 	}
 	return nil
+}
+
+// uuidV7Floor is the smallest UUIDv7 created at t: every id made earlier sorts below it.
+func uuidV7Floor(t time.Time) uuid.UUID {
+	var u uuid.UUID
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], uint64(t.UnixMilli())) //nolint:gosec // times after 1970
+	copy(u[:6], b[2:])
+	u[6] = 0x70
+	return u
 }

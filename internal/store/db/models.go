@@ -207,6 +207,14 @@ type NotificationIdempotency struct {
 	CreatedAt      time.Time
 }
 
+type NotificationStat struct {
+	EnvID          uuid.UUID
+	NotificationID uuid.UUID
+	Status         string
+	Shard          int16
+	N              int64
+}
+
 type Outbox struct {
 	NotificationID        uuid.UUID
 	EnvID                 uuid.UUID

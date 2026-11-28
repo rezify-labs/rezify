@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/rezify-labs/rezify/internal/auth"
+	"github.com/rezify-labs/rezify/internal/store/db"
 )
 
 // Notifications page newest first; an estimate counts who an audience reaches now
@@ -83,5 +87,70 @@ func TestListNotificationsAndEstimate(t *testing.T) {
 	other := f.key(t, f.prod, auth.ScopeSend)
 	if code, raw := call(t, http.MethodGet, f.envURL(f.prod, "/notifications"), other, ""); code != http.StatusOK || strings.Contains(raw, ids[0]) {
 		t.Errorf("another environment: %d %s", code, raw)
+	}
+}
+
+// The list carries each notification's outcomes, summed over the jobs that recorded them,
+// so the dashboard shows them without opening every notification.
+func TestListNotificationsCountsOutcomes(t *testing.T) {
+	f := setup(t)
+	key := f.key(t, f.dev, auth.ScopeSend)
+	send := func(title string) uuid.UUID {
+		t.Helper()
+		code, raw := call(t, http.MethodPost, f.envURL(f.dev, "/notifications"), key, `{"audience":{"subscribers":{"externalIds":["a"]}},"content":{"title":"`+title+`"}}`)
+		if code != http.StatusOK {
+			t.Fatalf("send: %d %s", code, raw)
+		}
+		var r struct{ Notification struct{ ID string } }
+		_ = json.Unmarshal([]byte(raw), &r)
+		return uuid.MustParse(r.Notification.ID)
+	}
+	quiet, busy := send("quiet"), send("busy")
+	record := func(statuses ...string) {
+		t.Helper()
+		n := len(statuses)
+		p := db.InsertDeliveriesParams{EnvID: f.dev, NotificationID: busy, Batch: 1, Provider: "fcm", Statuses: statuses}
+		for range n {
+			p.Ids = append(p.Ids, uuid.Must(uuid.NewV7()))
+			p.SubscriberIds = append(p.SubscriberIds, uuid.New())
+			p.DeviceIds = append(p.DeviceIds, uuid.New())
+			p.ErrorClasses = append(p.ErrorClasses, "")
+			p.ProviderMessageIds = append(p.ProviderMessageIds, "")
+			p.Attempts = append(p.Attempts, 1)
+		}
+		ctx := context.Background()
+		if err := f.st.InEnv(ctx, f.dev, func(q *db.Queries) error { return q.InsertDeliveries(ctx, p) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("sent", "sent", "invalid")
+	record("sent", "failed", "skipped", "skipped")
+
+	code, raw := call(t, http.MethodGet, f.envURL(f.dev, "/notifications"), key, "")
+	if code != http.StatusOK {
+		t.Fatalf("list: %d %s", code, raw)
+	}
+	type counts struct{ Sent, Invalid, Failed, Skipped, Held, Opened string }
+	var p struct {
+		Notifications []struct {
+			ID         string
+			Deliveries *counts
+		}
+	}
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]counts{}
+	for _, n := range p.Notifications {
+		if n.Deliveries == nil {
+			t.Fatalf("summary without deliveries: %s", raw)
+		}
+		got[n.ID] = *n.Deliveries
+	}
+	if c := got[busy.String()]; c != (counts{Sent: "3", Invalid: "1", Failed: "1", Skipped: "2", Held: "0", Opened: "0"}) {
+		t.Errorf("busy: %+v", c)
+	}
+	if c := got[quiet.String()]; c != (counts{"0", "0", "0", "0", "0", "0"}) {
+		t.Errorf("quiet: %+v", c)
 	}
 }
