@@ -19,6 +19,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONObject
 import java.io.File
@@ -210,13 +211,29 @@ internal class FileStore private constructor(private val file: File) : KeyValue 
 internal class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val client = Rezify.client() ?: return@withContext Result.retry() // init not run yet in this process
+        val reg = Rezify.registration(applicationContext)
         try {
-            Rezify.registration(applicationContext).sync(client, Build.MANUFACTURER)
+            reg.sync(client, Build.MANUFACTURER)
+            if (reg.rotateToken && !rotate(reg)) {
+                // Kept for the next init when FCM stays unavailable.
+                return@withContext if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+            }
             Result.success()
         } catch (e: RezifyException) {
             if (e.retryable && runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
         }
     }
+
+    // Deletes the retired token at FCM, which kills it, and registers its replacement.
+    private fun rotate(reg: Registration): Boolean = runCatching {
+        val fcm = FirebaseMessaging.getInstance()
+        Tasks.await(fcm.deleteToken(), 30, TimeUnit.SECONDS)
+        val fresh = Tasks.await(fcm.token, 30, TimeUnit.SECONDS)
+        if (fresh.isNullOrEmpty()) return false
+        reg.setToken(fresh)
+        reg.sync(Rezify.client() ?: return false, Build.MANUFACTURER)
+        true
+    }.getOrElse { if (it is RezifyException && !it.retryable) true else false }
 
     private companion object { const val MAX_ATTEMPTS = 20 }
 }

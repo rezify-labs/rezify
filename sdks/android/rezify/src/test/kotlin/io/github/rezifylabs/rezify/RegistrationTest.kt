@@ -156,9 +156,10 @@ class RegistrationTest {
         assertFalse(reg.pending())
     }
 
-    // An anonymous registration would not free a device the server still gives to Alice,
-    // so a refused deactivation keeps the record instead of pretending the logout worked.
-    @Test fun refusedDeactivationKeepsTheDeviceRecord() {
+    // An anonymous registration would not free a device the server still gives to Alice
+    // (the server answers 200 and changes nothing), so a refused deactivation retires the
+    // token: the worker deletes it at FCM and the new token is registered anonymously.
+    @Test fun refusedDeactivationRetiresTheToken() {
         reg.setToken("tok")
         reg.login(Identity("alice", "ha"))
         ok(); sync(); next()
@@ -166,11 +167,34 @@ class RegistrationTest {
         server.enqueue(MockResponse().setResponseCode(401))
         sync()
         assertEquals("/v1/client/devices:deactivate", next().path)
-        assertEquals("the first registration and the deactivation only", 2, server.requestCount)
-        assertTrue(reg.pending())
-        reg.login(Identity("bob", "hb")) // the next login moves the device
+        assertEquals("no anonymous registration of the old token", 2, server.requestCount)
+        assertTrue(reg.rotateToken)
+        assertNull(reg.token)
+        reg.setToken("tok") // the old token arriving late is ignored
+        assertTrue(reg.rotateToken)
+        reg.setToken("tok2")
+        assertFalse(reg.rotateToken)
         ok(); sync()
-        assertEquals("bob", next().user())
+        val r = next()
+        assertEquals("tok2", JSONObject(r.body.readUtf8()).getString("token"))
+        assertNull(r.user())
+        assertFalse(reg.pending())
+    }
+
+    // U1 logs out offline, U2 logs in offline, then U2 logs out: the server only ever saw
+    // U1, so the one sync deactivates as U1. Nothing pending is lost.
+    @Test fun offlineLogoutLoginLogoutDeactivatesTheUserTheServerSaw() {
+        reg.setToken("tok")
+        reg.login(Identity("u1", "h1"))
+        ok(); sync(); next()
+        reg.logout()
+        reg.login(Identity("u2", "h2"))
+        reg.logout()
+        ok(); ok(); sync()
+        val d = next()
+        assertEquals("/v1/client/devices:deactivate", d.path)
+        assertEquals("u1", d.user())
+        assertNull(next().user())
         assertFalse(reg.pending())
     }
 

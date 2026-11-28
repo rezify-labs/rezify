@@ -27,7 +27,8 @@ internal class Registration(private val kv: KeyValue) {
 
     fun setToken(token: String) {
         require(token.isNotEmpty())
-        kv.put(mapOf(K_TOKEN to token))
+        if (rotateToken && token == kv.get(K_RETIRED)) return // the old token, delivered late
+        kv.put(mapOf(K_TOKEN to token, K_ROTATE to null))
     }
 
     fun setAppVersion(version: String) = kv.put(mapOf(K_APP_VERSION to version))
@@ -48,6 +49,9 @@ internal class Registration(private val kv: KeyValue) {
      */
     fun logout() = kv.put(mapOf(K_ID to null, K_HASH to null))
 
+    /** Set when the token must be replaced; cleared by [setToken] with the new one. */
+    val rotateToken: Boolean get() = kv.get(K_ROTATE) != null
+
     /** Whether [sync] has anything to send. */
     fun pending(): Boolean = token != null && desired() != known()
 
@@ -63,8 +67,13 @@ internal class Registration(private val kv: KeyValue) {
         val sentAs = identityAt(K_SENT_ID, K_SENT_HASH)
         if (id == null && sentAs != null && had != null) {
             // Refused for good (a hash past its rotation grace): an anonymous registration
-            // would not free the device, so keep the record; the next login moves it.
-            if (!runDroppingPermanent { client.deactivateDevice(sentAs, had.token) }) return
+            // would not free the device, so the token itself is retired. The caller deletes
+            // it at FCM (the server then invalidates it) and registers the new one anonymously.
+            if (!runDroppingPermanent { client.deactivateDevice(sentAs, had.token) }) {
+                kv.put(mapOf(K_TOKEN to null, K_SENT_TOKEN to null, K_SENT_ID to null, K_SENT_HASH to null,
+                    K_ROTATE to "1", K_RETIRED to had.token))
+                return
+            }
             // Forget the whole record, so the anonymous registration is retried if it fails.
             kv.put(mapOf(K_SENT_TOKEN to null, K_SENT_ID to null, K_SENT_HASH to null))
         }
@@ -115,6 +124,8 @@ internal class Registration(private val kv: KeyValue) {
         const val K_SENT_HASH = "sent.hash"
         const val K_SENT_VERSION = "sent.version"
         const val K_OPENS = "opens.recent"
+        const val K_ROTATE = "token.rotate"
+        const val K_RETIRED = "token.retired"
         const val MAX_OPENS = 50
 
         private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
