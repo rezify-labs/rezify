@@ -57,7 +57,7 @@ Not in v1: the in-app inbox (Phase 4), rich media beyond one image, action butto
 
 ## 4. Web SDK (Phase 3.3)
 
-`sdks/web` (TypeScript, npm `@rezify-labs/web`): `init`, `login`, `logout`, `subscribe()` (permission, service worker, `PushManager.subscribe` with the environment's VAPID key), preferences, and a service worker helper that shows the notification and reports the open on click. Tests: Vitest for the client; Playwright with Chromium against the fake Web Push server.
+`sdks/web` (TypeScript, npm `@rezify-labs/web`): `start`, `subscribe()` (permission, service worker, `PushManager.subscribe` with the environment's VAPID key, given as the `vapidPublicKey` option: there is no client API to fetch it), `login`, `logout` (same rule as Android: deactivate as the old user, then register anonymously), preferences, and a service worker helper that shows the notification and reports the open on click. Calls use the Connect protocol (POST), which the client API's CORS policy allows; the REST mapping's PUT would fail the browser's preflight. Tests: Vitest for the client, rules and worker; a contract test and Playwright with Chromium against a real server (a browser's push service cannot be reached in CI, so the subscription is stubbed and pushes are delivered to the worker through DevTools).
 
 ## 5. iOS, Flutter, React Native (Phase 3.4–3.5)
 

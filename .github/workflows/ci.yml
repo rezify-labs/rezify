@@ -131,6 +131,30 @@ jobs:
         working-directory: dashboard
       - run: npm run e2e
         working-directory: dashboard
+  web-sdk:
+    # Vitest, then the SDK against a real server: a Node contract test and Playwright in
+    # Chromium (CORS, service worker push). dev/up.sh starts PostgreSQL.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: sdks/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: ../../dev/up.sh
+      - run: scripts/server-it.sh
   dependency-review:
     # Needs the dependency graph, which GitHub offers free only on public repositories.
     if: github.event_name == 'pull_request' && !github.event.repository.private
