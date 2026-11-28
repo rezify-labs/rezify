@@ -32,7 +32,7 @@ export function Backdrop() {
       {scatter.map(({ icon: Icon, x, y, size, rotate, opacity }, i) => (
         <Icon key={i} className="absolute text-pine" style={{ left: x, top: y, width: size, height: size, opacity, transform: `rotate(${rotate}deg)` }} strokeWidth={1.5} />
       ))}
-      <img src="/mark.svg" alt="" className="absolute -bottom-16 -right-10 w-[26rem] max-w-[50vw] opacity-[0.07]" />
+      <img src={`${import.meta.env.BASE_URL}mark.svg`} alt="" className="absolute -bottom-16 -right-10 w-[26rem] max-w-[50vw] opacity-[0.07]" />
     </div>
   );
 }

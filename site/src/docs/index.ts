@@ -1,0 +1,46 @@
+import introduction from "./introduction.md?raw";
+import quickStart from "./quick-start.md?raw";
+import concepts from "./concepts.md?raw";
+import sending from "./sending.md?raw";
+import templates from "./templates.md?raw";
+import preferences from "./preferences.md?raw";
+import providers from "./providers.md?raw";
+import clientAccess from "./client-access.md?raw";
+import android from "./android-sdk.md?raw";
+import web from "./web-sdk.md?raw";
+import webhooks from "./webhooks.md?raw";
+import dashboard from "./dashboard.md?raw";
+import security from "./security.md?raw";
+import operations from "./operations.md?raw";
+import apiReference from "./api-reference.md?raw";
+
+export type Doc = { slug: string; title: string; group: string; body: string };
+
+// The sidebar's order. Each page's title is its first "# " heading.
+const pages: [string, string, string][] = [
+  ["Get started", "introduction", introduction],
+  ["Get started", "quick-start", quickStart],
+  ["Get started", "concepts", concepts],
+  ["Send", "sending", sending],
+  ["Send", "templates", templates],
+  ["Send", "preferences", preferences],
+  ["Send", "webhooks", webhooks],
+  ["Connect", "providers", providers],
+  ["Connect", "client-access", clientAccess],
+  ["Connect", "android-sdk", android],
+  ["Connect", "web-sdk", web],
+  ["Run", "dashboard", dashboard],
+  ["Run", "security", security],
+  ["Run", "operations", operations],
+  ["Run", "api-reference", apiReference],
+];
+
+export const docs: Doc[] = pages.map(([group, slug, body]) => ({
+  group,
+  slug,
+  body,
+  title: body.match(/^# (.+)$/m)?.[1] ?? slug,
+}));
+
+export const firstDoc = docs[0].slug;
+export const groups = [...new Set(docs.map((d) => d.group))];

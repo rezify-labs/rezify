@@ -64,7 +64,7 @@ function SignOut() {
     <button
       onClick={async () => {
         await logout();
-        window.location.assign("/login");
+        window.location.assign(`${import.meta.env.BASE_URL}login`);
       }}
       className="mt-6 text-sm font-semibold text-pine hover:underline"
     >

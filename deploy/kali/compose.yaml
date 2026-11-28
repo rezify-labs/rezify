@@ -1,0 +1,84 @@
+# Rezify on one host behind a Cloudflare Tunnel (deploy/kali/README.md).
+# Only nginx is published, on loopback; the tunnel (host network) forwards to it.
+name: rezify
+
+x-rezify-env: &rezify-env
+  REZIFY_DATABASE_URL: postgres://rezify:${REZIFY_RUNTIME_PASSWORD}@db/rezify?sslmode=disable
+  REZIFY_MIGRATION_DATABASE_URL: postgres://rezify_owner:${REZIFY_OWNER_PASSWORD}@db/rezify?sslmode=disable
+  REZIFY_MASTER_KEYS: ${REZIFY_MASTER_KEYS}
+  REZIFY_QUEUE_DRIVER: redis
+  REZIFY_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+  REZIFY_TLS_BEHIND_PROXY: "true"
+  # Only nginx talks to Rezify; it passes the visitor's address from Cloudflare.
+  REZIFY_TRUSTED_PROXIES: 172.31.250.0/24
+  REZIFY_LOG_LEVEL: info
+
+services:
+  db:
+    image: postgres:17.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REZIFY_OWNER_PASSWORD: ${REZIFY_OWNER_PASSWORD}
+      REZIFY_RUNTIME_PASSWORD: ${REZIFY_RUNTIME_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/10-rezify.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      retries: 20
+    networks: [internal]
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks: [internal]
+
+  migrate:
+    image: rezify:local
+    command: ["migrate"]
+    environment: *rezify-env
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal]
+
+  rezify:
+    image: rezify:local
+    restart: unless-stopped
+    environment: *rezify-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks: [internal]
+
+  web:
+    image: nginx:1.29-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8095:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./proxy.inc:/etc/nginx/snippets/proxy.inc:ro
+      - ./site:/usr/share/nginx/html:ro
+    depends_on: [rezify]
+    networks: [internal]
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+volumes:
+  db:
+  redis:
