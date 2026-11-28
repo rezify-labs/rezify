@@ -43,9 +43,9 @@ echo $! > "$STATE/pid"
 for _ in $(seq 60); do curl -sf "$REZIFY_IT_URL/healthz" >/dev/null && break; sleep 0.5; done
 
 cd sdks/web
-npx vitest run test/server.test.ts 2>&1 | tee "$STATE/vitest.log" | grep -E "REZIFY_IT_ENDPOINT|✓|✗|×|FAIL|Tests" || true
-grep -q "1 passed" "$STATE/vitest.log" || { echo "contract test failed"; cat "$STATE/vitest.log"; exit 1; }
-ENDPOINT=$(grep -o 'REZIFY_IT_ENDPOINT=[^ ]*' "$STATE/vitest.log" | head -n1 | cut -d= -f2)
+REZIFY_IT_OUT="$STATE/endpoint" npx vitest run test/server.test.ts
+ENDPOINT=$(cat "$STATE/endpoint" 2>/dev/null || true)
+[ -n "$ENDPOINT" ] || { echo "contract test did not finish"; exit 1; }
 npx playwright test
 
 ROW=$(docker exec "$PG" psql -qtA -U rezify_owner -d "$DB" -c \
