@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, randomUUID, webcrypto } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { RezifyClient, RezifyError } from "../src/client.js";
 import { Registrar } from "../src/registrar.js";
@@ -59,6 +60,6 @@ describe.skipIf(!url || !key || !secret)("against a real server", () => {
     reg.logout();
     expect(await reg.sync()).toBe("done");
     // scripts/server-it.sh checks in the database that this subscription ended anonymous and active.
-    console.log(`REZIFY_IT_ENDPOINT=${JSON.parse(token).endpoint}`);
+    if (process.env.REZIFY_IT_OUT) writeFileSync(process.env.REZIFY_IT_OUT, JSON.parse(token).endpoint);
   });
 });
