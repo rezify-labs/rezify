@@ -28,7 +28,7 @@ Not in v1: the in-app inbox (Phase 4), rich media beyond one image, action butto
 **ReportOpened rules:**
 - The token must be an active device of the environment (looked up by its hash, as `DeactivateDevice` does); the notification must belong to the environment and be at most 30 days old. Anything else answers 200 and records nothing, so the call reveals neither tokens nor notification ids.
 - One open per device and notification: `delivery_opens (env_id, notification_id, device_id, opened_at)`, primary key on the first three, `ON CONFLICT DO NOTHING`, forced RLS. The webhook event is written only when the row is new.
-- It does not check that the device was a target (that lookup would need a new index on the partitioned `deliveries` table). A device can therefore mark at most one open per notification id it knows; ids are UUIDv7 and never sent to other devices. Rate limits per address and per device apply.
+- It does not check that the device was a target (that lookup would need a new index on the partitioned `deliveries` table). A device can therefore mark at most one open per notification id it knows. Ids are UUIDv7 and reach only the notification's own recipients, but every recipient of a broadcast holds the same id: an app user can register made-up tokens anonymously and report an open for each, so open counts are client-reported, like any app analytics, and not proof. Rate limits per address, per environment and per device bound it.
 - Kept 90 days, pruned by maintenance in bounded batches.
 
 ## 3. Android SDK (Phase 3.2)

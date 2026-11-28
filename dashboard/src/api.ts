@@ -149,7 +149,7 @@ export const saveWorkflow = (env: string, w: Workflow) => api("PUT", `${envBase(
 export type Subscriber = { id: string; externalId: string; locale?: string; timezone?: string; attributes?: Record<string, unknown>; createdAt?: string; updatedAt?: string };
 export type Device = { id: string; platform: string; provider: string; active: boolean; lastSeenAt?: string; appVersion?: string; manufacturer?: string };
 export type NotificationSummary = { id: string; status: string; lane: string; createdAt: string; title?: string; audienceAll?: boolean; audienceCount?: number };
-export type Deliveries = { sent?: string; invalid?: string; failed?: string; skipped?: string; held?: string };
+export type Deliveries = { sent?: string; invalid?: string; failed?: string; skipped?: string; held?: string; opened?: string };
 export type NotificationDetail = { id: string; status: string; lane: string; createdAt: string; deliveries?: Deliveries };
 export type Pending = { notification: NotificationDetail; requestedBy: string; content?: Content; audience?: { all?: boolean; subscribers?: string[] } };
 export type Audience = { all: true } | { subscribers: { externalIds: string[] } };

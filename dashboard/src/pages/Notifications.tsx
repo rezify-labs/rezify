@@ -111,6 +111,7 @@ function Detail({ env, n }: { env: string; n: NotificationSummary }) {
     ["Failed", d.data?.deliveries?.failed, "text-ember"],
     ["Skipped", d.data?.deliveries?.skipped, "text-ink/70"],
     ["Held", d.data?.deliveries?.held, "text-sky-700"],
+    ["Opened", d.data?.deliveries?.opened, "text-teal-700"],
   ];
   return (
     <div className="mt-4 space-y-4">
@@ -118,7 +119,7 @@ function Detail({ env, n }: { env: string; n: NotificationSummary }) {
         <Status s={d.data?.status ?? n.status} />
         <code className="truncate text-xs text-ink/60">{n.id}</code>
       </div>
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         {counts.map(([label, v, cls]) => (
           <div key={label} className="rounded-lg border border-pine/10 bg-white/70 p-2.5 text-center">
             {d.isPending ? <Skeleton className="mx-auto h-6 w-8" /> : <p className={`text-xl font-semibold tabular-nums ${cls}`}>{Number(v ?? 0).toLocaleString()}</p>}
