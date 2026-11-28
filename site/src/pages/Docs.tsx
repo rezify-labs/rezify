@@ -105,7 +105,10 @@ export default function Docs() {
                       `block rounded-lg px-3 py-1.5 text-sm font-semibold transition ${isActive ? "bg-ink text-white" : "text-ink/70 hover:bg-white/70 hover:text-ink"}`
                     }
                   >
-                    {d.title}
+                    <span className="flex items-center justify-between gap-2">
+                      {d.title}
+                      {d.unpublished && <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 text-[10px] font-semibold text-amber-700">Soon</span>}
+                    </span>
                   </NavLink>
                 </li>
               ))}
@@ -140,6 +143,11 @@ export default function Docs() {
 
           <GlassCard className="!p-5 sm:!p-9">
             <p className="text-xs font-semibold uppercase tracking-wide text-pine/80">{doc.group}</p>
+            {doc.unpublished && (
+              <div role="note" className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800">
+                <span className="font-semibold">Not yet published.</span> This page describes what is coming; names and details may change before release.
+              </div>
+            )}
             <article ref={body} className="doc mt-2" dangerouslySetInnerHTML={{ __html: html }} />
           </GlassCard>
 

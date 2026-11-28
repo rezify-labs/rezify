@@ -9,6 +9,11 @@ Rezify is a self-hosted notification platform. One install serves one company. I
 
 Full documentation: `https://rezify.arifahammedreza.com.bd/docs`. Every customer runs their own server, so ask for (or find in config) the base URL; examples below use `$REZIFY`, the environment id `$ENV` and a service key `$KEY`.
 
+## What exists today
+
+- Published: the server (every push service below), the **Android SDK** (FCM) and the **Web SDK**.
+- Not yet published (do not write code against them): the iOS SDK, Flutter and React Native packages, the Android add-ons for Huawei, Xiaomi, OPPO, vivo and Honor tokens, and the in-app inbox. Until then, register iOS (`PROVIDER_APNS`) or Huawei (`PROVIDER_HMS`) tokens from the customer's backend with the server API.
+
 ## Ground rules
 
 - **Two kinds of keys, never mixed up.**
