@@ -92,6 +92,23 @@ jobs:
       - name: no known vulnerabilities (high or worse)
         run: npm audit --audit-level=high
         working-directory: dashboard
+  android-sdk:
+    # Unit tests (MockWebServer), lint with warnings as errors, and the sample app build.
+    # 24.04 ships the Android SDK; the emulator and live-server tests run locally.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: sdks/android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: ./gradlew --no-daemon :rezify:testDebugUnitTest :rezify:lintDebug :sample:lintDebug :sample:assembleDebug
   dashboard-e2e:
     # Playwright against a real server: PostgreSQL in Docker, every role, one member per role.
     # 24.04: Playwright 1.56 ships no browser build for ubuntu-latest (26.04) yet.

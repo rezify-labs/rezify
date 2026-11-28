@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Rezify SDK's storage (token, installation id, the user's hash) belongs to this
+     phone; restoring it on another phone would carry the old identity over. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="rezify.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="rezify.xml" />
+    </device-transfer>
+</data-extraction-rules>
