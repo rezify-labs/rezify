@@ -35,14 +35,14 @@ Not in v1: the in-app inbox (Phase 4), rich media beyond one image, action butto
 
 | Topic | Decision | Why |
 |---|---|---|
-| Where | `sdks/android/` (Gradle, Kotlin library module `rezify` and a `sample` app), Apache-2.0 | Core 12: SDKs in the repo first |
+| Where | `sdks/android/` (Gradle, Kotlin library module `rezify`, package `io.github.rezifylabs.rezify`, and a `sample` app), Apache-2.0 | Core 12: SDKs in the repo first |
 | Versions | minSdk 23, compile/target 35, Kotlin 2, Java 17 toolchain | Covers ~99% of active devices; target 35 is the Play requirement |
 | Dependencies | `firebase-messaging`, `androidx.work`, `androidx.core`. HTTP with `HttpURLConnection`, JSON with `org.json` (both in Android) | Small and few: every dependency is the app's dependency |
 | Entry points | `Rezify.init(context, appKey, baseUrl)`; `Rezify.login(externalId, hash)`; `Rezify.logout()`; `Rezify.getPreferences()`, `setPreferences(...)` (suspend functions); `Rezify.requestPermission(activity)`; `Rezify.batteryGuidance(context)` | One object, as most push SDKs do |
 | Token | `RezifyMessagingService` (a `FirebaseMessagingService`) registers on `onNewToken`; apps with their own service call `Rezify.onNewToken(token)` | Works with and without an existing FCM service |
 | Registration | Through a unique WorkManager job with exponential backoff, so it survives no network and process death; it re-registers on init when the token, user or app version changed | Registration must never be lost silently |
 | Installation id | A random UUID kept in the app's private storage, sent as `installation_id` | One phone = one identity (core 1.7b) |
-| Logout | Deactivates nothing; re-registers the token anonymously, so the next user does not receive the previous user's pushes | The device stays reachable for anonymous sends |
+| Logout | Deactivates the device as the user the server last saw, then re-registers the token anonymously, so the next user does not receive the previous user's pushes | An anonymous registration leaves a user's active device alone (server rule), so deactivating first is what frees it; the device stays reachable for anonymous sends |
 | Opens | A lifecycle callback reads `rezify_nid` from the launch intent (FCM puts data in the extras when the user taps a system notification) and reports once; `Rezify.handleOpen(intent)` for apps that route taps themselves | No code needed in the common case |
 | Notification display | The system tray shows FCM `notification` messages when the app is in the background or killed; in the foreground the SDK shows the same notification on the channel `rezify_default` | The system path is the one OEM battery savers kill least |
 | Permission | `requestPermission` asks for `POST_NOTIFICATIONS` on Android 13+, and is a no-op below | Android 13 needs it at runtime |
