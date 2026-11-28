@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -83,6 +84,10 @@ func (c *credentialAPI) SetCredential(ctx context.Context, req *rezifyv1.SetCred
 	fingerprint, err := parse(raw)
 	if err != nil {
 		// The parser's own message could quote the file: say only what was wrong.
+		if req.GetProvider() == "fcm" && isAppFirebaseConfig(raw) {
+			return nil, invalid("this is google-services.json, the app's own config; FCM needs a service account key: " +
+				"Firebase console, Project settings, Service accounts, Generate new private key")
+		}
 		return nil, invalid("this is not a valid " + req.GetProvider() + " credential")
 	}
 	who, _ := ctx.Value(ctxKey{}).(caller)
@@ -157,4 +162,14 @@ func (c *credentialAPI) TestSend(ctx context.Context, req *rezifyv1.TestSendRequ
 		c.log.Warn("credentials: auditing a test send failed", "err", err)
 	}
 	return &rezifyv1.TestSendResponse{Outcome: res.Class.String(), MessageId: res.MessageID, Detail: res.Detail}, nil
+}
+
+// isAppFirebaseConfig tells the app's google-services.json (what Android builds use) from
+// a service account key, the usual mix-up when adding FCM.
+func isAppFirebaseConfig(raw []byte) bool {
+	var f struct {
+		ProjectInfo json.RawMessage `json:"project_info"`
+		Client      json.RawMessage `json:"client"`
+	}
+	return json.Unmarshal(raw, &f) == nil && f.ProjectInfo != nil && f.Client != nil
 }

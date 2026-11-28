@@ -12,6 +12,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"log/slog"
 	"time"
@@ -271,8 +272,16 @@ func Maintain(ctx context.Context, o Options) error {
 			if _, err := q.DeleteOldDeliveryStats(ctx, env); err != nil {
 				return err
 			}
-			if _, err := q.DeleteOldNotificationStats(ctx, db.DeleteOldNotificationStatsParams{EnvID: env, Before: statsBefore}); err != nil {
-				return err
+			// 10,000 rows a call, up to 100 calls an hour: far above what a busy
+			// environment adds, so a backlog drains.
+			for range 100 {
+				n, err := q.DeleteOldNotificationStats(ctx, db.DeleteOldNotificationStatsParams{EnvID: env, Before: statsBefore})
+				if err != nil {
+					return err
+				}
+				if n < 10_000 {
+					break
+				}
 			}
 			n, err := q.DeleteAbandonedHeldSends(ctx, env)
 			if n > 0 {
@@ -470,10 +479,9 @@ func pruneEvents(ctx context.Context, o Options, env uuid.UUID) error {
 // uuidV7Floor is the smallest UUIDv7 created at t: every id made earlier sorts below it.
 func uuidV7Floor(t time.Time) uuid.UUID {
 	var u uuid.UUID
-	ms := uint64(t.UnixMilli()) //nolint:gosec // times after 1970
-	for i := range 6 {
-		u[i] = byte(ms >> (40 - 8*i))
-	}
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], uint64(t.UnixMilli())) //nolint:gosec // times after 1970
+	copy(u[:6], b[2:])
 	u[6] = 0x70
 	return u
 }

@@ -23,18 +23,22 @@ CREATE POLICY env_isolation ON notification_stats
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON notification_stats TO rezify_runtime;
 
--- Count what is already recorded (deliveries are kept 30 days, opens 90). Forced RLS
--- hides every row from the owner too; lift it for the copy.
-ALTER TABLE deliveries NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE delivery_opens NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE notification_stats NO FORCE ROW LEVEL SECURITY;
-INSERT INTO notification_stats (env_id, notification_id, status, shard, n)
-SELECT env_id, notification_id, status, 0, count(*) FROM deliveries GROUP BY 1, 2, 3;
-INSERT INTO notification_stats (env_id, notification_id, status, shard, n)
-SELECT env_id, notification_id, 'opened', 0, count(*) FROM delivery_opens GROUP BY 1, 2;
-ALTER TABLE notification_stats FORCE ROW LEVEL SECURITY;
-ALTER TABLE delivery_opens FORCE ROW LEVEL SECURITY;
-ALTER TABLE deliveries FORCE ROW LEVEL SECURITY;
+-- Count what is already recorded (deliveries are kept 30 days, opens 90), one environment
+-- at a time under its own RLS scope, so nothing is locked beyond the rows read.
+-- +goose StatementBegin
+DO $$
+DECLARE e uuid;
+BEGIN
+    FOR e IN SELECT id FROM environments LOOP
+        PERFORM set_config('rezify.env_id', e::text, true);
+        INSERT INTO notification_stats (env_id, notification_id, status, shard, n)
+        SELECT env_id, notification_id, status, 0, count(*) FROM deliveries WHERE env_id = e GROUP BY 1, 2, 3;
+        INSERT INTO notification_stats (env_id, notification_id, status, shard, n)
+        SELECT env_id, notification_id, 'opened', 0, count(*) FROM delivery_opens WHERE env_id = e GROUP BY 1, 2;
+    END LOOP;
+    PERFORM set_config('rezify.env_id', '', true);
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 DROP TABLE notification_stats;

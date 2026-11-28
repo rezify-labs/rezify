@@ -69,10 +69,12 @@ function All({ env }: { env: string }) {
     queryFn: ({ pageParam }) => listNotifications(env, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (p) => p.next || undefined,
-    // Counts move while recent sends deliver; refresh only then.
+    // Counts move while recent sends deliver; refresh only then, and only the first page
+    // (a refetch reloads every loaded page).
     refetchInterval: (q) => {
-      const first = q.state.data?.pages[0]?.items[0];
-      return first && Date.now() - new Date(first.createdAt).getTime() < 15 * 60_000 ? 5000 : false;
+      const pages = q.state.data?.pages;
+      const first = pages?.[0]?.items[0];
+      return pages?.length === 1 && first && Date.now() - new Date(first.createdAt).getTime() < 15 * 60_000 ? 5000 : false;
     },
   });
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];

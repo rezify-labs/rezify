@@ -49,6 +49,12 @@ func TestDashboardCredentials(t *testing.T) {
 	if r := dcall(t, http.MethodPut, base+"/webpush", admin, `{"secret":"not a key SECRETVALUE"}`); r.status != http.StatusBadRequest || strings.Contains(r.body, "SECRETVALUE") {
 		t.Fatalf("a bad file: %d %s", r.status, r.body)
 	}
+	// The app's google-services.json is the usual mistake for FCM: say so, quoting nothing.
+	gs, _ := json.Marshal(map[string]string{"secret": `{"project_info":{"project_id":"SECRETPROJECT"},"client":[{"api_key":[{"current_key":"SECRETKEY"}]}]}`})
+	if r := dcall(t, http.MethodPut, base+"/fcm", admin, string(gs)); r.status != http.StatusBadRequest ||
+		!strings.Contains(r.body, "google-services.json") || !strings.Contains(r.body, "Service accounts") || strings.Contains(r.body, "SECRET") {
+		t.Errorf("google-services.json as an fcm credential: %d %s", r.status, r.body)
+	}
 	if r := dcall(t, http.MethodPut, base+"/nope", admin, string(body)); r.status != http.StatusBadRequest {
 		t.Fatalf("an unknown provider: %d", r.status)
 	}

@@ -218,22 +218,6 @@ func (q *Queries) CountDeliveries(ctx context.Context, arg CountDeliveriesParams
 	return items, nil
 }
 
-const countOpens = `-- name: CountOpens :one
-SELECT count(*)::bigint FROM delivery_opens WHERE env_id = $1::uuid AND notification_id = $2::uuid
-`
-
-type CountOpensParams struct {
-	EnvID          uuid.UUID
-	NotificationID uuid.UUID
-}
-
-func (q *Queries) CountOpens(ctx context.Context, arg CountOpensParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpens, arg.EnvID, arg.NotificationID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const countPushServers = `-- name: CountPushServers :one
 SELECT count(*) FROM push_servers
 `

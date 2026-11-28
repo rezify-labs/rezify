@@ -540,9 +540,6 @@ WITH ins AS (
 )
 SELECT device_id, subscriber_id, opened_at FROM ins;
 
--- name: CountOpens :one
-SELECT count(*)::bigint FROM delivery_opens WHERE env_id = @env_id::uuid AND notification_id = @notification_id::uuid;
-
 -- name: DeleteOldOpens :execrows
 -- Opens older than 90 days, a bounded number per call.
 DELETE FROM delivery_opens WHERE ctid IN (
