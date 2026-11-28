@@ -341,6 +341,18 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Not yet (📋):** WebAuthn, OIDC SSO, email invitations and password reset (no email channel); changing one's own password (owners reset it with `rezify admin reset-password`).
 - **Guide:** `docs/operations/members.md`. **Code:** `internal/members`, `internal/api/dashboard.go`, `internal/cli/admin_members.go`, `proto/rezify/v1/dashboard.proto`.
 
+### 2.11 Web SDK ✅ (Phase 3.3: tested in Chromium against a real server; real-browser checklist optional)
+
+- **What:** `sdks/web` (npm `@rezify-labs/web`, Apache-2.0, no dependencies, ES2020 modules): `Rezify` (`start`, `subscribe`, `unsubscribe`, `login`, `logout`, `getPreferences`, `setPreferences`, `permission`, `isSupported`) and `@rezify-labs/web/sw` (`installRezify` for the app's service worker).
+- **Options:** `appKey` (public key), `baseUrl`, `vapidPublicKey` (the environment's VAPID public key, base64url; there is no client API to fetch it), `serviceWorkerUrl` (default `/rezify-sw.js`), `serviceWorkerScope`, `serviceWorkerType` (`module` for ES module workers), `storage`.
+- **Protocol:** every call is Connect (`POST /rezify.v1.ClientService/<Method>`, JSON). The client API's CORS allows only POST (plus safelisted GET), so the REST `PUT /v1/client/preferences` would fail its preflight in browsers.
+- **Subscription:** `subscribe()` asks for permission (from a user gesture), registers the service worker, subscribes with `userVisibleOnly` and the VAPID key, and registers `{endpoint, keys}` as a `PROVIDER_WEBPUSH` device. A subscription made with another VAPID key is dropped and renewed. `start()` on each page load re-registers when the subscription or user changed and finishes pending work; it never prompts.
+- **Login / logout:** the same rules as Android (2.10): logout deactivates as the old user, then registers anonymously. State (installation id, subscription, user, hash) is in localStorage under `rezify:<appKey>:` (memory when storage is unavailable). In-page retries after 1 s and 4 s; the rest waits for the next `start()`; a refused registration throws.
+- **Service worker:** shows a push only when its payload has a UUID `notification_id` (Rezify's web push payload); others are left to the app. Title, body, an https `image`, `tag` = notification id. A click closes it, reports the open with the worker's own subscription, and focuses or opens the push's `data.url` when it is same-origin, else `defaultUrl` (`/`): a push cannot send the user to another site.
+- **Tests:** Vitest (client over a fake fetch, registration rules, service worker handlers; mutation checks on logout, sync, origin and payload filters, retry classes). `scripts/server-it.sh`: a Node contract test and Playwright in Chromium (new headless; a stub push subscription, pushes delivered through DevTools `ServiceWorker.deliverPushMessage`) against a real Rezify, then a database check that the logged-out subscription is anonymous and active. CI job `web-sdk`.
+- **Not yet (📋):** `pushsubscriptionchange` re-registration from the worker (picked up by the next `start()` instead), Safari-specific testing, npm publishing.
+- **Code:** `sdks/web/src/`; plan `docs/plans/2026-11-28-phase-3.3-web-sdk.md`.
+
 ## 3. Security model (for a security page and SECURITY.md)
 
 | Topic | Status | Where |
