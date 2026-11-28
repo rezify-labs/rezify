@@ -67,7 +67,7 @@ func TestWebhookEndpoints(t *testing.T) {
 		`{"url":"https://inside.example.com/","events":["delivery.sent"]}`,
 		`{"url":"https://169.254.169.254/","events":["delivery.sent"]}`,
 		`{"url":"https://hooks.example.com/","events":[]}`,
-		`{"url":"https://hooks.example.com/","events":["delivery.opened"]}`,
+		`{"url":"https://hooks.example.com/","events":["delivery.clicked"]}`,
 		`{"url":"https://hooks.example.com/","events":["delivery.sent"],"description":"` + strings.Repeat("d", 201) + `"}`,
 	} {
 		if code, raw := call(t, http.MethodPost, base, key, bad); code != http.StatusBadRequest {
