@@ -1,0 +1,26 @@
+# Rezify
+
+> Rezify is a self-hosted notification platform: push (FCM, APNs, Web Push, Huawei, Xiaomi, OPPO, vivo, Honor, UnifiedPush) and in-app, for many apps and backend services, managed from one dashboard. Backends call a REST, gRPC or Connect API with scoped service keys; apps use the Android and Web SDKs with a public app key.
+
+## Skill for AI agents
+
+- [Rezify skill (SKILL.md)](https://rezify.arifahammedreza.com.bd/skills/rezify/SKILL.md): everything an agent needs to integrate Rezify correctly
+
+## Docs
+
+- [Introduction](https://rezify.arifahammedreza.com.bd/docs/introduction)
+- [Quick start](https://rezify.arifahammedreza.com.bd/docs/quick-start)
+- [Concepts](https://rezify.arifahammedreza.com.bd/docs/concepts)
+- [Sending notifications](https://rezify.arifahammedreza.com.bd/docs/sending)
+- [Templates and workflows](https://rezify.arifahammedreza.com.bd/docs/templates)
+- [Preferences, quiet hours and caps](https://rezify.arifahammedreza.com.bd/docs/preferences)
+- [Webhooks](https://rezify.arifahammedreza.com.bd/docs/webhooks)
+- [Push providers](https://rezify.arifahammedreza.com.bd/docs/providers)
+- [Client access and identity](https://rezify.arifahammedreza.com.bd/docs/client-access)
+- [Android SDK](https://rezify.arifahammedreza.com.bd/docs/android-sdk)
+- [Web SDK](https://rezify.arifahammedreza.com.bd/docs/web-sdk)
+- [Dashboard and members](https://rezify.arifahammedreza.com.bd/docs/dashboard)
+- [Security](https://rezify.arifahammedreza.com.bd/docs/security)
+- [Operations](https://rezify.arifahammedreza.com.bd/docs/operations)
+- [Scaling](https://rezify.arifahammedreza.com.bd/docs/scaling)
+- [API reference](https://rezify.arifahammedreza.com.bd/docs/api-reference)

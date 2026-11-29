@@ -25,7 +25,7 @@ const queries = new QueryClient({
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queries}>
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "") || "/"}>
         <ErrorBoundary full onReset={() => window.location.reload()}>
           <App />
         </ErrorBoundary>

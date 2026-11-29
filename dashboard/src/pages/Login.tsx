@@ -46,7 +46,7 @@ export default function Login() {
   return (
     <div className="grid min-h-screen place-items-center bg-ink px-4">
       <form onSubmit={submit} className="w-full max-w-sm glass p-8 !bg-white/70 shadow-xl">
-        <img src="/favicon.svg" alt="" className="mb-4 h-10 w-10" />
+        <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="mb-4 h-10 w-10" />
         {step === "password" ? (
           <>
             <h1 className="mb-6 text-xl font-semibold">{t("login.title")}</h1>

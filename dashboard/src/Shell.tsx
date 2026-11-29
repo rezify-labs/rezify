@@ -36,16 +36,16 @@ function Frame({ me }: { me: Me }) {
   async function signOut() {
     await logout();
     queries.removeQueries();
-    window.location.assign("/login");
+    window.location.assign(`${import.meta.env.BASE_URL}login`);
   }
   return (
     <div className="flex h-screen overflow-hidden">
       <aside className="relative flex w-64 shrink-0 flex-col overflow-hidden bg-ink text-mist">
         {/* shattered glass: faint cracked facets and a glossy sheen */}
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[url(/shards.svg)] bg-cover bg-center" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${import.meta.env.BASE_URL}shards.svg)` }} />
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.07] via-transparent to-white/[0.03]" />
         <div className="relative flex items-center gap-2.5 px-5 py-5">
-          <img src="/favicon.svg" alt="" className="h-7 w-7" />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="h-7 w-7" />
           <span className="text-lg font-semibold tracking-tight text-white">{t("app.name")}</span>
         </div>
         <nav className="relative mt-2 flex-1 space-y-0.5 overflow-y-auto px-3">
