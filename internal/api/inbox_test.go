@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -212,8 +215,47 @@ func TestInboxLeavesOutWhatCannotBeShown(t *testing.T) {
 	u, id := inboxUser(t, f, f.prod, secret, "", `{}`)
 	deliverToInbox(t, f, f.prod, `{"title":"{{subscriber.name}}","templated":true}`, id) // renders to nothing
 	ok := deliverToInbox(t, f, f.prod, `{"title":"fine"}`, id)
-	if l := listInbox(t, f, pk, u, `{}`); len(l.Items) != 1 || l.Items[0].NotificationID != ok.String() {
-		t.Errorf("%+v", l)
+	l := listInbox(t, f, pk, u, `{}`)
+	if len(l.Items) != 1 || l.Items[0].NotificationID != ok.String() || l.Unread != 1 {
+		t.Errorf("%+v; want the one item, and only it unread", l)
+	}
+}
+
+// Two devices changing the same items in opposite orders must not deadlock.
+func TestInboxChangesDoNotDeadlock(t *testing.T) {
+	f := clientSetup(t, api.Options{})
+	pk, secret := storetest.PublicKey(t, f.st, f.prod), f.secret(t, f.prod)
+	u, id := inboxUser(t, f, f.prod, secret, "", `{}`)
+	var ids []uuid.UUID
+	for range 40 {
+		ids = append(ids, deliverToInbox(t, f, f.prod, `{"title":"x"}`, id))
+	}
+	back := slices.Clone(ids)
+	slices.Reverse(back)
+	var wg sync.WaitGroup
+	var failed atomic.Int32
+	call := func(method, body string) {
+		if code, _, _ := clientCall(t, f, inboxRPC+method, pk, u, body); code != http.StatusOK {
+			failed.Add(1)
+		}
+	}
+	for w := range 4 {
+		wg.Go(func() {
+			list := ids
+			if w%2 == 1 {
+				list = back
+			}
+			js, _ := json.Marshal(list)
+			for i := range 30 {
+				action := []string{"READ", "UNREAD", "ARCHIVE", "UNARCHIVE"}[(i+w)%4]
+				call("UpdateInbox", fmt.Sprintf(`{"notificationIds":%s,"action":"INBOX_ACTION_%s"}`, js, action))
+				call("MarkAllInboxRead", `{"before":"`+time.Now().UTC().Format(time.RFC3339)+`"}`)
+			}
+		})
+	}
+	wg.Wait()
+	if n := failed.Load(); n != 0 {
+		t.Errorf("%d calls failed", n)
 	}
 }
 

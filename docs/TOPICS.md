@@ -346,11 +346,12 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 
 ### 2.14 In-app inbox 🚧 (Phase 4; storage and API ✅ 4.1, realtime and SDKs not yet)
 Design: `docs/specs/2026-11-30-inbox-design.md`; plan `docs/plans/2026-11-30-phase-4.1-inbox.md`.
-- **Opt-in:** `inbox` on a send, or on a workflow (its sends then always do); off by default. Copied into the notification's content, so approvals show it. Dashboard: a checkbox on Send (written messages) and in the workflow dialog.
+- **Opt-in:** `inbox` on a send, or on a workflow (its sends then always do); off by default. Copied into the notification's content, so the pending approval shows it. Dashboard: a checkbox on Send (written messages) and in the workflow dialog.
 - **Who gets an item:** every subscriber of the audience, with or without a device. Opt-outs of the category apply (not to critical sends); quiet hours and frequency caps do not, because an item is silent. The batch worker writes a batch's items (one statement) before it queues the pushes; a batch delivered twice adds nothing.
 - **Storage:** `inbox_items` (migration 00029), one small row per subscriber pointing at the notification, partitioned by month (`created_at` is the notification's), forced RLS, dropped with notifications after 13 months (`rezify_ensure_inbox_partitions`, `rezify_drop_old_inbox_partitions`). No foreign keys: a broadcast would lock every subscriber row. **Deleting a subscriber (not built yet) must delete its items.**
-- **Reading:** the text is resolved when read, for the subscriber's locale and attributes now; an item whose template no longer renders is left out. Only the one or two locale variants the reader can get are fetched.
+- **Reading:** the text is resolved when read, for the subscriber's locale and attributes now; an item whose template no longer renders is left out and marked read (the user could not clear it from the count). Only the one or two locale variants the reader can get are fetched.
 - **API** (`ClientService`, verified subscriber only; anonymous is 403): `ListInbox` (`GET /v1/client/inbox`: view inbox, unread or archived; 1 to 50 a page, keyset; unread count up to 100 meaning "99+"), `UpdateInbox` (`POST /v1/client/inbox:update`: up to 50 ids; read, unread, archive, unarchive; unknown ids are ignored and the answer is the same), `MarkAllInboxRead` (`POST /v1/client/inbox:readAll`: up to `before`, at most 10,000 a call). Limit: `REZIFY_RATE_LIMIT_INBOX` (`1,30`) per subscriber, in the per-device buckets' memory.
+- **Robustness:** every change locks its rows in one order, so two devices of a user cannot deadlock. A missing month partition is made by the worker; if that fails, the push still goes and the items are skipped (logged).
 - **Files:** `internal/api/inbox.go`, `internal/store/inbox.sql`, `internal/worker/worker.go` (`toInbox`).
 
 ### 2.10 Android SDK ✅ (Phase 3.2; real-phone checklist run, see below)

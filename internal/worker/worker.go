@@ -25,6 +25,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/rezify-labs/rezify/internal/freqcap"
 	"github.com/rezify-labs/rezify/internal/pipeline"
@@ -283,9 +284,35 @@ func (o Options) toInbox(ctx context.Context, b pipeline.BatchJob, subs []subscr
 	if len(ids) == 0 {
 		return nil
 	}
-	return o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
-		return q.InsertInboxItems(ctx, db.InsertInboxItemsParams{EnvID: b.EnvID, NotificationID: b.NotificationID, CreatedAt: b.CreatedAt, SubscriberIds: ids})
-	})
+	insert := func() error {
+		return o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
+			return q.InsertInboxItems(ctx, db.InsertInboxItemsParams{EnvID: b.EnvID, NotificationID: b.NotificationID, CreatedAt: b.CreatedAt, SubscriberIds: ids})
+		})
+	}
+	err := insert()
+	if !noInboxPartition(err) {
+		return err
+	}
+	// The scheduler has not run for months. The push matters more than the item: it goes
+	// on even when the month cannot be made.
+	if err := o.Store.Admin(ctx, func(q *db.Queries) error {
+		_, err := q.EnsureInboxPartitions(ctx, store.PartitionMonthsAhead)
+		return err
+	}); err != nil {
+		o.Log.Error("worker: inbox partitions could not be made", "err", err)
+	}
+	if err = insert(); noInboxPartition(err) {
+		o.Log.Error("worker: no inbox partition; items are not written", "notification", b.NotificationID, "created_at", b.CreatedAt)
+		return nil
+	}
+	return err
+}
+
+// noInboxPartition reports an insert outside every partition: a check violation that
+// names no constraint.
+func noInboxPartition(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23514" && pg.TableName == "inbox_items" && pg.ConstraintName == ""
 }
 
 // doneHeld deletes a held batch's row once its subscribers are queued. If this fails

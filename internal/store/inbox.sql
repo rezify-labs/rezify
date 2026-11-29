@@ -48,33 +48,47 @@ SELECT count(*) FROM (
     LIMIT 100
 ) u;
 
+-- Every change locks its rows in (created_at, notification_id) order first, so two
+-- devices of one user cannot deadlock.
+
 -- name: SetInboxRead :execrows
+WITH l AS (
+    SELECT created_at, notification_id FROM inbox_items
+    WHERE env_id = @env_id::uuid AND subscriber_id = @subscriber_id::uuid
+      AND created_at = ANY(@ats::timestamptz[]) AND notification_id = ANY(@ids::uuid[])
+      AND (read_at IS NULL) = @read::boolean
+    ORDER BY created_at, notification_id FOR UPDATE
+)
 UPDATE inbox_items i SET read_at = CASE WHEN @read::boolean THEN now() END
-FROM (SELECT unnest(@ids::uuid[]) AS id, unnest(@ats::timestamptz[]) AS at) p
+FROM l
 WHERE i.env_id = @env_id::uuid AND i.subscriber_id = @subscriber_id::uuid
-  AND i.notification_id = p.id AND i.created_at = p.at
-  AND (i.read_at IS NULL) = @read::boolean;
+  AND i.created_at = l.created_at AND i.notification_id = l.notification_id;
 
 -- name: SetInboxArchived :execrows
 -- Archiving also marks read.
+WITH l AS (
+    SELECT created_at, notification_id FROM inbox_items
+    WHERE env_id = @env_id::uuid AND subscriber_id = @subscriber_id::uuid
+      AND created_at = ANY(@ats::timestamptz[]) AND notification_id = ANY(@ids::uuid[])
+      AND (archived_at IS NULL) = @archived::boolean
+    ORDER BY created_at, notification_id FOR UPDATE
+)
 UPDATE inbox_items i SET
     archived_at = CASE WHEN @archived::boolean THEN now() END,
     read_at = CASE WHEN @archived::boolean THEN COALESCE(i.read_at, now()) ELSE i.read_at END
-FROM (SELECT unnest(@ids::uuid[]) AS id, unnest(@ats::timestamptz[]) AS at) p
+FROM l
 WHERE i.env_id = @env_id::uuid AND i.subscriber_id = @subscriber_id::uuid
-  AND i.notification_id = p.id AND i.created_at = p.at
-  AND (i.archived_at IS NULL) = @archived::boolean;
+  AND i.created_at = l.created_at AND i.notification_id = l.notification_id;
 
 -- name: MarkInboxReadBefore :execrows
 -- One bounded step of marking everything up to a time read.
+WITH l AS (
+    SELECT created_at, notification_id FROM inbox_items
+    WHERE env_id = @env_id::uuid AND subscriber_id = @subscriber_id::uuid
+      AND created_at <= @before::timestamptz AND read_at IS NULL AND archived_at IS NULL
+    ORDER BY created_at, notification_id LIMIT @n::integer FOR UPDATE
+)
 UPDATE inbox_items i SET read_at = now()
-FROM (
-    SELECT u.created_at, u.notification_id FROM inbox_items u
-    WHERE u.env_id = @env_id::uuid AND u.subscriber_id = @subscriber_id::uuid
-      AND u.created_at <= @before::timestamptz AND u.read_at IS NULL AND u.archived_at IS NULL
-    ORDER BY u.created_at, u.notification_id
-    LIMIT @n::integer
-) p
+FROM l
 WHERE i.env_id = @env_id::uuid AND i.subscriber_id = @subscriber_id::uuid
-  AND i.created_at = p.created_at AND i.notification_id = p.notification_id
-  AND i.read_at IS NULL;
+  AND i.created_at = l.created_at AND i.notification_id = l.notification_id;

@@ -2,10 +2,12 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
@@ -96,5 +98,37 @@ func TestInboxItemsAreNotHeldByQuietHours(t *testing.T) {
 	}
 	if n := len(inboxOf(t, st, dev, ps[0].id)); n != 1 {
 		t.Errorf("%d items during quiet hours, want 1", n)
+	}
+}
+
+// Without a partition for the notification's month the items are lost, not the pushes.
+func TestAMissingInboxPartitionDoesNotStopThePush(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	ps := people(t, st, dev, 1, "", "fcm")
+	owner, err := pgx.Connect(ctx, storetest.OwnerURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx) //nolint:errcheck // test cleanup
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+	if _, err := owner.Exec(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS notifications_%s PARTITION OF notifications FOR VALUES FROM ('%s') TO ('%s')`,
+		month.Format("2006_01"), month.Format(time.RFC3339), month.AddDate(0, 1, 0).Format(time.RFC3339))); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.Must(uuid.NewV7())
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		return q.InsertNotification(ctx, db.InsertNotificationParams{ID: id, EnvID: dev, Lane: "transactional", Audience: []byte(`{"subscribers":["` + ps[0].ext + `"]}`), Content: []byte(`{"title":"x","inbox":true}`), CreatedAt: month})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := memqueue.New()
+	if err := Handler(Options{Store: st, Queue: q, Log: quiet})(ctx, batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: month, List: true})); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := q.Depth(ctx, pipeline.DeliveryQueue("fcm")); d != 1 {
+		t.Errorf("%d pushes queued, want 1", d)
 	}
 }

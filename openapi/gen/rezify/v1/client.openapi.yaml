@@ -117,7 +117,7 @@ components:
           title: items
           description: |-
             May hold fewer items than page_size, or none, while there are more pages: an item
-             whose template no longer renders is left out.
+             whose template no longer renders is left out, and marked read.
         nextPageToken:
           type: string
           title: next_page_token
@@ -135,8 +135,9 @@ components:
         before:
           title: before
           description: |-
-            The created_at of the newest item the user has seen, so one that arrives meanwhile
-             stays unread. Required.
+            The created_at of the newest item the user has seen, so a newer notification stays
+             unread. Required. created_at is when the notification was accepted: one accepted
+             earlier that is still being delivered counts as older.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
       title: ClientServiceMarkAllInboxReadRequest
       additionalProperties: false

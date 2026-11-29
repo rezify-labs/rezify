@@ -794,7 +794,7 @@ func (x *ClientServiceListInboxRequest) GetPageToken() string {
 type ClientServiceListInboxResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// May hold fewer items than page_size, or none, while there are more pages: an item
-	// whose template no longer renders is left out.
+	// whose template no longer renders is left out, and marked read.
 	Items []*InboxItem `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	// Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
@@ -955,8 +955,9 @@ func (x *ClientServiceUpdateInboxResponse) GetUnread() int32 {
 
 type ClientServiceMarkAllInboxReadRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The created_at of the newest item the user has seen, so one that arrives meanwhile
-	// stays unread. Required.
+	// The created_at of the newest item the user has seen, so a newer notification stays
+	// unread. Required. created_at is when the notification was accepted: one accepted
+	// earlier that is still being delivered counts as older.
 	Before        *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=before,proto3" json:"before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

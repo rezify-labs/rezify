@@ -235,6 +235,7 @@ const en = {
   "wf.categoryHint": "What subscribers' preferences apply to, such as orders or marketing.",
   "wf.lane": "Lane",
   "wf.template": "Template",
+  "ntf.inbox": "Also goes to the in-app inbox",
   "wf.inbox": "Also put it in the in-app inbox",
   "wf.critical": "Critical: ignore preferences, caps and quiet hours (OTP, security)",
   "wf.cap": "Frequency cap",

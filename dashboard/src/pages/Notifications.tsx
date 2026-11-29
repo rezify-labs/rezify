@@ -215,6 +215,7 @@ function Approvals({ env, list, loading }: { env: string; list?: Pending[]; load
               <span className="block">
                 {t("ntf.requestedBy")} {p.requestedBy}
               </span>
+              {p.content?.inbox && <span className="block font-semibold">{t("ntf.inbox")}</span>}
             </p>
             <div className="mt-auto flex gap-2 border-t border-pine/10 pt-4">
               <button onClick={() => decide(id, true)} disabled={busy === id} className={btn.primary}>

@@ -151,7 +151,7 @@ export type Device = { id: string; platform: string; provider: string; active: b
 export type NotificationSummary = { id: string; status: string; lane: string; createdAt: string; title?: string; audienceAll?: boolean; audienceCount?: number; deliveries?: Deliveries };
 export type Deliveries = { sent?: string; invalid?: string; failed?: string; skipped?: string; held?: string; opened?: string };
 export type NotificationDetail = { id: string; status: string; lane: string; createdAt: string; deliveries?: Deliveries };
-export type Pending = { notification: NotificationDetail; requestedBy: string; content?: Content; audience?: { all?: boolean; subscribers?: string[] } };
+export type Pending = { notification: NotificationDetail; requestedBy: string; content?: Content & { inbox?: boolean }; audience?: { all?: boolean; subscribers?: string[] } };
 export type Audience = { all: true } | { subscribers: { externalIds: string[] } };
 
 export const listSubscribers = (env: string, prefix: string, pageToken?: string) =>

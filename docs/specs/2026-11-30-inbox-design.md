@@ -22,7 +22,7 @@ Not in v1: action buttons, pinned items, an inbox for anonymous devices, per-ite
 | Decision | Why |
 |---|---|
 | A row refers to the notification; the content is read from it (changes core 6, which stored `content` per item) | A broadcast to 1M users writes 1M small rows, not 1M copies. Both are kept 13 months. |
-| Text is resolved when read: the user's locale now, templates with their attributes now | No per-user rendering at send. Changing language changes the inbox too. An item that no longer renders is left out of the page. |
+| Text is resolved when read: the user's locale now, templates with their attributes now | No per-user rendering at send. Changing language changes the inbox too. An item that no longer renders is left out of the page and marked read. |
 | The query projects the one or two locale variants a user can get | A notification can hold 256 KB of locales; a page of 50 must not read 12 MB over the wire. |
 | `created_at` is the notification's, not the insert's | A batch delivered twice inserts nothing new (`ON CONFLICT DO NOTHING`), and the row's partition is the notification's. |
 | Bulk insert: one statement per batch (1,000) | No per-row round trips. |
@@ -37,7 +37,7 @@ Forced RLS, grants in the same migration, DELETE is granted for the subscriber d
 |---|---|---|
 | `ListInbox` | `GET /v1/client/inbox` | `view` (inbox, unread, archived), `page_size` 1 to 50 (20), keyset `page_token`; returns items and `unread` |
 | `UpdateInbox` | `POST /v1/client/inbox:update` | Up to 50 notification ids and one action: read, unread, archive, unarchive. Archiving also marks read. Unknown ids are ignored and the answer is the same, so ids reveal nothing. |
-| `MarkAllInboxRead` | `POST /v1/client/inbox:readAll` | Up to the newest item the user has seen (`before`), so an item that arrives meanwhile stays unread. Bounded batches. |
+| `MarkAllInboxRead` | `POST /v1/client/inbox:readAll` | Up to the newest item the user has seen (`before`), so a newer notification stays unread. Bounded batches. |
 
 Anonymous callers get `permission_denied`, as for preferences. The client API's limits (address, environment) apply, plus one per subscriber. Nothing else is exposed: a user reads and changes only their own rows, by the verified external id.
 
@@ -62,7 +62,7 @@ WebSocket (core 4.1) is left until a client needs it: the calls above are ordina
 
 ## 7. Dashboard
 
-An **In-app inbox** switch on Compose and on workflows, shown on the notification's detail. No per-user inbox browser in v1 (personal data).
+An **In-app inbox** switch on Compose and on workflows, shown on a pending approval. No per-user inbox browser in v1 (personal data).
 
 ## 8. Sub-phases
 

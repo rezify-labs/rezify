@@ -119,21 +119,18 @@ func (c *clientDevices) ListInbox(ctx context.Context, req *rezifyv1.ClientServi
 	}
 	// Rendered outside the transaction, which holds a database connection.
 	attrs := renderAttributes(sub)
+	var hidden []uuid.UUID // unread, and not shown: cancelled, or no longer rendering
+	var hiddenAt []time.Time
 	for _, it := range items {
 		pc, ok := contents[it.NotificationID]
+		var m pipeline.Message
+		if ok {
+			m, ok = renderInbox(pc, sub, attrs)
+		}
 		if !ok {
-			continue // cancelled, or past retention
-		}
-		r, err := pipeline.NewRenderer(pc)
-		if err != nil {
-			continue
-		}
-		locale := ""
-		if sub.Locale != nil {
-			locale = *sub.Locale
-		}
-		m, err := r.Message(locale, attrs)
-		if err != nil {
+			if it.ReadAt == nil {
+				hidden, hiddenAt = append(hidden, it.NotificationID), append(hiddenAt, it.CreatedAt)
+			}
 			continue
 		}
 		out.Items = append(out.Items, &rezifyv1.InboxItem{
@@ -141,7 +138,29 @@ func (c *clientDevices) ListInbox(ctx context.Context, req *rezifyv1.ClientServi
 			Category: pc.Category, CreatedAt: timestamppb.New(it.CreatedAt), Read: it.ReadAt != nil, Archived: it.ArchivedAt != nil,
 		})
 	}
+	if len(hidden) > 0 {
+		// The user could never clear these from the unread count.
+		if out.Unread, err = c.changeInbox(ctx, who, func(q *db.Queries, sub uuid.UUID) (bool, error) {
+			_, err := q.SetInboxRead(ctx, db.SetInboxReadParams{EnvID: who.env, SubscriberID: sub, Ids: hidden, Ats: hiddenAt, Read: true})
+			return false, err
+		}); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
+}
+
+func renderInbox(pc pipeline.Content, sub db.Subscriber, attrs map[string]any) (pipeline.Message, bool) {
+	r, err := pipeline.NewRenderer(pc)
+	if err != nil {
+		return pipeline.Message{}, false
+	}
+	locale := ""
+	if sub.Locale != nil {
+		locale = *sub.Locale
+	}
+	m, err := r.Message(locale, attrs)
+	return m, err == nil
 }
 
 func inboxPage(ctx context.Context, q *db.Queries, view rezifyv1.InboxView, p db.ListInboxItemsParams) ([]db.ListInboxItemsRow, error) {

@@ -246,17 +246,16 @@ func (q *Queries) ListUnreadInboxItems(ctx context.Context, arg ListUnreadInboxI
 }
 
 const markInboxReadBefore = `-- name: MarkInboxReadBefore :execrows
+WITH l AS (
+    SELECT created_at, notification_id FROM inbox_items
+    WHERE env_id = $1::uuid AND subscriber_id = $2::uuid
+      AND created_at <= $3::timestamptz AND read_at IS NULL AND archived_at IS NULL
+    ORDER BY created_at, notification_id LIMIT $4::integer FOR UPDATE
+)
 UPDATE inbox_items i SET read_at = now()
-FROM (
-    SELECT u.created_at, u.notification_id FROM inbox_items u
-    WHERE u.env_id = $1::uuid AND u.subscriber_id = $2::uuid
-      AND u.created_at <= $3::timestamptz AND u.read_at IS NULL AND u.archived_at IS NULL
-    ORDER BY u.created_at, u.notification_id
-    LIMIT $4::integer
-) p
+FROM l
 WHERE i.env_id = $1::uuid AND i.subscriber_id = $2::uuid
-  AND i.created_at = p.created_at AND i.notification_id = p.notification_id
-  AND i.read_at IS NULL
+  AND i.created_at = l.created_at AND i.notification_id = l.notification_id
 `
 
 type MarkInboxReadBeforeParams struct {
@@ -281,21 +280,27 @@ func (q *Queries) MarkInboxReadBefore(ctx context.Context, arg MarkInboxReadBefo
 }
 
 const setInboxArchived = `-- name: SetInboxArchived :execrows
+WITH l AS (
+    SELECT created_at, notification_id FROM inbox_items
+    WHERE env_id = $2::uuid AND subscriber_id = $3::uuid
+      AND created_at = ANY($4::timestamptz[]) AND notification_id = ANY($5::uuid[])
+      AND (archived_at IS NULL) = $1::boolean
+    ORDER BY created_at, notification_id FOR UPDATE
+)
 UPDATE inbox_items i SET
     archived_at = CASE WHEN $1::boolean THEN now() END,
     read_at = CASE WHEN $1::boolean THEN COALESCE(i.read_at, now()) ELSE i.read_at END
-FROM (SELECT unnest($4::uuid[]) AS id, unnest($5::timestamptz[]) AS at) p
+FROM l
 WHERE i.env_id = $2::uuid AND i.subscriber_id = $3::uuid
-  AND i.notification_id = p.id AND i.created_at = p.at
-  AND (i.archived_at IS NULL) = $1::boolean
+  AND i.created_at = l.created_at AND i.notification_id = l.notification_id
 `
 
 type SetInboxArchivedParams struct {
 	Archived     bool
 	EnvID        uuid.UUID
 	SubscriberID uuid.UUID
-	Ids          []uuid.UUID
 	Ats          []time.Time
+	Ids          []uuid.UUID
 }
 
 // Archiving also marks read.
@@ -304,8 +309,8 @@ func (q *Queries) SetInboxArchived(ctx context.Context, arg SetInboxArchivedPara
 		arg.Archived,
 		arg.EnvID,
 		arg.SubscriberID,
-		arg.Ids,
 		arg.Ats,
+		arg.Ids,
 	)
 	if err != nil {
 		return 0, err
@@ -314,28 +319,37 @@ func (q *Queries) SetInboxArchived(ctx context.Context, arg SetInboxArchivedPara
 }
 
 const setInboxRead = `-- name: SetInboxRead :execrows
+
+WITH l AS (
+    SELECT created_at, notification_id FROM inbox_items
+    WHERE env_id = $2::uuid AND subscriber_id = $3::uuid
+      AND created_at = ANY($4::timestamptz[]) AND notification_id = ANY($5::uuid[])
+      AND (read_at IS NULL) = $1::boolean
+    ORDER BY created_at, notification_id FOR UPDATE
+)
 UPDATE inbox_items i SET read_at = CASE WHEN $1::boolean THEN now() END
-FROM (SELECT unnest($4::uuid[]) AS id, unnest($5::timestamptz[]) AS at) p
+FROM l
 WHERE i.env_id = $2::uuid AND i.subscriber_id = $3::uuid
-  AND i.notification_id = p.id AND i.created_at = p.at
-  AND (i.read_at IS NULL) = $1::boolean
+  AND i.created_at = l.created_at AND i.notification_id = l.notification_id
 `
 
 type SetInboxReadParams struct {
 	Read         bool
 	EnvID        uuid.UUID
 	SubscriberID uuid.UUID
-	Ids          []uuid.UUID
 	Ats          []time.Time
+	Ids          []uuid.UUID
 }
 
+// Every change locks its rows in (created_at, notification_id) order first, so two
+// devices of one user cannot deadlock.
 func (q *Queries) SetInboxRead(ctx context.Context, arg SetInboxReadParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setInboxRead,
 		arg.Read,
 		arg.EnvID,
 		arg.SubscriberID,
-		arg.Ids,
 		arg.Ats,
+		arg.Ids,
 	)
 	if err != nil {
 		return 0, err
