@@ -174,7 +174,7 @@ function Editor({ env, isNew, initialKey, initial, version, pick }: { env: strin
             <div className="rounded-2xl bg-ink/90 p-3 shadow-inner">
               <div className="rounded-xl bg-white/95 p-3 shadow-lg">
                 <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold text-ink/70">
-                  <img src="/favicon.svg" alt="" className="h-4 w-4" /> Rezify · now
+                  <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="h-4 w-4" /> Rezify · now
                 </div>
                 {preview.error ? (
                   <p className="text-sm font-semibold text-ember">{preview.error}</p>

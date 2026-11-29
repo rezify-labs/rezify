@@ -1,0 +1,21 @@
+name: apple
+# The iOS SDK with Xcode. Started by hand only: macOS minutes cost ten times Linux ones on a
+# private repository.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios-sdk:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: sdks/ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test
+      - run: xcodebuild -scheme Rezify-Package -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation build
+      - run: xcodebuild -scheme Rezify-Package -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

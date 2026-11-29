@@ -621,10 +621,8 @@ func TestDashboardAbortedLoginIsAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = owner.Close(context.Background()) }()
-	var since time.Time
-	_ = owner.QueryRow(context.Background(), `SELECT now()`).Scan(&since)
-	client := &http.Client{Timeout: 3 * time.Millisecond} // shorter than one Argon2id hash
-	for range 5 {
+	attempt := func(timeout time.Duration) {
+		client := &http.Client{Timeout: timeout}
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, f.url+"/v1/dashboard/login",
 			strings.NewReader(`{"email":"`+email+`","password":"not the password"}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -632,18 +630,26 @@ func TestDashboardAbortedLoginIsAudited(t *testing.T) {
 			_ = resp.Body.Close()
 		}
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var n int
-		_ = owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'member.login_failed' AND at >= $1`, since).Scan(&n)
-		// A request cut off before it reached the handler leaves nothing to audit, so
-		// not every one counts; before the fix none of them were recorded.
-		if n >= 1 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no aborted failed sign-in was audited")
-		}
-		time.Sleep(50 * time.Millisecond)
+	// Nearly all of a sign-in is the hash: cut off within its first half, a request never
+	// got as far as the audit before the client left. How soon it reaches the hash depends
+	// on the machine, so the client waits a little longer each time.
+	full := time.Hour
+	for range 3 {
+		began := time.Now()
+		attempt(0)
+		full = min(full, time.Since(began))
 	}
+	var since time.Time
+	_ = owner.QueryRow(context.Background(), `SELECT now()`).Scan(&since)
+	for wait := full / 16; wait <= full/2; wait += full / 16 {
+		attempt(wait)
+		for deadline := time.Now().Add(full + 500*time.Millisecond); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			var n int
+			_ = owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'member.login_failed' AND at >= $1`, since).Scan(&n)
+			if n >= 1 {
+				return
+			}
+		}
+	}
+	t.Fatalf("no aborted failed sign-in was audited (a full one takes %s)", full)
 }

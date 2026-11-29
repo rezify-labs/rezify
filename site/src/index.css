@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+/* The dashboard's brand theme (dashboard/src/index.css), so the site and the app read as one. */
+@theme {
+  --color-ink: #082e27;
+  --color-pine: #0f5a4b;
+  --color-mist: #f2f7f5;
+  --color-ember: #ff6a3d;
+  --animate-rise: rise 0.6s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5.5rem;
+}
+
+body {
+  @apply text-ink antialiased;
+  background:
+    radial-gradient(55rem 32rem at 85% -5%, rgb(45 180 150 / 0.32), transparent 65%),
+    radial-gradient(45rem 30rem at 0% 100%, rgb(15 90 75 / 0.24), transparent 65%),
+    radial-gradient(35rem 24rem at 100% 100%, rgb(255 106 61 / 0.09), transparent 65%),
+    linear-gradient(160deg, #d6ebe3 0%, #c4e1d6 50%, #b5d8cb 100%);
+  background-attachment: fixed;
+  overflow-x: hidden;
+}
+
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  html { scroll-behavior: auto; }
+}
+
+/* Documentation prose: rendered Markdown. */
+.doc {
+  @apply text-[15px] leading-7 text-ink/85;
+}
+.doc > * + * { margin-top: 1rem; }
+.doc h1 { @apply text-2xl font-semibold tracking-tight text-ink sm:text-3xl; margin-bottom: 0.5rem; }
+.doc h2 { @apply mt-10 border-t border-pine/10 pt-8 text-xl font-semibold tracking-tight text-ink; }
+.doc h3 { @apply mt-7 text-base font-semibold text-ink; }
+.doc h2 + *, .doc h3 + * { margin-top: 0.75rem; }
+.doc a { @apply font-semibold text-pine underline decoration-pine/30 underline-offset-2 hover:decoration-pine; }
+.doc strong { @apply font-semibold text-ink; }
+.doc ul { @apply list-disc space-y-1.5 pl-5 marker:text-pine/50; }
+.doc ol { @apply list-decimal space-y-1.5 pl-5 marker:font-semibold marker:text-pine/70; }
+.doc li > ul, .doc li > ol { @apply mt-1.5; }
+.doc :not(pre) > code { @apply rounded-md border border-pine/10 bg-white/80 px-1.5 py-0.5 font-mono text-[0.84em] text-pine; overflow-wrap: anywhere; }
+.doc pre { @apply relative overflow-x-auto rounded-xl border border-white/10 bg-ink p-4 pr-12 font-mono text-[13px] leading-6 text-mist shadow-[0_8px_24px_-12px_rgb(8_46_39/0.4)]; }
+.doc pre code { @apply font-mono; }
+.doc blockquote { @apply rounded-r-lg border-l-2 border-pine/40 bg-white/60 px-4 py-3 text-ink/80; }
+.doc blockquote > * + * { margin-top: 0.5rem; }
+.doc table { @apply block w-full overflow-x-auto text-sm; border-collapse: collapse; }
+.doc thead th { @apply border-b border-pine/15 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-ink/55; }
+.doc tbody td { @apply border-b border-pine/10 px-3 py-2 align-top; }
+.doc tbody tr:last-child td { @apply border-b-0; }
+.doc hr { @apply my-8 border-pine/10; }
+.doc .copy { @apply absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-md border border-white/10 bg-white/5 text-mist/70 transition hover:bg-white/10 hover:text-white; }

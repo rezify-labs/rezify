@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="220 165 590 700">
+  <!-- The Rezify mark without its background tile, for light surfaces (watermark). -->
+  <defs>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="735" cy="255" r="128" fill="#000"/>
+    </mask>
+  </defs>
+  <g transform="translate(-38,18)">
+    <path mask="url(#cut)" d="M330 770 V270 H510 A145 145 0 0 1 510 560 H330 M490 560 L660 770"
+          fill="none" stroke="#0F5A4B" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="735" cy="255" r="92" fill="#FF6A3D"/>
+  </g>
+</svg>

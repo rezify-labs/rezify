@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -6,7 +6,9 @@ import tailwindcss from "@tailwindcss/vite";
 // the browser sees one origin, as it will when the build is embedded in the binary.
 const api = "http://127.0.0.1:8080";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // Served under a path behind a proxy (e.g. /app/) when REZIFY_DASHBOARD_BASE is set at build.
+  base: loadEnv(mode, ".", "REZIFY_").REZIFY_DASHBOARD_BASE || "/",
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
@@ -18,4 +20,4 @@ export default defineConfig({
   },
   // Built into the Go package that embeds it (internal/dashboardui).
   build: { outDir: "../internal/dashboardui/dist", emptyOutDir: true, sourcemap: false },
-});
+}));

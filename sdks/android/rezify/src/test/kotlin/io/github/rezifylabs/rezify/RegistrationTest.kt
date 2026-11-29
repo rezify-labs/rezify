@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -228,6 +229,163 @@ class RegistrationTest {
         val r = next()
         assertEquals("/v1/client/devices", r.path)
         assertNull(r.user())
+        assertFalse(reg.pending())
+    }
+
+    // A worker or a token can start the process before init (Flutter, React Native).
+    @Test fun serverIsRememberedAndAnotherEnvironmentStartsClean() {
+        assertNull(reg.server)
+        reg.setServer("pk_test_abc", "https://a.example.com")
+        assertEquals("pk_test_abc" to "https://a.example.com", Registration(kv).server)
+        reg.setToken("tok")
+        reg.login(Identity("alice", "ha"))
+        ok(); sync(); next()
+        reg.setServer("pk_test_abc", "https://b.example.com")
+        assertFalse("the same environment, moved", reg.pending())
+        assertEquals("alice", reg.identity?.externalId)
+        reg.setServer("pk_live_abc", "https://b.example.com")
+        assertTrue("another environment", reg.pending())
+        assertNull("its hash is another one", reg.identity)
+        ok(); sync()
+        assertEquals("/v1/client/devices", next().path)
+    }
+
+    @Test fun aMovedServerKeepsThePendingLogout() {
+        reg.setServer("pk_test_abc", "https://a.example.com")
+        reg.setToken("tok")
+        reg.login(Identity("alice", "ha"))
+        ok(); sync(); next()
+        reg.logout()
+        reg.setServer("pk_test_abc", "https://a.example.com/")
+        ok(); ok(); sync()
+        assertEquals("/v1/client/devices:deactivate", next().path)
+    }
+
+    // The server may have committed a registration whose answer never came.
+    @Test fun aLogoutAfterALostAnswerStillFreesTheDevice() {
+        reg.setToken("tok")
+        reg.login(Identity("alice", "ha"))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertThrows(RezifyException::class.java) { sync() }
+        next()
+        reg.logout()
+        ok(); ok(); sync()
+        val d = next()
+        assertEquals("/v1/client/devices:deactivate", d.path)
+        assertEquals("alice", d.user())
+        assertNull(next().user())
+        assertFalse(reg.pending())
+    }
+
+    @Test fun aLostLoginAfterAnAnonymousStartStillFreesTheDevice() {
+        reg.setToken("tok")
+        ok(); sync(); next()
+        reg.login(Identity("bob", "hb"))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertThrows(RezifyException::class.java) { sync() }
+        next()
+        reg.logout()
+        assertTrue(reg.pending())
+        ok(); ok(); sync()
+        val d = next()
+        assertEquals("/v1/client/devices:deactivate", d.path)
+        assertEquals("bob", d.user())
+        assertNull(next().user())
+        assertFalse(reg.pending())
+    }
+
+    @Test fun aLostLogoutThenTheSameUserRegistersAgain() {
+        reg.setToken("tok")
+        reg.login(Identity("alice", "ha"))
+        ok(); sync(); next()
+        reg.logout()
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertThrows(RezifyException::class.java) { sync() }
+        next()
+        reg.login(Identity("alice", "ha"))
+        assertTrue(reg.pending())
+        ok(); sync()
+        val r = next()
+        assertEquals("/v1/client/devices", r.path)
+        assertEquals("alice", r.user())
+        assertFalse(reg.pending())
+    }
+
+    @Test fun aRefusedLoginOwnsNothing() {
+        reg.setToken("tok")
+        ok(); sync(); next()
+        reg.login(Identity("bob", "wrong"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        sync(); next()
+        reg.logout()
+        ok(); sync()
+        val r = next()
+        assertEquals("/v1/client/devices", r.path)
+        assertNull(r.user())
+        assertFalse(reg.rotateToken)
+        assertEquals("tok", reg.token)
+    }
+
+    // The first answer was lost, so the refusal of the second says nothing about the first.
+    @Test fun aRefusalAfterALostAnswerKeepsTheOwner() {
+        reg.setToken("tok")
+        reg.login(Identity("bob", "hb"))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertThrows(RezifyException::class.java) { sync() }
+        next()
+        server.enqueue(MockResponse().setResponseCode(401))
+        sync(); next()
+        reg.logout()
+        ok(); ok(); sync()
+        val d = next()
+        assertEquals("/v1/client/devices:deactivate", d.path)
+        assertEquals("bob", d.user())
+    }
+
+    @Test fun aUserSwitchFreesThePreviousUsersDeviceFirst() {
+        reg.setToken("tok")
+        reg.login(Identity("alice", "ha"))
+        ok(); sync(); next()
+        reg.logout()
+        reg.login(Identity("bob", "wrong"))
+        ok()
+        server.enqueue(MockResponse().setResponseCode(401))
+        sync()
+        val d = next()
+        assertEquals("/v1/client/devices:deactivate", d.path)
+        assertEquals("alice", d.user())
+        assertEquals("bob", next().user())
+    }
+
+    @Test fun aRefusedSwitchRetiresTheToken() {
+        reg.setToken("tok")
+        reg.login(Identity("alice", "ha"))
+        ok(); sync(); next()
+        reg.login(Identity("bob", "hb"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        sync(); next()
+        assertTrue(reg.rotateToken)
+        assertNull(reg.token)
+        reg.setToken("tok2")
+        ok(); sync()
+        val r = next()
+        assertEquals("bob", r.user())
+        assertEquals("tok2", JSONObject(r.body.readUtf8()).getString("token"))
+        assertFalse(reg.pending())
+    }
+
+    @Test fun stateFromBeforeTheOwnerWasRecordedStillLogsOut() {
+        kv.put(mapOf("token" to "tok", "sent.token" to "tok", "sent.id" to "alice", "sent.hash" to "ha", "sent.version" to "1.0"))
+        ok(); ok(); sync()
+        assertEquals("alice", next().user())
+        assertNull(next().user())
+    }
+
+    // An install from before the server was remembered does not register again.
+    @Test fun rememberingTheServerForTheFirstTimeChangesNothing() {
+        reg.setToken("tok")
+        ok(); sync(); next()
+        reg.setServer("pk_test_abc", "https://a.example.com")
         assertFalse(reg.pending())
     }
 
