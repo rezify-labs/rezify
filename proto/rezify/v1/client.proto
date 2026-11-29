@@ -3,6 +3,7 @@ syntax = "proto3";
 package rezify.v1;
 
 import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
 import "rezify/v1/subscribers.proto";
 
 option go_package = "github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1";
@@ -61,6 +62,29 @@ service ClientService {
   rpc GetPreferences(ClientServiceGetPreferencesRequest) returns (ClientServiceGetPreferencesResponse) {
     option (google.api.http) = {get: "/v1/client/preferences"};
   }
+
+  // ListInbox returns a page of the verified subscriber's in-app inbox, newest first, and
+  // its unread count. An anonymous caller is refused.
+  rpc ListInbox(ClientServiceListInboxRequest) returns (ClientServiceListInboxResponse) {
+    option (google.api.http) = {get: "/v1/client/inbox"};
+  }
+
+  // UpdateInbox changes up to 50 of the verified subscriber's items. Ids that are not in
+  // their inbox are ignored.
+  rpc UpdateInbox(ClientServiceUpdateInboxRequest) returns (ClientServiceUpdateInboxResponse) {
+    option (google.api.http) = {
+      post: "/v1/client/inbox:update"
+      body: "*"
+    };
+  }
+
+  // MarkAllInboxRead marks every item read that is not newer than before.
+  rpc MarkAllInboxRead(ClientServiceMarkAllInboxReadRequest) returns (ClientServiceMarkAllInboxReadResponse) {
+    option (google.api.http) = {
+      post: "/v1/client/inbox:readAll"
+      body: "*"
+    };
+  }
 }
 
 message ClientServiceRegisterDeviceRequest {
@@ -108,3 +132,71 @@ message ClientServiceReportOpenedRequest {
 }
 
 message ClientServiceReportOpenedResponse {}
+
+enum InboxView {
+  INBOX_VIEW_UNSPECIFIED = 0; // not archived
+  INBOX_VIEW_UNREAD = 1; // not archived and not read
+  INBOX_VIEW_ARCHIVED = 2;
+}
+
+message InboxItem {
+  string notification_id = 1;
+  string title = 2;
+  string body = 3;
+  string image_url = 4;
+  // The notification's data, as the push carried it.
+  map<string, string> data = 5;
+  // The workflow's category; empty for a notification sent without one.
+  string category = 6;
+  google.protobuf.Timestamp created_at = 7;
+  bool read = 8;
+  bool archived = 9;
+}
+
+message ClientServiceListInboxRequest {
+  InboxView view = 1;
+  // 1 to 50; 0 means 20.
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ClientServiceListInboxResponse {
+  // May hold fewer items than page_size, or none, while there are more pages: an item
+  // whose template no longer renders is left out, and marked read.
+  repeated InboxItem items = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+  // Unread items, not archived, counted up to 100; 100 means "99+".
+  int32 unread = 3;
+}
+
+enum InboxAction {
+  INBOX_ACTION_UNSPECIFIED = 0;
+  INBOX_ACTION_READ = 1;
+  INBOX_ACTION_UNREAD = 2;
+  INBOX_ACTION_ARCHIVE = 3; // also marks read
+  INBOX_ACTION_UNARCHIVE = 4;
+}
+
+message ClientServiceUpdateInboxRequest {
+  // 1 to 50.
+  repeated string notification_ids = 1;
+  InboxAction action = 2;
+}
+
+message ClientServiceUpdateInboxResponse {
+  // Unread items after the change, counted as in ListInbox.
+  int32 unread = 1;
+}
+
+message ClientServiceMarkAllInboxReadRequest {
+  // The created_at of the newest item the user has seen, so a newer notification stays
+  // unread. Required. created_at is when the notification was accepted: one accepted
+  // earlier that is still being delivered counts as older.
+  google.protobuf.Timestamp before = 1;
+}
+
+message ClientServiceMarkAllInboxReadResponse {
+  // Unread items after the change. A very large inbox may need another call.
+  int32 unread = 1;
+}

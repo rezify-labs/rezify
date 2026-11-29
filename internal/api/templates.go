@@ -216,7 +216,7 @@ func (t *templates) SaveWorkflow(ctx context.Context, req *rezifyv1.SaveWorkflow
 		if _, err := q.UpsertWorkflow(ctx, db.UpsertWorkflowParams{
 			ID: uuid.Must(uuid.NewV7()), EnvID: env, Key: req.GetKey(), Category: w.GetCategory(), Lane: lane,
 			Critical: w.GetCritical(), TemplateKey: w.GetTemplateKey(), MayCritical: mayCritical,
-			CapCount: capCount, CapWindowSeconds: capWindow,
+			CapCount: capCount, CapWindowSeconds: capWindow, Inbox: w.GetInbox(),
 		}); errors.Is(err, pgx.ErrNoRows) {
 			return errCritical
 		} else if err != nil {
@@ -224,7 +224,7 @@ func (t *templates) SaveWorkflow(ctx context.Context, req *rezifyv1.SaveWorkflow
 		}
 		return auditAs(ctx, q, env, "workflow.saved", "workflow:"+req.GetKey(), map[string]any{
 			"category": w.GetCategory(), "lane": lane, "critical": w.GetCritical(), "template": w.GetTemplateKey(),
-			"cap_count": capCount, "cap_window_seconds": capWindow,
+			"cap_count": capCount, "cap_window_seconds": capWindow, "inbox": w.GetInbox(),
 		})
 	})
 	if errors.Is(err, errCritical) {
@@ -264,7 +264,7 @@ func workflowOut(w db.Workflow) *rezifyv1.Workflow {
 	if w.Lane == "transactional" {
 		lane = rezifyv1.Lane_LANE_TRANSACTIONAL
 	}
-	out := &rezifyv1.Workflow{Key: w.Key, Category: w.Category, Lane: lane, Critical: w.Critical, TemplateKey: w.TemplateKey}
+	out := &rezifyv1.Workflow{Key: w.Key, Category: w.Category, Lane: lane, Critical: w.Critical, TemplateKey: w.TemplateKey, Inbox: w.Inbox}
 	if w.CapCount != nil && w.CapWindowSeconds != nil {
 		out.FrequencyCap = &rezifyv1.FrequencyCap{Count: *w.CapCount, WindowSeconds: *w.CapWindowSeconds}
 	}

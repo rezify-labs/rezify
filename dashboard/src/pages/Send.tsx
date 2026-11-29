@@ -35,6 +35,7 @@ export default function Send() {
   const [content, setContent] = useState({ title: "", body: "", imageUrl: "" });
   const [workflow, setWorkflow] = useState("");
   const [payload, setPayload] = useState("{}");
+  const [inbox, setInbox] = useState(false);
   const [lane, setLane] = useState("LANE_BULK");
   const [reach, setReach] = useState<{ subscribers?: string; devices?: string; more?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,7 +72,7 @@ export default function Send() {
       body = { audience: a, workflow, payload: p };
     } else {
       const c = Object.fromEntries(Object.entries(content).filter(([, v]) => v));
-      body = { audience: a, content: c, lane: who === "all" ? "LANE_BULK" : lane };
+      body = { audience: a, content: c, lane: who === "all" ? "LANE_BULK" : lane, inbox };
     }
     setBusy(true);
     try {
@@ -128,6 +129,9 @@ export default function Send() {
                     </select>
                   </label>
                 </div>
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input type="checkbox" checked={inbox} onChange={(e) => setInbox(e.target.checked)} /> {t("send.inbox")}
+                </label>
               </div>
             ) : (
               <div className="space-y-3">

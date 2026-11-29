@@ -195,6 +195,10 @@ function WorkflowForm({ env, initial, done }: { env: string; initial?: Workflow;
         <input type="checkbox" className="mt-1" checked={!!w.critical} onChange={(e) => setW({ ...w, critical: e.target.checked, lane: e.target.checked ? "LANE_TRANSACTIONAL" : (initial?.lane ?? "LANE_BULK") })} />
         {t("wf.critical")}
       </label>
+      <label className="flex items-start gap-2 text-sm font-medium">
+        <input type="checkbox" className="mt-1" checked={!!w.inbox} onChange={(e) => setW({ ...w, inbox: e.target.checked })} />
+        {t("wf.inbox")}
+      </label>
       {!w.critical && (
         <div className="rounded-xl border border-white/60 bg-white/40 p-3">
           <label className="flex items-center gap-2 text-sm font-semibold">

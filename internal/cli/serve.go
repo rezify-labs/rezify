@@ -139,6 +139,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			ClientAuthFailures: cfg.RateLimits.ClientAuthFailures,
 			ClientPerEnv:       cfg.RateLimits.ClientPerEnv,
 			PerDevice:          cfg.RateLimits.PerDevice,
+			InboxPerSubscriber: cfg.RateLimits.Inbox,
 			DeviceLimiter:      deviceLimiter(limiter),
 			PushServers:        pushServers.Hosts,
 

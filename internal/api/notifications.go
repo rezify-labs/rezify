@@ -249,6 +249,7 @@ func (n *notifications) SendNotification(ctx context.Context, req *rezifyv1.Send
 	} else if body, err = content(req.GetContent()); err != nil {
 		return nil, err
 	}
+	body.Inbox = req.GetInbox() || wf.Inbox
 	audJSON, _ := json.Marshal(aud)
 	contentJSON, _ := json.Marshal(body)
 

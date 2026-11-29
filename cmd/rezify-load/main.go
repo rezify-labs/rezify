@@ -59,6 +59,7 @@ type options struct {
 	template string
 	optedOut float64
 	capped   bool
+	inbox    bool
 	quiet    float64
 	webhooks bool
 }
@@ -80,6 +81,7 @@ func main() {
 	flag.BoolVar(&o.webhooks, "webhooks", false, "register an endpoint for every event; a receiver here verifies each signature and must see every phone in delivery.sent")
 	flag.Float64Var(&o.quiet, "quiet", 0, "share of subscribers (0..1) in quiet hours that end about 3 minutes after the send: they must be held, then sent once")
 	flag.BoolVar(&o.capped, "capped", false, "with -template: the workflow has a frequency cap of 1 a day; a second broadcast must skip every phone")
+	flag.BoolVar(&o.inbox, "inbox", false, "send to the in-app inbox too: every subscriber must have exactly one item")
 	flag.StringVar(&o.template, "template", "", "broadcast through a workflow: payload (rendered once per locale) or subscriber (per subscriber); empty sends inline content")
 	flag.Parse()
 	if o.out == "" {

@@ -107,7 +107,7 @@ export type Content = { title?: string; body?: string; imageUrl?: string; data?:
 export type TemplateSummary = { key: string; version: number; title?: string; usesSubscriber?: boolean; updatedAt?: string };
 export type TemplateVersion = { version: number; createdBy: string; createdAt: string };
 export type Template = { key: string; version: number; content?: Content; usesSubscriber?: boolean; createdAt?: string };
-export type Workflow = { key: string; category: string; lane?: string; critical?: boolean; templateKey: string; frequencyCap?: { count: number; windowSeconds: number } };
+export type Workflow = { key: string; category: string; lane?: string; critical?: boolean; templateKey: string; inbox?: boolean; frequencyCap?: { count: number; windowSeconds: number } };
 export type Preview = { title?: string; body?: string; imageUrl?: string; data?: Record<string, string>; usesSubscriber?: boolean };
 export type Page<T> = { items: T[]; next?: string };
 
@@ -151,7 +151,7 @@ export type Device = { id: string; platform: string; provider: string; active: b
 export type NotificationSummary = { id: string; status: string; lane: string; createdAt: string; title?: string; audienceAll?: boolean; audienceCount?: number; deliveries?: Deliveries };
 export type Deliveries = { sent?: string; invalid?: string; failed?: string; skipped?: string; held?: string; opened?: string };
 export type NotificationDetail = { id: string; status: string; lane: string; createdAt: string; deliveries?: Deliveries };
-export type Pending = { notification: NotificationDetail; requestedBy: string; content?: Content; audience?: { all?: boolean; subscribers?: string[] } };
+export type Pending = { notification: NotificationDetail; requestedBy: string; content?: Content & { inbox?: boolean }; audience?: { all?: boolean; subscribers?: string[] } };
 export type Audience = { all: true } | { subscribers: { externalIds: string[] } };
 
 export const listSubscribers = (env: string, prefix: string, pageToken?: string) =>
@@ -167,7 +167,7 @@ export const listNotifications = (env: string, pageToken?: string) =>
 export const getNotification = (env: string, id: string) => api<NotificationDetail>("GET", `${envBase(env)}/notifications/${encodeURIComponent(id)}`);
 export const estimateAudience = (env: string, audience: Audience) =>
   api<{ subscribers?: string; devices?: string; more?: boolean }>("POST", `${envBase(env)}/notifications:estimate`, { audience });
-export const sendNotification = (env: string, body: { audience: Audience; content?: Content; workflow?: string; payload?: unknown; lane?: string }) =>
+export const sendNotification = (env: string, body: { audience: Audience; content?: Content; workflow?: string; payload?: unknown; lane?: string; inbox?: boolean }) =>
   api<{ notification: NotificationDetail }>("POST", `${envBase(env)}/notifications`, body).then((r) => r.notification);
 export const listApprovals = (env: string) => api<{ approvals?: Pending[] }>("GET", `${envBase(env)}/approvals`).then((r) => r.approvals ?? []);
 export const decideApproval = (env: string, id: string, approve: boolean) =>

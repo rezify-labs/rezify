@@ -112,6 +112,7 @@ Client calls have their own limits, separate from the server API's. Phones share
 | `REZIFY_RATE_LIMIT_CLIENT_AUTH_FAILURES` | `10,100` | Unknown app keys and wrong hashes from one address. Once used up, the address is refused before any lookup |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_ENV` | `1000,10000` | One app's client calls from every address together. This bounds what the public key can write |
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Calls for one push token (a burst of 10, then one every 5 s) |
+| `REZIFY_RATE_LIMIT_INBOX` | `1,30` | One subscriber's in-app inbox calls |
 
 - **Raising the per-environment limit:** do this for a large app whose launches register more than 1000 devices a second.
 - **Devices per subscriber:** a subscriber keeps at most **20** active devices through the client API. Registering another deactivates the one seen least recently, so made-up tokens cannot multiply every notification to a user into provider sends.

@@ -326,7 +326,10 @@ type Workflow struct {
 	TemplateKey string `protobuf:"bytes,5,opt,name=template_key,json=templateKey,proto3" json:"template_key,omitempty"`
 	// Optional. Limits how often one subscriber receives this category from capped
 	// workflows. Not allowed on a critical workflow.
-	FrequencyCap  *FrequencyCap `protobuf:"bytes,6,opt,name=frequency_cap,json=frequencyCap,proto3" json:"frequency_cap,omitempty"`
+	FrequencyCap *FrequencyCap `protobuf:"bytes,6,opt,name=frequency_cap,json=frequencyCap,proto3" json:"frequency_cap,omitempty"`
+	// Its sends also go to the in-app inbox. Opt-outs apply there too (not to a critical
+	// workflow); quiet hours and frequency caps do not.
+	Inbox         bool `protobuf:"varint,7,opt,name=inbox,proto3" json:"inbox,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -401,6 +404,13 @@ func (x *Workflow) GetFrequencyCap() *FrequencyCap {
 		return x.FrequencyCap
 	}
 	return nil
+}
+
+func (x *Workflow) GetInbox() bool {
+	if x != nil {
+		return x.Inbox
+	}
+	return false
 }
 
 // At most count sends in any window_seconds, per subscriber and category. Every capped
@@ -1320,14 +1330,15 @@ const file_rezify_v1_templates_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"F\n" +
 	"\x13GetTemplateResponse\x12/\n" +
-	"\btemplate\x18\x01 \x01(\v2\x13.rezify.v1.TemplateR\btemplate\"\xda\x01\n" +
+	"\btemplate\x18\x01 \x01(\v2\x13.rezify.v1.TemplateR\btemplate\"\xf0\x01\n" +
 	"\bWorkflow\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1a\n" +
 	"\bcategory\x18\x02 \x01(\tR\bcategory\x12#\n" +
 	"\x04lane\x18\x03 \x01(\x0e2\x0f.rezify.v1.LaneR\x04lane\x12\x1a\n" +
 	"\bcritical\x18\x04 \x01(\bR\bcritical\x12!\n" +
 	"\ftemplate_key\x18\x05 \x01(\tR\vtemplateKey\x12<\n" +
-	"\rfrequency_cap\x18\x06 \x01(\v2\x17.rezify.v1.FrequencyCapR\ffrequencyCap\"K\n" +
+	"\rfrequency_cap\x18\x06 \x01(\v2\x17.rezify.v1.FrequencyCapR\ffrequencyCap\x12\x14\n" +
+	"\x05inbox\x18\a \x01(\bR\x05inbox\"K\n" +
 	"\fFrequencyCap\x12\x14\n" +
 	"\x05count\x18\x01 \x01(\x05R\x05count\x12%\n" +
 	"\x0ewindow_seconds\x18\x02 \x01(\x05R\rwindowSeconds\"\x7f\n" +

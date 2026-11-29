@@ -427,7 +427,10 @@ type SendNotificationRequest struct {
 	// (lane must then be unset or the same) and the template, rendered with payload.
 	Workflow string `protobuf:"bytes,6,opt,name=workflow,proto3" json:"workflow,omitempty"`
 	// The values the workflow's template reads, a JSON object of at most 16 KB.
-	Payload       *structpb.Struct `protobuf:"bytes,7,opt,name=payload,proto3" json:"payload,omitempty"`
+	Payload *structpb.Struct `protobuf:"bytes,7,opt,name=payload,proto3" json:"payload,omitempty"`
+	// Also put it in each recipient's in-app inbox, whether or not they have a device.
+	// A workflow with inbox set does this by itself.
+	Inbox         bool `protobuf:"varint,8,opt,name=inbox,proto3" json:"inbox,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -509,6 +512,13 @@ func (x *SendNotificationRequest) GetPayload() *structpb.Struct {
 		return x.Payload
 	}
 	return nil
+}
+
+func (x *SendNotificationRequest) GetInbox() bool {
+	if x != nil {
+		return x.Inbox
+	}
+	return false
 }
 
 type SendNotificationResponse struct {
@@ -1533,7 +1543,7 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\x10LocalizedContent\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\tR\x04body\x12\x1b\n" +
-	"\timage_url\x18\x03 \x01(\tR\bimageUrl\"\xbc\x02\n" +
+	"\timage_url\x18\x03 \x01(\tR\bimageUrl\"\xd2\x02\n" +
 	"\x17SendNotificationRequest\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12/\n" +
 	"\baudience\x18\x02 \x01(\v2\x13.rezify.v1.AudienceR\baudience\x12,\n" +
@@ -1541,7 +1551,8 @@ const file_rezify_v1_notifications_proto_rawDesc = "" +
 	"\x04lane\x18\x04 \x01(\x0e2\x0f.rezify.v1.LaneR\x04lane\x12'\n" +
 	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\x12\x1a\n" +
 	"\bworkflow\x18\x06 \x01(\tR\bworkflow\x121\n" +
-	"\apayload\x18\a \x01(\v2\x17.google.protobuf.StructR\apayload\"u\n" +
+	"\apayload\x18\a \x01(\v2\x17.google.protobuf.StructR\apayload\x12\x14\n" +
+	"\x05inbox\x18\b \x01(\bR\x05inbox\"u\n" +
 	"\x18SendNotificationResponse\x12;\n" +
 	"\fnotification\x18\x01 \x01(\v2\x17.rezify.v1.NotificationR\fnotification\x12\x1c\n" +
 	"\tduplicate\x18\x02 \x01(\bR\tduplicate\"h\n" +

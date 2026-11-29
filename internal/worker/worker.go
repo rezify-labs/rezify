@@ -11,7 +11,7 @@
 // best identity that has a provider worker, with up to three others as fallback (step 5).
 //
 // Preferences (step 1), quiet hours (step 2) and frequency caps (step 3) are applied
-// here. A bulk send to subscribers in their quiet hours is written to held_sends; the
+// here, and in-app inbox items are written before any push is queued. A bulk send to subscribers in their quiet hours is written to held_sends; the
 // scheduler queues it again as a held batch once they end.
 package worker
 
@@ -25,6 +25,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/rezify-labs/rezify/internal/freqcap"
 	"github.com/rezify-labs/rezify/internal/pipeline"
@@ -175,6 +176,30 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 		}
 		fc = &capCheck{caps: o.Caps, providers: o.Providers, cap: cp, key: freqcap.Key{Env: b.EnvID, Category: content.Category, Notification: b.NotificationID}, seen: map[uuid.UUID]bool{}}
 	}
+	// Preferences (spec 5.4 step 1): one query for the batch. Their devices are still
+	// read, so each phone is recorded as skipped and the counts add up.
+	optedOut := map[uuid.UUID]bool{}
+	if content.Category != "" && !content.Critical {
+		var out []uuid.UUID
+		if err := o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
+			var err error
+			out, err = q.ListOptedOut(ctx, db.ListOptedOutParams{EnvID: b.EnvID, Category: content.Category, SubscriberIds: idsOf(subs)})
+			return err
+		}); err != nil {
+			return err
+		}
+		for _, id := range out {
+			optedOut[id] = true
+		}
+	}
+	// The in-app inbox first, so a tap on the push never opens an inbox without the item.
+	// It is silent: quiet hours and frequency caps do not apply. A held batch's items were
+	// written with the original batch.
+	if content.Inbox && b.Held == uuid.Nil {
+		if err := o.toInbox(ctx, b, subs, optedOut); err != nil {
+			return err
+		}
+	}
 	// Quiet hours (step 2): bulk sends only, and not again for a held batch.
 	if b.Held == uuid.Nil && n.Lane == string(queue.LaneBulk) && !content.Critical {
 		if subs, err = o.hold(ctx, b, subs); err != nil || len(subs) == 0 {
@@ -186,22 +211,6 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 	for i, s := range subs {
 		ids[i] = s.id
 		keys[s.id] = content.MessageKey(s.locale)
-	}
-	// Preferences (spec 5.4 step 1): one query for the batch. Their devices are still
-	// read, so each phone is recorded as skipped and the counts add up.
-	optedOut := map[uuid.UUID]bool{}
-	if content.Category != "" && !content.Critical {
-		var out []uuid.UUID
-		if err := o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
-			var err error
-			out, err = q.ListOptedOut(ctx, db.ListOptedOutParams{EnvID: b.EnvID, Category: content.Category, SubscriberIds: ids})
-			return err
-		}); err != nil {
-			return err
-		}
-		for _, id := range out {
-			optedOut[id] = true
-		}
 	}
 	// Devices are read a page at a time without their tokens, and each provider's chunk
 	// is queued as soon as it is full, so memory stays bounded however many devices a
@@ -259,6 +268,51 @@ func expand(ctx context.Context, o Options, b pipeline.BatchJob) error {
 	}
 	log.Debug("worker: batch expanded", "subscribers", len(subs), "devices", devices, "jobs", out.jobs)
 	return o.doneHeld(ctx, b)
+}
+
+func idsOf(subs []subscriber) []uuid.UUID {
+	ids := make([]uuid.UUID, len(subs))
+	for i, s := range subs {
+		ids[i] = s.id
+	}
+	return ids
+}
+
+// toInbox writes the batch's inbox items in one statement.
+func (o Options) toInbox(ctx context.Context, b pipeline.BatchJob, subs []subscriber, optedOut map[uuid.UUID]bool) error {
+	ids := slices.DeleteFunc(idsOf(subs), func(id uuid.UUID) bool { return optedOut[id] })
+	if len(ids) == 0 {
+		return nil
+	}
+	insert := func() error {
+		return o.Store.InEnv(ctx, b.EnvID, func(q *db.Queries) error {
+			return q.InsertInboxItems(ctx, db.InsertInboxItemsParams{EnvID: b.EnvID, NotificationID: b.NotificationID, CreatedAt: b.CreatedAt, SubscriberIds: ids})
+		})
+	}
+	err := insert()
+	if !noInboxPartition(err) {
+		return err
+	}
+	// The scheduler has not run for months. The push matters more than the item: it goes
+	// on even when the month cannot be made.
+	if err := o.Store.Admin(ctx, func(q *db.Queries) error {
+		_, err := q.EnsureInboxPartitions(ctx, store.PartitionMonthsAhead)
+		return err
+	}); err != nil {
+		o.Log.Error("worker: inbox partitions could not be made", "err", err)
+	}
+	if err = insert(); noInboxPartition(err) {
+		o.Log.Error("worker: no inbox partition; items are not written", "notification", b.NotificationID, "created_at", b.CreatedAt)
+		return nil
+	}
+	return err
+}
+
+// noInboxPartition reports an insert outside every partition: a check violation that
+// names no constraint.
+func noInboxPartition(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23514" && pg.TableName == "inbox_items" && pg.ConstraintName == ""
 }
 
 // doneHeld deletes a held batch's row once its subscribers are queued. If this fails

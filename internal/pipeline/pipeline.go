@@ -328,6 +328,8 @@ type Content struct {
 	Category        string `json:"category,omitempty"`
 	Critical        bool   `json:"critical,omitempty"`
 	TemplateVersion int    `json:"template_version,omitempty"`
+	// Inbox: each recipient also gets an in-app inbox item.
+	Inbox bool `json:"inbox,omitempty"`
 	// Cap is the workflow's frequency cap when the notification was accepted.
 	Cap *FrequencyCap `json:"cap,omitempty"`
 	// Templated: the text fields are template source that reads the subscriber, so the

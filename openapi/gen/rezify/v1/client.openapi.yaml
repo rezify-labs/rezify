@@ -30,6 +30,13 @@ components:
           description: A URL/resource name that uniquely identifies the type of the serialized message.
       additionalProperties: true
       description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
     google.rpc.Status:
       type: object
       properties:
@@ -83,6 +90,66 @@ components:
           title: quiet_hours
           $ref: '#/components/schemas/rezify.v1.QuietHours'
       title: ClientServiceGetPreferencesResponse
+      additionalProperties: false
+    rezify.v1.ClientServiceListInboxRequest:
+      type: object
+      properties:
+        view:
+          title: view
+          $ref: '#/components/schemas/rezify.v1.InboxView'
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: 1 to 50; 0 means 20.
+        pageToken:
+          type: string
+          title: page_token
+      title: ClientServiceListInboxRequest
+      additionalProperties: false
+    rezify.v1.ClientServiceListInboxResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/rezify.v1.InboxItem'
+          title: items
+          description: |-
+            May hold fewer items than page_size, or none, while there are more pages: an item
+             whose template no longer renders is left out, and marked read.
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Empty on the last page.
+        unread:
+          type: integer
+          title: unread
+          format: int32
+          description: Unread items, not archived, counted up to 100; 100 means "99+".
+      title: ClientServiceListInboxResponse
+      additionalProperties: false
+    rezify.v1.ClientServiceMarkAllInboxReadRequest:
+      type: object
+      properties:
+        before:
+          title: before
+          description: |-
+            The created_at of the newest item the user has seen, so a newer notification stays
+             unread. Required. created_at is when the notification was accepted: one accepted
+             earlier that is still being delivered counts as older.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: ClientServiceMarkAllInboxReadRequest
+      additionalProperties: false
+    rezify.v1.ClientServiceMarkAllInboxReadResponse:
+      type: object
+      properties:
+        unread:
+          type: integer
+          title: unread
+          format: int32
+          description: Unread items after the change. A very large inbox may need another call.
+      title: ClientServiceMarkAllInboxReadResponse
       additionalProperties: false
     rezify.v1.ClientServiceRegisterDeviceRequest:
       type: object
@@ -155,6 +222,83 @@ components:
       type: object
       title: ClientServiceSetPreferencesResponse
       additionalProperties: false
+    rezify.v1.ClientServiceUpdateInboxRequest:
+      type: object
+      properties:
+        notificationIds:
+          type: array
+          items:
+            type: string
+          title: notification_ids
+          description: 1 to 50.
+        action:
+          title: action
+          $ref: '#/components/schemas/rezify.v1.InboxAction'
+      title: ClientServiceUpdateInboxRequest
+      additionalProperties: false
+    rezify.v1.ClientServiceUpdateInboxResponse:
+      type: object
+      properties:
+        unread:
+          type: integer
+          title: unread
+          format: int32
+          description: Unread items after the change, counted as in ListInbox.
+      title: ClientServiceUpdateInboxResponse
+      additionalProperties: false
+    rezify.v1.InboxAction:
+      type: string
+      title: InboxAction
+      enum:
+        - INBOX_ACTION_UNSPECIFIED
+        - INBOX_ACTION_READ
+        - INBOX_ACTION_UNREAD
+        - INBOX_ACTION_ARCHIVE
+        - INBOX_ACTION_UNARCHIVE
+    rezify.v1.InboxItem:
+      type: object
+      properties:
+        notificationId:
+          type: string
+          title: notification_id
+        title:
+          type: string
+          title: title
+        body:
+          type: string
+          title: body
+        imageUrl:
+          type: string
+          title: image_url
+        data:
+          type: object
+          title: data
+          additionalProperties:
+            type: string
+            title: value
+          description: The notification's data, as the push carried it.
+        category:
+          type: string
+          title: category
+          description: The workflow's category; empty for a notification sent without one.
+        createdAt:
+          title: created_at
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        read:
+          type: boolean
+          title: read
+        archived:
+          type: boolean
+          title: archived
+      title: InboxItem
+      additionalProperties: false
+    rezify.v1.InboxView:
+      type: string
+      title: InboxView
+      enum:
+        - INBOX_VIEW_UNSPECIFIED
+        - INBOX_VIEW_UNREAD
+        - INBOX_VIEW_ARCHIVED
     rezify.v1.Platform:
       type: string
       title: Platform
@@ -276,6 +420,100 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/rezify.v1.ClientServiceDeactivateDeviceResponse'
+  /v1/client/inbox:
+    get:
+      tags:
+        - rezify.v1.ClientService
+      summary: ListInbox
+      description: |-
+        ListInbox returns a page of the verified subscriber's in-app inbox, newest first, and
+         its unread count. An anonymous caller is refused.
+      operationId: rezify.v1.ClientService.ListInbox
+      parameters:
+        - name: view
+          in: query
+          schema:
+            title: view
+            $ref: '#/components/schemas/rezify.v1.InboxView'
+        - name: pageSize
+          in: query
+          description: 1 to 50; 0 means 20.
+          schema:
+            type: integer
+            title: page_size
+            format: int32
+        - name: pageToken
+          in: query
+          schema:
+            type: string
+            title: page_token
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ClientServiceListInboxResponse'
+  /v1/client/inbox:readAll:
+    post:
+      tags:
+        - rezify.v1.ClientService
+      summary: MarkAllInboxRead
+      description: MarkAllInboxRead marks every item read that is not newer than before.
+      operationId: rezify.v1.ClientService.MarkAllInboxRead
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.ClientServiceMarkAllInboxReadRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ClientServiceMarkAllInboxReadResponse'
+  /v1/client/inbox:update:
+    post:
+      tags:
+        - rezify.v1.ClientService
+      summary: UpdateInbox
+      description: |-
+        UpdateInbox changes up to 50 of the verified subscriber's items. Ids that are not in
+         their inbox are ignored.
+      operationId: rezify.v1.ClientService.UpdateInbox
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/rezify.v1.ClientServiceUpdateInboxRequest'
+        required: true
+      responses:
+        default:
+          description: An unexpected error response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/google.rpc.Status'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/rezify.v1.ClientServiceUpdateInboxResponse'
   /v1/client/opens:
     post:
       tags:

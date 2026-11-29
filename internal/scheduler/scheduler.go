@@ -208,7 +208,7 @@ func sweepOnce(ctx context.Context, o Options) (int, bool, error) {
 	return n, len(rows) == sweepBatch, nil
 }
 
-// Maintain keeps notification and delivery partitions ahead of time, drops those past
+// Maintain keeps notification, inbox and delivery partitions ahead of time, drops those past
 // retention, deletes dashboard sessions expired a day ago, and prunes idempotency keys
 // older than the TTL.
 func Maintain(ctx context.Context, o Options) error {
@@ -219,6 +219,14 @@ func Maintain(ctx context.Context, o Options) error {
 	errs := []error{
 		step(func(q *db.Queries) error {
 			_, err := q.EnsureNotificationPartitions(ctx, store.PartitionMonthsAhead)
+			return err
+		}),
+		step(func(q *db.Queries) error {
+			_, err := q.EnsureInboxPartitions(ctx, store.PartitionMonthsAhead)
+			return err
+		}),
+		step(func(q *db.Queries) error {
+			_, err := q.DropOldInboxPartitions(ctx, int32(o.NotificationMonths)) //nolint:gosec // months
 			return err
 		}),
 		step(func(q *db.Queries) error {

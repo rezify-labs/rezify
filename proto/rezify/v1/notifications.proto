@@ -118,6 +118,9 @@ message SendNotificationRequest {
   string workflow = 6;
   // The values the workflow's template reads, a JSON object of at most 16 KB.
   google.protobuf.Struct payload = 7;
+  // Also put it in each recipient's in-app inbox, whether or not they have a device.
+  // A workflow with inbox set does this by itself.
+  bool inbox = 8;
 }
 
 message SendNotificationResponse {

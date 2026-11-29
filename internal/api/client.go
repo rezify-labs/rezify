@@ -49,6 +49,9 @@ var clientProcedures = map[string]bool{
 	rezifyv1connect.ClientServiceSetPreferencesProcedure:   true,
 	rezifyv1connect.ClientServiceGetPreferencesProcedure:   true,
 	rezifyv1connect.ClientServiceReportOpenedProcedure:     true,
+	rezifyv1connect.ClientServiceListInboxProcedure:        true,
+	rezifyv1connect.ClientServiceUpdateInboxProcedure:      true,
+	rezifyv1connect.ClientServiceMarkAllInboxReadProcedure: true,
 }
 
 // IsClientProcedure reports whether a procedure belongs to the client SDK API.
