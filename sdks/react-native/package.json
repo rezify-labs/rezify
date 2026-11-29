@@ -1,0 +1,30 @@
+{
+  "name": "@rezify-labs/react-native",
+  "version": "0.1.0",
+  "description": "Push notifications with a self-hosted Rezify server, over the native Android and iOS SDKs.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "react-native": "./src/index.ts",
+  "files": ["src", "lib", "android/src", "android/build.gradle", "ios", "*.podspec", "react-native.config.cjs", "LICENSE", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": { "react-native": ">=0.80" },
+  "devDependencies": {
+    "react-native": "0.88.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  },
+  "codegenConfig": {
+    "name": "RezifySpec",
+    "type": "modules",
+    "jsSrcsDir": "src",
+    "android": { "javaPackageName": "io.github.rezifylabs.reactnative" },
+    "ios": { "modulesProvider": { "Rezify": "RezifyModule" } }
+  }
+}

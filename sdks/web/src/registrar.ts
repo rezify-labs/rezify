@@ -23,6 +23,7 @@ const K = {
   pending: "pending_logouts",
   synced: "synced",
   unsubscribed: "unsubscribed",
+  retired: "retired_token",
 } as const;
 
 const HEX64 = /^[0-9a-fA-F]{64}$/;
@@ -61,7 +62,14 @@ export class Registrar {
     return externalId && hash ? { externalId, hash } : null;
   }
 
+  /** The browser's subscription must be replaced: the server keeps it with a past user. */
+  mustRenew(): boolean {
+    return this.kv.get(K.retired) !== null;
+  }
+
   setToken(token: string): void {
+    if (token === this.kv.get(K.retired)) return; // read before the refused logout
+    this.kv.remove(K.retired);
     this.kv.set(K.token, token);
     this.kv.remove(K.unsubscribed);
   }
@@ -80,6 +88,10 @@ export class Registrar {
   login(externalId: string, hash: string): void {
     if (!externalId.trim() || externalId.length > 255) throw new TypeError("externalId must be 1 to 255 characters");
     if (!HEX64.test(hash)) throw new TypeError("hash must be the 64-character hex HMAC-SHA256 your backend computed");
+    // A switch without a logout frees the previous user's device too: the new registration
+    // may be refused, and their pushes would keep arriving.
+    const before = this.identity();
+    if (before && before.externalId !== externalId) this.logout();
     this.kv.set(K.externalId, externalId);
     this.kv.set(K.hash, hash.toLowerCase());
   }
@@ -130,7 +142,9 @@ export class Registrar {
       this.kv.remove(K.synced);
       if (refused && token) {
         // The server keeps this subscription with a user we can no longer prove we
-        // are; only a new subscription separates the browser from them.
+        // are; only a new subscription separates the browser from them. Kept, since the
+        // page may be gone before it is made.
+        this.kv.set(K.retired, token);
         this.kv.remove(K.token);
         return "renew";
       }

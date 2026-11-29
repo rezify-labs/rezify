@@ -19,7 +19,7 @@ import com.google.firebase.messaging.RemoteMessage
  * FirebaseMessagingService call [Rezify.onNewToken] and [Notifications.show] instead.
  */
 open class RezifyMessagingService : FirebaseMessagingService() {
-    override fun onNewToken(token: String) = Rezify.onNewToken(token)
+    override fun onNewToken(token: String) = Rezify.onNewToken(this, token)
 
     override fun onMessageReceived(message: RemoteMessage) {
         val n = message.notification ?: return
