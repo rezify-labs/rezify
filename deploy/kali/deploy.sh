@@ -40,13 +40,14 @@ cd ~/"$DIR"
 umask 077
 docker build -q --build-arg TARGETPLATFORM=linux/amd64 -t rezify:local image >/dev/null
 if [ ! -f .env ]; then
+  key=$(docker run --rm rezify:local keys generate | tail -n1) # first: a failure leaves no half-written .env
   pw() { head -c 24 /dev/urandom | base64 | tr -d '/+=' ; }
   {
     echo "POSTGRES_PASSWORD=$(pw)"
     echo "REZIFY_OWNER_PASSWORD=$(pw)"
     echo "REZIFY_RUNTIME_PASSWORD=$(pw)"
     echo "REDIS_PASSWORD=$(pw)"
-    echo "REZIFY_MASTER_KEYS=1:$(docker run --rm rezify:local keys generate | tail -n1)"
+    echo "REZIFY_MASTER_KEYS=1:$key"
   } > .env
 fi
 docker compose up -d --remove-orphans --wait db redis

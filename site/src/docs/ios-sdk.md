@@ -1,25 +1,19 @@
 # iOS SDK
 
-The iOS SDK will do on iPhone and iPad what the [Android SDK](/docs/android-sdk) does today: register the APNs token, tie it to the signed-in user, report opens, and read and set the user's preferences. The server already sends through APNs, so you can [register iOS devices from your backend](/docs/api-reference#register-a-device) now.
+The iOS SDK does on iPhone and iPad what the [Android SDK](/docs/android-sdk) does: registers the APNs token, ties it to the signed-in user, reports opens, and reads and sets the user's preferences. The code is written and tested off-device; it is being checked on real iPhones before it is published. Until then you can [register iOS devices from your backend](/docs/api-reference#register-a-device).
 
-## Planned shape
+## How it looks
 
 A Swift Package with no dependencies beyond Apple's frameworks, for iOS 15 and later:
 
 ```swift
 import Rezify
 
-@main
-struct ShopApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    var body: some Scene { WindowGroup { ContentView() } }
-}
-
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // The environment's public key and your Rezify server, as on Android.
-        Rezify.start(appKey: "pk_live_...", baseURL: URL(string: "https://push.example.com")!)
+        // The environment's public key and your Rezify server. Throws only for wrong settings.
+        try! Rezify.start(appKey: "pk_live_...", baseURL: URL(string: "https://push.example.com")!)
         return true
     }
 
@@ -30,20 +24,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 // Ask for permission from a screen that explains why.
-try await Rezify.requestPermission()          // alert, sound, badge
+let granted = try await Rezify.requestPermission()
 
-// After sign-in and on sign-out, with the hash from your backend.
-try await Rezify.login(userId, hash: hashFromBackend)
-try await Rezify.logout()
+// After sign-in, with the hash from your backend, and on sign-out.
+try Rezify.login(userId, hash: hashFromBackend)
+try Rezify.logout()
 
 // Preferences and quiet hours for the signed-in user.
-try await Rezify.setPreferences([.init(category: "marketing", enabled: false)],
-                                quietHours: .init(start: 22 * 60, end: 7 * 60, timeZone: "Asia/Dhaka"))
+try await Rezify.setPreferences([Preference(category: "marketing", enabled: false)],
+                                quietHours: QuietHours(startMinute: 22 * 60, endMinute: 7 * 60, timezone: "Asia/Dhaka"))
 ```
 
-- **Opens** are reported from `UNUserNotificationCenter` when the user taps a notification, using the `rezify_nid` key Rezify already puts in every APNs payload.
-- **Foreground** notifications are shown as banners by default.
-- **Storage** stays on the device and out of iCloud backups, as on Android.
+SwiftUI apps add the delegate with `@UIApplicationDelegateAdaptor`.
+
+- **Login and logout** are saved at once and sent in the background with retries; what is left goes out at the next start or foreground.
+- **Opens** are reported when the user taps a notification, without extra code.
+- **Foreground** notifications show as banners.
+- **Images** need a Notification Service Extension: subclass `RezifyNotificationService`.
+- **Storage** stays on the device, encrypted and out of backups.
 
 ## Until it ships
 
