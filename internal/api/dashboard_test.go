@@ -623,27 +623,24 @@ func TestDashboardAbortedLoginIsAudited(t *testing.T) {
 	defer func() { _ = owner.Close(context.Background()) }()
 	var since time.Time
 	_ = owner.QueryRow(context.Background(), `SELECT now()`).Scan(&since)
-	client := &http.Client{Timeout: 3 * time.Millisecond} // shorter than one Argon2id hash
-	for range 5 {
+	// How long a request needs to reach the hash depends on the machine, so the client
+	// waits a little longer each time until one is cut off during it. A request that is
+	// answered was not aborted, and proves nothing.
+	for wait := 2 * time.Millisecond; ; wait += 2 * time.Millisecond {
+		client := &http.Client{Timeout: wait}
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, f.url+"/v1/dashboard/login",
 			strings.NewReader(`{"email":"`+email+`","password":"not the password"}`))
 		req.Header.Set("Content-Type", "application/json")
 		if resp, err := client.Do(req); err == nil {
 			_ = resp.Body.Close()
+			t.Fatalf("no aborted failed sign-in was audited; one was answered within %s", wait)
 		}
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var n int
-		_ = owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'member.login_failed' AND at >= $1`, since).Scan(&n)
-		// A request cut off before it reached the handler leaves nothing to audit, so
-		// not every one counts; before the fix none of them were recorded.
-		if n >= 1 {
-			return
+		for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			var n int
+			_ = owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'member.login_failed' AND at >= $1`, since).Scan(&n)
+			if n >= 1 {
+				return
+			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("no aborted failed sign-in was audited")
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }
