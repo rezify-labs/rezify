@@ -8,15 +8,23 @@ HOST=${1:-arise-kali}
 DIR=rezify-deploy
 cd "$(dirname "$0")/../.."
 OUT=$(mktemp -d)
-trap 'rm -rf "$OUT"' EXIT
+# A failed build must not leave the /app/ dashboard where the next build embeds it.
+BASE_BUILT=
+cleanup() {
+  rm -rf "$OUT"
+  if [ -n "$BASE_BUILT" ]; then (cd dashboard && npm run build --silent); fi
+}
+trap cleanup EXIT
 
 echo "build: dashboard (base /app/) and binary"
+BASE_BUILT=1
 (cd dashboard && npm ci --ignore-scripts --silent && REZIFY_DASHBOARD_BASE=/app/ npm run build --silent)
 mkdir -p "$OUT/image/linux/amd64"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$OUT/image/linux/amd64/rezify" ./cmd/rezify
 cp Dockerfile "$OUT/image/"
 # Leave the embedded dashboard as a normal build would.
 (cd dashboard && npm run build --silent)
+BASE_BUILT=
 
 echo "build: site"
 if [ -n "${SKIP_SITE:-}" ]; then
@@ -27,7 +35,7 @@ elif [ -f site/package.json ]; then
 else
   mkdir -p "$OUT/site" && echo "Rezify" > "$OUT/site/index.html"
 fi
-cp deploy/kali/{compose.yaml,init-db.sh,nginx.conf,proxy.inc} "$OUT/"
+cp deploy/kali/{compose.yaml,init-db.sh,nginx.conf,proxy.inc,static.inc} "$OUT/"
 
 echo "copy to $HOST:~/$DIR"
 ssh "$HOST" "mkdir -p ~/$DIR && chmod 700 ~/$DIR"
@@ -61,7 +69,8 @@ if [ ! -f owner.txt ]; then
   printf '%s' "$password" | docker compose exec -T rezify rezify admin create-owner "$email" >/dev/null
   printf 'Dashboard sign-in\nemail: %s\npassword: %s\n' "$email" "$password" > owner.txt
 fi
-for i in $(seq 30); do curl -sf http://127.0.0.1:8095/healthz >/dev/null && break; sleep 1; done
-curl -sf http://127.0.0.1:8095/healthz >/dev/null && echo "up: http://127.0.0.1:8095 (site /, dashboard /app/, API /v1)"
+for i in $(seq 30); do curl -sf http://127.0.0.1:8095/readyz >/dev/null && break; sleep 1; done
+curl -sf http://127.0.0.1:8095/readyz >/dev/null || { echo "Rezify is not ready:"; docker compose logs --tail=50 rezify; exit 1; }
+echo "up: http://127.0.0.1:8095 (site /, dashboard /app/, API /v1)"
 echo "dashboard sign-in is in ~/$DIR/owner.txt on the host"
 REMOTE

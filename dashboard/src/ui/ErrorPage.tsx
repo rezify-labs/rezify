@@ -19,7 +19,7 @@ export function ErrorPage({ message, retry, full }: { message?: string; retry?: 
               Try again
             </button>
           )}
-          <a href="/" className="rounded-lg border border-pine/25 bg-white/60 px-4 py-2 text-pine hover:bg-white">
+          <a href={import.meta.env.BASE_URL} className="rounded-lg border border-pine/25 bg-white/60 px-4 py-2 text-pine hover:bg-white">
             Go to overview
           </a>
         </div>
