@@ -136,6 +136,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `SELECT rezify_ensure_notification_partitions($1)`, PartitionMonthsAhead); err != nil {
 		return fmt.Errorf("store: notification partitions: %w", err)
 	}
+	if _, err := s.pool.Exec(ctx, `SELECT rezify_ensure_inbox_partitions($1)`, PartitionMonthsAhead); err != nil {
+		return fmt.Errorf("store: inbox partitions: %w", err)
+	}
 	if _, err := s.pool.Exec(ctx, `SELECT rezify_ensure_delivery_partitions($1)`, PartitionDaysAhead); err != nil {
 		return fmt.Errorf("store: delivery partitions: %w", err)
 	}

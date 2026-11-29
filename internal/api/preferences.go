@@ -212,15 +212,15 @@ func (s *subscribers) GetPreferences(ctx context.Context, req *rezifyv1.GetPrefe
 	return &rezifyv1.GetPreferencesResponse{Preferences: out, QuietHours: quiet}, nil
 }
 
-// verifiedSubscriber refuses anonymous client calls: preferences belong to a known
-// subscriber. The message is the same whether or not the subscriber exists.
+// verifiedSubscriber refuses anonymous client calls: preferences and the inbox belong to
+// a known subscriber. The message is the same whether or not the subscriber exists.
 func verifiedSubscriber(ctx context.Context) (clientCaller, error) {
 	who, err := clientFrom(ctx)
 	if err != nil {
 		return who, err
 	}
 	if who.subscriber == "" {
-		return who, connect.NewError(connect.CodePermissionDenied, "preferences need a verified subscriber (X-Rezify-Subscriber-Id and -Hash)")
+		return who, connect.NewError(connect.CodePermissionDenied, "this call needs a verified subscriber (X-Rezify-Subscriber-Id and -Hash)")
 	}
 	return who, nil
 }

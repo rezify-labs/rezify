@@ -130,6 +130,15 @@ func (e *env) broadcast(ctx context.Context) error {
 			e.check(!last.Before(e.quietEnd), "the last delivery (%s) came after the quiet hours ended", last.UTC().Format("15:04:05")),
 		)
 	}
+	if e.o.inbox {
+		var items int64
+		if err := e.super.QueryRow(ctx, `SELECT count(*) FROM inbox_items WHERE env_id = $1 AND notification_id = $2`, e.envID, id).Scan(&items); err != nil {
+			return err
+		}
+		if err := e.check(items == int64(e.o.phones), "%d inbox items, one per subscriber", items); err != nil {
+			return err
+		}
+	}
 	var opted int64
 	if e.o.optedOut > 0 {
 		if err := e.super.QueryRow(ctx, `SELECT count(*) FROM preferences WHERE env_id = $1 AND NOT enabled`, e.envID).Scan(&opted); err != nil {
@@ -245,6 +254,9 @@ func (e *env) sendAll(ctx context.Context) (uuid.UUID, time.Time, error) {
 			}
 		}
 		send = `{"audience":{"all":true},"workflow":"load","payload":{"run":1}}`
+	}
+	if e.o.inbox {
+		send = strings.TrimSuffix(send, "}") + `,"inbox":true}`
 	}
 	sent := time.Now()
 	code, body, err := e.post(ctx, "/v1/environments/"+e.envID.String()+"/notifications", send)

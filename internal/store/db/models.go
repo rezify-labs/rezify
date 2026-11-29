@@ -124,6 +124,15 @@ type IdvSecret struct {
 	ExpiresAt  *time.Time
 }
 
+type InboxItem struct {
+	EnvID          uuid.UUID
+	SubscriberID   uuid.UUID
+	NotificationID uuid.UUID
+	CreatedAt      time.Time
+	ReadAt         *time.Time
+	ArchivedAt     *time.Time
+}
+
 type InstallSetting struct {
 	ID          bool
 	RequireTotp bool
@@ -350,4 +359,5 @@ type Workflow struct {
 	UpdatedAt        time.Time
 	CapCount         *int32
 	CapWindowSeconds *int32
+	Inbox            bool
 }

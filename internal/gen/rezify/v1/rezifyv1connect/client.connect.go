@@ -38,6 +38,13 @@ const (
 	// ClientServiceGetPreferencesProcedure is the procedure name of the ClientService's GetPreferences
 	// RPC.
 	ClientServiceGetPreferencesProcedure = "/rezify.v1.ClientService/GetPreferences"
+	// ClientServiceListInboxProcedure is the procedure name of the ClientService's ListInbox RPC.
+	ClientServiceListInboxProcedure = "/rezify.v1.ClientService/ListInbox"
+	// ClientServiceUpdateInboxProcedure is the procedure name of the ClientService's UpdateInbox RPC.
+	ClientServiceUpdateInboxProcedure = "/rezify.v1.ClientService/UpdateInbox"
+	// ClientServiceMarkAllInboxReadProcedure is the procedure name of the ClientService's
+	// MarkAllInboxRead RPC.
+	ClientServiceMarkAllInboxReadProcedure = "/rezify.v1.ClientService/MarkAllInboxRead"
 )
 
 var (
@@ -76,6 +83,27 @@ var (
 			Procedure:  ClientServiceGetPreferencesProcedure,
 		}
 	})
+	clientServiceListInboxSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_client_proto.Services().ByName("ClientService").Methods().ByName("ListInbox"),
+			Procedure:  ClientServiceListInboxProcedure,
+		}
+	})
+	clientServiceUpdateInboxSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_client_proto.Services().ByName("ClientService").Methods().ByName("UpdateInbox"),
+			Procedure:  ClientServiceUpdateInboxProcedure,
+		}
+	})
+	clientServiceMarkAllInboxReadSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_rezify_v1_client_proto.Services().ByName("ClientService").Methods().ByName("MarkAllInboxRead"),
+			Procedure:  ClientServiceMarkAllInboxReadProcedure,
+		}
+	})
 )
 
 // ClientServiceClient is a client for the rezify.v1.ClientService service.
@@ -95,6 +123,14 @@ type ClientServiceClient interface {
 	// device). It answers the same whether or not anything was recorded.
 	ReportOpened(context.Context, *v1.ClientServiceReportOpenedRequest) (*v1.ClientServiceReportOpenedResponse, error)
 	GetPreferences(context.Context, *v1.ClientServiceGetPreferencesRequest) (*v1.ClientServiceGetPreferencesResponse, error)
+	// ListInbox returns a page of the verified subscriber's in-app inbox, newest first, and
+	// its unread count. An anonymous caller is refused.
+	ListInbox(context.Context, *v1.ClientServiceListInboxRequest) (*v1.ClientServiceListInboxResponse, error)
+	// UpdateInbox changes up to 50 of the verified subscriber's items. Ids that are not in
+	// their inbox are ignored.
+	UpdateInbox(context.Context, *v1.ClientServiceUpdateInboxRequest) (*v1.ClientServiceUpdateInboxResponse, error)
+	// MarkAllInboxRead marks every item read that is not newer than before.
+	MarkAllInboxRead(context.Context, *v1.ClientServiceMarkAllInboxReadRequest) (*v1.ClientServiceMarkAllInboxReadResponse, error)
 }
 
 // NewClientServiceClient constructs a client for the rezify.v1.ClientService service. Multiple
@@ -120,6 +156,14 @@ type ClientServiceHandler interface {
 	// device). It answers the same whether or not anything was recorded.
 	ReportOpened(context.Context, *v1.ClientServiceReportOpenedRequest) (*v1.ClientServiceReportOpenedResponse, error)
 	GetPreferences(context.Context, *v1.ClientServiceGetPreferencesRequest) (*v1.ClientServiceGetPreferencesResponse, error)
+	// ListInbox returns a page of the verified subscriber's in-app inbox, newest first, and
+	// its unread count. An anonymous caller is refused.
+	ListInbox(context.Context, *v1.ClientServiceListInboxRequest) (*v1.ClientServiceListInboxResponse, error)
+	// UpdateInbox changes up to 50 of the verified subscriber's items. Ids that are not in
+	// their inbox are ignored.
+	UpdateInbox(context.Context, *v1.ClientServiceUpdateInboxRequest) (*v1.ClientServiceUpdateInboxResponse, error)
+	// MarkAllInboxRead marks every item read that is not newer than before.
+	MarkAllInboxRead(context.Context, *v1.ClientServiceMarkAllInboxReadRequest) (*v1.ClientServiceMarkAllInboxReadResponse, error)
 }
 
 // RegisterClientServiceHandler registers svc as the rezify.v1.ClientService implementation on
@@ -132,6 +176,9 @@ func RegisterClientServiceHandler(server *connect.Server, svc ClientServiceHandl
 		connect.Method{Spec: clientServiceSetPreferencesSpec(), Handler: adapter.setPreferences},
 		connect.Method{Spec: clientServiceReportOpenedSpec(), Handler: adapter.reportOpened},
 		connect.Method{Spec: clientServiceGetPreferencesSpec(), Handler: adapter.getPreferences},
+		connect.Method{Spec: clientServiceListInboxSpec(), Handler: adapter.listInbox},
+		connect.Method{Spec: clientServiceUpdateInboxSpec(), Handler: adapter.updateInbox},
+		connect.Method{Spec: clientServiceMarkAllInboxReadSpec(), Handler: adapter.markAllInboxRead},
 	)
 }
 
@@ -156,6 +203,18 @@ func (UnimplementedClientServiceHandler) ReportOpened(context.Context, *v1.Clien
 
 func (UnimplementedClientServiceHandler) GetPreferences(context.Context, *v1.ClientServiceGetPreferencesRequest) (*v1.ClientServiceGetPreferencesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.ClientService.GetPreferences is not implemented")
+}
+
+func (UnimplementedClientServiceHandler) ListInbox(context.Context, *v1.ClientServiceListInboxRequest) (*v1.ClientServiceListInboxResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.ClientService.ListInbox is not implemented")
+}
+
+func (UnimplementedClientServiceHandler) UpdateInbox(context.Context, *v1.ClientServiceUpdateInboxRequest) (*v1.ClientServiceUpdateInboxResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.ClientService.UpdateInbox is not implemented")
+}
+
+func (UnimplementedClientServiceHandler) MarkAllInboxRead(context.Context, *v1.ClientServiceMarkAllInboxReadRequest) (*v1.ClientServiceMarkAllInboxReadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "rezify.v1.ClientService.MarkAllInboxRead is not implemented")
 }
 
 type clientServiceClient struct {
@@ -197,6 +256,30 @@ func (c *clientServiceClient) ReportOpened(ctx context.Context, req *v1.ClientSe
 func (c *clientServiceClient) GetPreferences(ctx context.Context, req *v1.ClientServiceGetPreferencesRequest) (*v1.ClientServiceGetPreferencesResponse, error) {
 	var res v1.ClientServiceGetPreferencesResponse
 	if err := c.client.CallUnary(ctx, clientServiceGetPreferencesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *clientServiceClient) ListInbox(ctx context.Context, req *v1.ClientServiceListInboxRequest) (*v1.ClientServiceListInboxResponse, error) {
+	var res v1.ClientServiceListInboxResponse
+	if err := c.client.CallUnary(ctx, clientServiceListInboxSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *clientServiceClient) UpdateInbox(ctx context.Context, req *v1.ClientServiceUpdateInboxRequest) (*v1.ClientServiceUpdateInboxResponse, error) {
+	var res v1.ClientServiceUpdateInboxResponse
+	if err := c.client.CallUnary(ctx, clientServiceUpdateInboxSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *clientServiceClient) MarkAllInboxRead(ctx context.Context, req *v1.ClientServiceMarkAllInboxReadRequest) (*v1.ClientServiceMarkAllInboxReadResponse, error) {
+	var res v1.ClientServiceMarkAllInboxReadResponse
+	if err := c.client.CallUnary(ctx, clientServiceMarkAllInboxReadSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -258,6 +341,42 @@ func (h clientServiceHandler) getPreferences(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.GetPreferences(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h clientServiceHandler) listInbox(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClientServiceListInboxRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListInbox(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h clientServiceHandler) updateInbox(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClientServiceUpdateInboxRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateInbox(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h clientServiceHandler) markAllInboxRead(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClientServiceMarkAllInboxReadRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.MarkAllInboxRead(ctx, &req)
 	if err != nil {
 		return err
 	}

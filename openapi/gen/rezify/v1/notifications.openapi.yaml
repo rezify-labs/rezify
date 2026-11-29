@@ -450,6 +450,12 @@ components:
           title: payload
           description: The values the workflow's template reads, a JSON object of at most 16 KB.
           $ref: '#/components/schemas/google.protobuf.Struct'
+        inbox:
+          type: boolean
+          title: inbox
+          description: |-
+            Also put it in each recipient's in-app inbox, whether or not they have a device.
+             A workflow with inbox set does this by itself.
       title: SendNotificationRequest
       additionalProperties: false
     rezify.v1.SendNotificationResponse:
@@ -653,6 +659,12 @@ paths:
                   title: payload
                   description: The values the workflow's template reads, a JSON object of at most 16 KB.
                   $ref: '#/components/schemas/google.protobuf.Struct'
+                inbox:
+                  type: boolean
+                  title: inbox
+                  description: |-
+                    Also put it in each recipient's in-app inbox, whether or not they have a device.
+                     A workflow with inbox set does this by itself.
               title: SendNotificationRequest
               additionalProperties: false
         required: true

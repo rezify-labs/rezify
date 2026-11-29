@@ -22,12 +22,12 @@ ORDER BY version DESC LIMIT 1;
 -- A workflow that is critical is changed only when may_critical: decided in this one
 -- statement, so a save without the scope cannot race a critical save and clear it. No
 -- row comes back when it is refused.
-INSERT INTO workflows (id, env_id, key, category, lane, critical, template_key, cap_count, cap_window_seconds)
+INSERT INTO workflows (id, env_id, key, category, lane, critical, template_key, cap_count, cap_window_seconds, inbox)
 VALUES (@id::uuid, @env_id::uuid, @key::text, @category::text, @lane::text, @critical::boolean, @template_key::text,
-    sqlc.narg('cap_count')::integer, sqlc.narg('cap_window_seconds')::integer)
+    sqlc.narg('cap_count')::integer, sqlc.narg('cap_window_seconds')::integer, @inbox::boolean)
 ON CONFLICT (env_id, key) DO UPDATE SET category = EXCLUDED.category, lane = EXCLUDED.lane,
     critical = EXCLUDED.critical, template_key = EXCLUDED.template_key, cap_count = EXCLUDED.cap_count,
-    cap_window_seconds = EXCLUDED.cap_window_seconds, updated_at = now()
+    cap_window_seconds = EXCLUDED.cap_window_seconds, inbox = EXCLUDED.inbox, updated_at = now()
 WHERE NOT workflows.critical OR @may_critical::boolean
 RETURNING *;
 
@@ -45,7 +45,7 @@ SELECT * FROM workflows WHERE env_id = $1 AND key = $2;
 
 -- name: GetWorkflowForSend :one
 -- A workflow and its template's latest version, read once per notification accepted.
-SELECT w.key, w.category, w.lane, w.critical, w.cap_count, w.cap_window_seconds, t.version AS template_version, t.content, t.uses_subscriber
+SELECT w.key, w.category, w.lane, w.critical, w.cap_count, w.cap_window_seconds, w.inbox, t.version AS template_version, t.content, t.uses_subscriber
 FROM workflows w
 JOIN LATERAL (SELECT version, content, uses_subscriber FROM templates
               WHERE env_id = w.env_id AND key = w.template_key ORDER BY version DESC LIMIT 1) t ON true

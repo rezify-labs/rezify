@@ -10,6 +10,7 @@ import (
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -21,6 +22,110 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+type InboxView int32
+
+const (
+	InboxView_INBOX_VIEW_UNSPECIFIED InboxView = 0 // not archived
+	InboxView_INBOX_VIEW_UNREAD      InboxView = 1 // not archived and not read
+	InboxView_INBOX_VIEW_ARCHIVED    InboxView = 2
+)
+
+// Enum value maps for InboxView.
+var (
+	InboxView_name = map[int32]string{
+		0: "INBOX_VIEW_UNSPECIFIED",
+		1: "INBOX_VIEW_UNREAD",
+		2: "INBOX_VIEW_ARCHIVED",
+	}
+	InboxView_value = map[string]int32{
+		"INBOX_VIEW_UNSPECIFIED": 0,
+		"INBOX_VIEW_UNREAD":      1,
+		"INBOX_VIEW_ARCHIVED":    2,
+	}
+)
+
+func (x InboxView) Enum() *InboxView {
+	p := new(InboxView)
+	*p = x
+	return p
+}
+
+func (x InboxView) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InboxView) Descriptor() protoreflect.EnumDescriptor {
+	return file_rezify_v1_client_proto_enumTypes[0].Descriptor()
+}
+
+func (InboxView) Type() protoreflect.EnumType {
+	return &file_rezify_v1_client_proto_enumTypes[0]
+}
+
+func (x InboxView) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InboxView.Descriptor instead.
+func (InboxView) EnumDescriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{0}
+}
+
+type InboxAction int32
+
+const (
+	InboxAction_INBOX_ACTION_UNSPECIFIED InboxAction = 0
+	InboxAction_INBOX_ACTION_READ        InboxAction = 1
+	InboxAction_INBOX_ACTION_UNREAD      InboxAction = 2
+	InboxAction_INBOX_ACTION_ARCHIVE     InboxAction = 3 // also marks read
+	InboxAction_INBOX_ACTION_UNARCHIVE   InboxAction = 4
+)
+
+// Enum value maps for InboxAction.
+var (
+	InboxAction_name = map[int32]string{
+		0: "INBOX_ACTION_UNSPECIFIED",
+		1: "INBOX_ACTION_READ",
+		2: "INBOX_ACTION_UNREAD",
+		3: "INBOX_ACTION_ARCHIVE",
+		4: "INBOX_ACTION_UNARCHIVE",
+	}
+	InboxAction_value = map[string]int32{
+		"INBOX_ACTION_UNSPECIFIED": 0,
+		"INBOX_ACTION_READ":        1,
+		"INBOX_ACTION_UNREAD":      2,
+		"INBOX_ACTION_ARCHIVE":     3,
+		"INBOX_ACTION_UNARCHIVE":   4,
+	}
+)
+
+func (x InboxAction) Enum() *InboxAction {
+	p := new(InboxAction)
+	*p = x
+	return p
+}
+
+func (x InboxAction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (InboxAction) Descriptor() protoreflect.EnumDescriptor {
+	return file_rezify_v1_client_proto_enumTypes[1].Descriptor()
+}
+
+func (InboxAction) Type() protoreflect.EnumType {
+	return &file_rezify_v1_client_proto_enumTypes[1]
+}
+
+func (x InboxAction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use InboxAction.Descriptor instead.
+func (InboxAction) EnumDescriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{1}
+}
 
 type ClientServiceRegisterDeviceRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -515,11 +620,435 @@ func (*ClientServiceReportOpenedResponse) Descriptor() ([]byte, []int) {
 	return file_rezify_v1_client_proto_rawDescGZIP(), []int{9}
 }
 
+type InboxItem struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	NotificationId string                 `protobuf:"bytes,1,opt,name=notification_id,json=notificationId,proto3" json:"notification_id,omitempty"`
+	Title          string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Body           string                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
+	ImageUrl       string                 `protobuf:"bytes,4,opt,name=image_url,json=imageUrl,proto3" json:"image_url,omitempty"`
+	// The notification's data, as the push carried it.
+	Data map[string]string `protobuf:"bytes,5,rep,name=data,proto3" json:"data,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// The workflow's category; empty for a notification sent without one.
+	Category      string                 `protobuf:"bytes,6,opt,name=category,proto3" json:"category,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Read          bool                   `protobuf:"varint,8,opt,name=read,proto3" json:"read,omitempty"`
+	Archived      bool                   `protobuf:"varint,9,opt,name=archived,proto3" json:"archived,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InboxItem) Reset() {
+	*x = InboxItem{}
+	mi := &file_rezify_v1_client_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InboxItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InboxItem) ProtoMessage() {}
+
+func (x *InboxItem) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InboxItem.ProtoReflect.Descriptor instead.
+func (*InboxItem) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *InboxItem) GetNotificationId() string {
+	if x != nil {
+		return x.NotificationId
+	}
+	return ""
+}
+
+func (x *InboxItem) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *InboxItem) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *InboxItem) GetImageUrl() string {
+	if x != nil {
+		return x.ImageUrl
+	}
+	return ""
+}
+
+func (x *InboxItem) GetData() map[string]string {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *InboxItem) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *InboxItem) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *InboxItem) GetRead() bool {
+	if x != nil {
+		return x.Read
+	}
+	return false
+}
+
+func (x *InboxItem) GetArchived() bool {
+	if x != nil {
+		return x.Archived
+	}
+	return false
+}
+
+type ClientServiceListInboxRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	View  InboxView              `protobuf:"varint,1,opt,name=view,proto3,enum=rezify.v1.InboxView" json:"view,omitempty"`
+	// 1 to 50; 0 means 20.
+	PageSize      int32  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceListInboxRequest) Reset() {
+	*x = ClientServiceListInboxRequest{}
+	mi := &file_rezify_v1_client_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceListInboxRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceListInboxRequest) ProtoMessage() {}
+
+func (x *ClientServiceListInboxRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceListInboxRequest.ProtoReflect.Descriptor instead.
+func (*ClientServiceListInboxRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ClientServiceListInboxRequest) GetView() InboxView {
+	if x != nil {
+		return x.View
+	}
+	return InboxView_INBOX_VIEW_UNSPECIFIED
+}
+
+func (x *ClientServiceListInboxRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ClientServiceListInboxRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ClientServiceListInboxResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// May hold fewer items than page_size, or none, while there are more pages: an item
+	// whose template no longer renders is left out.
+	Items []*InboxItem `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	// Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// Unread items, not archived, counted up to 100; 100 means "99+".
+	Unread        int32 `protobuf:"varint,3,opt,name=unread,proto3" json:"unread,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceListInboxResponse) Reset() {
+	*x = ClientServiceListInboxResponse{}
+	mi := &file_rezify_v1_client_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceListInboxResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceListInboxResponse) ProtoMessage() {}
+
+func (x *ClientServiceListInboxResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceListInboxResponse.ProtoReflect.Descriptor instead.
+func (*ClientServiceListInboxResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ClientServiceListInboxResponse) GetItems() []*InboxItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *ClientServiceListInboxResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ClientServiceListInboxResponse) GetUnread() int32 {
+	if x != nil {
+		return x.Unread
+	}
+	return 0
+}
+
+type ClientServiceUpdateInboxRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 1 to 50.
+	NotificationIds []string    `protobuf:"bytes,1,rep,name=notification_ids,json=notificationIds,proto3" json:"notification_ids,omitempty"`
+	Action          InboxAction `protobuf:"varint,2,opt,name=action,proto3,enum=rezify.v1.InboxAction" json:"action,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ClientServiceUpdateInboxRequest) Reset() {
+	*x = ClientServiceUpdateInboxRequest{}
+	mi := &file_rezify_v1_client_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceUpdateInboxRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceUpdateInboxRequest) ProtoMessage() {}
+
+func (x *ClientServiceUpdateInboxRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceUpdateInboxRequest.ProtoReflect.Descriptor instead.
+func (*ClientServiceUpdateInboxRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ClientServiceUpdateInboxRequest) GetNotificationIds() []string {
+	if x != nil {
+		return x.NotificationIds
+	}
+	return nil
+}
+
+func (x *ClientServiceUpdateInboxRequest) GetAction() InboxAction {
+	if x != nil {
+		return x.Action
+	}
+	return InboxAction_INBOX_ACTION_UNSPECIFIED
+}
+
+type ClientServiceUpdateInboxResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unread items after the change, counted as in ListInbox.
+	Unread        int32 `protobuf:"varint,1,opt,name=unread,proto3" json:"unread,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceUpdateInboxResponse) Reset() {
+	*x = ClientServiceUpdateInboxResponse{}
+	mi := &file_rezify_v1_client_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceUpdateInboxResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceUpdateInboxResponse) ProtoMessage() {}
+
+func (x *ClientServiceUpdateInboxResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceUpdateInboxResponse.ProtoReflect.Descriptor instead.
+func (*ClientServiceUpdateInboxResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ClientServiceUpdateInboxResponse) GetUnread() int32 {
+	if x != nil {
+		return x.Unread
+	}
+	return 0
+}
+
+type ClientServiceMarkAllInboxReadRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The created_at of the newest item the user has seen, so one that arrives meanwhile
+	// stays unread. Required.
+	Before        *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=before,proto3" json:"before,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceMarkAllInboxReadRequest) Reset() {
+	*x = ClientServiceMarkAllInboxReadRequest{}
+	mi := &file_rezify_v1_client_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceMarkAllInboxReadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceMarkAllInboxReadRequest) ProtoMessage() {}
+
+func (x *ClientServiceMarkAllInboxReadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceMarkAllInboxReadRequest.ProtoReflect.Descriptor instead.
+func (*ClientServiceMarkAllInboxReadRequest) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ClientServiceMarkAllInboxReadRequest) GetBefore() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Before
+	}
+	return nil
+}
+
+type ClientServiceMarkAllInboxReadResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unread items after the change. A very large inbox may need another call.
+	Unread        int32 `protobuf:"varint,1,opt,name=unread,proto3" json:"unread,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClientServiceMarkAllInboxReadResponse) Reset() {
+	*x = ClientServiceMarkAllInboxReadResponse{}
+	mi := &file_rezify_v1_client_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClientServiceMarkAllInboxReadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClientServiceMarkAllInboxReadResponse) ProtoMessage() {}
+
+func (x *ClientServiceMarkAllInboxReadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_rezify_v1_client_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClientServiceMarkAllInboxReadResponse.ProtoReflect.Descriptor instead.
+func (*ClientServiceMarkAllInboxReadResponse) Descriptor() ([]byte, []int) {
+	return file_rezify_v1_client_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ClientServiceMarkAllInboxReadResponse) GetUnread() int32 {
+	if x != nil {
+		return x.Unread
+	}
+	return 0
+}
+
 var File_rezify_v1_client_proto protoreflect.FileDescriptor
 
 const file_rezify_v1_client_proto_rawDesc = "" +
 	"\n" +
-	"\x16rezify/v1/client.proto\x12\trezify.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1brezify/v1/subscribers.proto\"\x8a\x02\n" +
+	"\x16rezify/v1/client.proto\x12\trezify.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1brezify/v1/subscribers.proto\"\x8a\x02\n" +
 	"\"ClientServiceRegisterDeviceRequest\x12/\n" +
 	"\bplatform\x18\x01 \x01(\x0e2\x13.rezify.v1.PlatformR\bplatform\x12/\n" +
 	"\bprovider\x18\x02 \x01(\x0e2\x13.rezify.v1.ProviderR\bprovider\x12\x14\n" +
@@ -548,13 +1077,58 @@ const file_rezify_v1_client_proto_rawDesc = "" +
 	"\x0fnotification_id\x18\x01 \x01(\tR\x0enotificationId\x12/\n" +
 	"\bprovider\x18\x02 \x01(\x0e2\x13.rezify.v1.ProviderR\bprovider\x12\x14\n" +
 	"\x05token\x18\x03 \x01(\tR\x05token\"#\n" +
-	"!ClientServiceReportOpenedResponse2\xf2\x05\n" +
+	"!ClientServiceReportOpenedResponse\"\xef\x02\n" +
+	"\tInboxItem\x12'\n" +
+	"\x0fnotification_id\x18\x01 \x01(\tR\x0enotificationId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
+	"\x04body\x18\x03 \x01(\tR\x04body\x12\x1b\n" +
+	"\timage_url\x18\x04 \x01(\tR\bimageUrl\x122\n" +
+	"\x04data\x18\x05 \x03(\v2\x1e.rezify.v1.InboxItem.DataEntryR\x04data\x12\x1a\n" +
+	"\bcategory\x18\x06 \x01(\tR\bcategory\x129\n" +
+	"\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x12\n" +
+	"\x04read\x18\b \x01(\bR\x04read\x12\x1a\n" +
+	"\barchived\x18\t \x01(\bR\barchived\x1a7\n" +
+	"\tDataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x85\x01\n" +
+	"\x1dClientServiceListInboxRequest\x12(\n" +
+	"\x04view\x18\x01 \x01(\x0e2\x14.rezify.v1.InboxViewR\x04view\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"\x8c\x01\n" +
+	"\x1eClientServiceListInboxResponse\x12*\n" +
+	"\x05items\x18\x01 \x03(\v2\x14.rezify.v1.InboxItemR\x05items\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x16\n" +
+	"\x06unread\x18\x03 \x01(\x05R\x06unread\"|\n" +
+	"\x1fClientServiceUpdateInboxRequest\x12)\n" +
+	"\x10notification_ids\x18\x01 \x03(\tR\x0fnotificationIds\x12.\n" +
+	"\x06action\x18\x02 \x01(\x0e2\x16.rezify.v1.InboxActionR\x06action\":\n" +
+	" ClientServiceUpdateInboxResponse\x12\x16\n" +
+	"\x06unread\x18\x01 \x01(\x05R\x06unread\"Z\n" +
+	"$ClientServiceMarkAllInboxReadRequest\x122\n" +
+	"\x06before\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x06before\"?\n" +
+	"%ClientServiceMarkAllInboxReadResponse\x12\x16\n" +
+	"\x06unread\x18\x01 \x01(\x05R\x06unread*W\n" +
+	"\tInboxView\x12\x1a\n" +
+	"\x16INBOX_VIEW_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11INBOX_VIEW_UNREAD\x10\x01\x12\x17\n" +
+	"\x13INBOX_VIEW_ARCHIVED\x10\x02*\x91\x01\n" +
+	"\vInboxAction\x12\x1c\n" +
+	"\x18INBOX_ACTION_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11INBOX_ACTION_READ\x10\x01\x12\x17\n" +
+	"\x13INBOX_ACTION_UNREAD\x10\x02\x12\x18\n" +
+	"\x14INBOX_ACTION_ARCHIVE\x10\x03\x12\x1a\n" +
+	"\x16INBOX_ACTION_UNARCHIVE\x10\x042\x98\t\n" +
 	"\rClientService\x12\x8e\x01\n" +
 	"\x0eRegisterDevice\x12-.rezify.v1.ClientServiceRegisterDeviceRequest\x1a..rezify.v1.ClientServiceRegisterDeviceResponse\"\x1d\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/client/devices\x12\x9f\x01\n" +
 	"\x10DeactivateDevice\x12/.rezify.v1.ClientServiceDeactivateDeviceRequest\x1a0.rezify.v1.ClientServiceDeactivateDeviceResponse\"(\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/client/devices:deactivate\x12\x92\x01\n" +
 	"\x0eSetPreferences\x12-.rezify.v1.ClientServiceSetPreferencesRequest\x1a..rezify.v1.ClientServiceSetPreferencesResponse\"!\x82\xd3\xe4\x93\x02\x1b:\x01*\x1a\x16/v1/client/preferences\x12\x86\x01\n" +
 	"\fReportOpened\x12+.rezify.v1.ClientServiceReportOpenedRequest\x1a,.rezify.v1.ClientServiceReportOpenedResponse\"\x1b\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/client/opens\x12\x8f\x01\n" +
-	"\x0eGetPreferences\x12-.rezify.v1.ClientServiceGetPreferencesRequest\x1a..rezify.v1.ClientServiceGetPreferencesResponse\"\x1e\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/client/preferencesB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
+	"\x0eGetPreferences\x12-.rezify.v1.ClientServiceGetPreferencesRequest\x1a..rezify.v1.ClientServiceGetPreferencesResponse\"\x1e\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/client/preferences\x12z\n" +
+	"\tListInbox\x12(.rezify.v1.ClientServiceListInboxRequest\x1a).rezify.v1.ClientServiceListInboxResponse\"\x18\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/client/inbox\x12\x8a\x01\n" +
+	"\vUpdateInbox\x12*.rezify.v1.ClientServiceUpdateInboxRequest\x1a+.rezify.v1.ClientServiceUpdateInboxResponse\"\"\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/client/inbox:update\x12\x9a\x01\n" +
+	"\x10MarkAllInboxRead\x12/.rezify.v1.ClientServiceMarkAllInboxReadRequest\x1a0.rezify.v1.ClientServiceMarkAllInboxReadResponse\"#\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/client/inbox:readAllB?Z=github.com/rezify-labs/rezify/internal/gen/rezify/v1;rezifyv1b\x06proto3"
 
 var (
 	file_rezify_v1_client_proto_rawDescOnce sync.Once
@@ -568,47 +1142,71 @@ func file_rezify_v1_client_proto_rawDescGZIP() []byte {
 	return file_rezify_v1_client_proto_rawDescData
 }
 
-var file_rezify_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_rezify_v1_client_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_rezify_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_rezify_v1_client_proto_goTypes = []any{
-	(*ClientServiceRegisterDeviceRequest)(nil),    // 0: rezify.v1.ClientServiceRegisterDeviceRequest
-	(*ClientServiceRegisterDeviceResponse)(nil),   // 1: rezify.v1.ClientServiceRegisterDeviceResponse
-	(*ClientServiceDeactivateDeviceRequest)(nil),  // 2: rezify.v1.ClientServiceDeactivateDeviceRequest
-	(*ClientServiceDeactivateDeviceResponse)(nil), // 3: rezify.v1.ClientServiceDeactivateDeviceResponse
-	(*ClientServiceSetPreferencesRequest)(nil),    // 4: rezify.v1.ClientServiceSetPreferencesRequest
-	(*ClientServiceSetPreferencesResponse)(nil),   // 5: rezify.v1.ClientServiceSetPreferencesResponse
-	(*ClientServiceGetPreferencesRequest)(nil),    // 6: rezify.v1.ClientServiceGetPreferencesRequest
-	(*ClientServiceGetPreferencesResponse)(nil),   // 7: rezify.v1.ClientServiceGetPreferencesResponse
-	(*ClientServiceReportOpenedRequest)(nil),      // 8: rezify.v1.ClientServiceReportOpenedRequest
-	(*ClientServiceReportOpenedResponse)(nil),     // 9: rezify.v1.ClientServiceReportOpenedResponse
-	(Platform)(0),      // 10: rezify.v1.Platform
-	(Provider)(0),      // 11: rezify.v1.Provider
-	(*Preference)(nil), // 12: rezify.v1.Preference
-	(*QuietHours)(nil), // 13: rezify.v1.QuietHours
+	(InboxView)(0),   // 0: rezify.v1.InboxView
+	(InboxAction)(0), // 1: rezify.v1.InboxAction
+	(*ClientServiceRegisterDeviceRequest)(nil),    // 2: rezify.v1.ClientServiceRegisterDeviceRequest
+	(*ClientServiceRegisterDeviceResponse)(nil),   // 3: rezify.v1.ClientServiceRegisterDeviceResponse
+	(*ClientServiceDeactivateDeviceRequest)(nil),  // 4: rezify.v1.ClientServiceDeactivateDeviceRequest
+	(*ClientServiceDeactivateDeviceResponse)(nil), // 5: rezify.v1.ClientServiceDeactivateDeviceResponse
+	(*ClientServiceSetPreferencesRequest)(nil),    // 6: rezify.v1.ClientServiceSetPreferencesRequest
+	(*ClientServiceSetPreferencesResponse)(nil),   // 7: rezify.v1.ClientServiceSetPreferencesResponse
+	(*ClientServiceGetPreferencesRequest)(nil),    // 8: rezify.v1.ClientServiceGetPreferencesRequest
+	(*ClientServiceGetPreferencesResponse)(nil),   // 9: rezify.v1.ClientServiceGetPreferencesResponse
+	(*ClientServiceReportOpenedRequest)(nil),      // 10: rezify.v1.ClientServiceReportOpenedRequest
+	(*ClientServiceReportOpenedResponse)(nil),     // 11: rezify.v1.ClientServiceReportOpenedResponse
+	(*InboxItem)(nil),                             // 12: rezify.v1.InboxItem
+	(*ClientServiceListInboxRequest)(nil),         // 13: rezify.v1.ClientServiceListInboxRequest
+	(*ClientServiceListInboxResponse)(nil),        // 14: rezify.v1.ClientServiceListInboxResponse
+	(*ClientServiceUpdateInboxRequest)(nil),       // 15: rezify.v1.ClientServiceUpdateInboxRequest
+	(*ClientServiceUpdateInboxResponse)(nil),      // 16: rezify.v1.ClientServiceUpdateInboxResponse
+	(*ClientServiceMarkAllInboxReadRequest)(nil),  // 17: rezify.v1.ClientServiceMarkAllInboxReadRequest
+	(*ClientServiceMarkAllInboxReadResponse)(nil), // 18: rezify.v1.ClientServiceMarkAllInboxReadResponse
+	nil,                           // 19: rezify.v1.InboxItem.DataEntry
+	(Platform)(0),                 // 20: rezify.v1.Platform
+	(Provider)(0),                 // 21: rezify.v1.Provider
+	(*Preference)(nil),            // 22: rezify.v1.Preference
+	(*QuietHours)(nil),            // 23: rezify.v1.QuietHours
+	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
 }
 var file_rezify_v1_client_proto_depIdxs = []int32{
-	10, // 0: rezify.v1.ClientServiceRegisterDeviceRequest.platform:type_name -> rezify.v1.Platform
-	11, // 1: rezify.v1.ClientServiceRegisterDeviceRequest.provider:type_name -> rezify.v1.Provider
-	11, // 2: rezify.v1.ClientServiceDeactivateDeviceRequest.provider:type_name -> rezify.v1.Provider
-	12, // 3: rezify.v1.ClientServiceSetPreferencesRequest.preferences:type_name -> rezify.v1.Preference
-	13, // 4: rezify.v1.ClientServiceSetPreferencesRequest.quiet_hours:type_name -> rezify.v1.QuietHours
-	12, // 5: rezify.v1.ClientServiceGetPreferencesResponse.preferences:type_name -> rezify.v1.Preference
-	13, // 6: rezify.v1.ClientServiceGetPreferencesResponse.quiet_hours:type_name -> rezify.v1.QuietHours
-	11, // 7: rezify.v1.ClientServiceReportOpenedRequest.provider:type_name -> rezify.v1.Provider
-	0,  // 8: rezify.v1.ClientService.RegisterDevice:input_type -> rezify.v1.ClientServiceRegisterDeviceRequest
-	2,  // 9: rezify.v1.ClientService.DeactivateDevice:input_type -> rezify.v1.ClientServiceDeactivateDeviceRequest
-	4,  // 10: rezify.v1.ClientService.SetPreferences:input_type -> rezify.v1.ClientServiceSetPreferencesRequest
-	8,  // 11: rezify.v1.ClientService.ReportOpened:input_type -> rezify.v1.ClientServiceReportOpenedRequest
-	6,  // 12: rezify.v1.ClientService.GetPreferences:input_type -> rezify.v1.ClientServiceGetPreferencesRequest
-	1,  // 13: rezify.v1.ClientService.RegisterDevice:output_type -> rezify.v1.ClientServiceRegisterDeviceResponse
-	3,  // 14: rezify.v1.ClientService.DeactivateDevice:output_type -> rezify.v1.ClientServiceDeactivateDeviceResponse
-	5,  // 15: rezify.v1.ClientService.SetPreferences:output_type -> rezify.v1.ClientServiceSetPreferencesResponse
-	9,  // 16: rezify.v1.ClientService.ReportOpened:output_type -> rezify.v1.ClientServiceReportOpenedResponse
-	7,  // 17: rezify.v1.ClientService.GetPreferences:output_type -> rezify.v1.ClientServiceGetPreferencesResponse
-	13, // [13:18] is the sub-list for method output_type
-	8,  // [8:13] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	20, // 0: rezify.v1.ClientServiceRegisterDeviceRequest.platform:type_name -> rezify.v1.Platform
+	21, // 1: rezify.v1.ClientServiceRegisterDeviceRequest.provider:type_name -> rezify.v1.Provider
+	21, // 2: rezify.v1.ClientServiceDeactivateDeviceRequest.provider:type_name -> rezify.v1.Provider
+	22, // 3: rezify.v1.ClientServiceSetPreferencesRequest.preferences:type_name -> rezify.v1.Preference
+	23, // 4: rezify.v1.ClientServiceSetPreferencesRequest.quiet_hours:type_name -> rezify.v1.QuietHours
+	22, // 5: rezify.v1.ClientServiceGetPreferencesResponse.preferences:type_name -> rezify.v1.Preference
+	23, // 6: rezify.v1.ClientServiceGetPreferencesResponse.quiet_hours:type_name -> rezify.v1.QuietHours
+	21, // 7: rezify.v1.ClientServiceReportOpenedRequest.provider:type_name -> rezify.v1.Provider
+	19, // 8: rezify.v1.InboxItem.data:type_name -> rezify.v1.InboxItem.DataEntry
+	24, // 9: rezify.v1.InboxItem.created_at:type_name -> google.protobuf.Timestamp
+	0,  // 10: rezify.v1.ClientServiceListInboxRequest.view:type_name -> rezify.v1.InboxView
+	12, // 11: rezify.v1.ClientServiceListInboxResponse.items:type_name -> rezify.v1.InboxItem
+	1,  // 12: rezify.v1.ClientServiceUpdateInboxRequest.action:type_name -> rezify.v1.InboxAction
+	24, // 13: rezify.v1.ClientServiceMarkAllInboxReadRequest.before:type_name -> google.protobuf.Timestamp
+	2,  // 14: rezify.v1.ClientService.RegisterDevice:input_type -> rezify.v1.ClientServiceRegisterDeviceRequest
+	4,  // 15: rezify.v1.ClientService.DeactivateDevice:input_type -> rezify.v1.ClientServiceDeactivateDeviceRequest
+	6,  // 16: rezify.v1.ClientService.SetPreferences:input_type -> rezify.v1.ClientServiceSetPreferencesRequest
+	10, // 17: rezify.v1.ClientService.ReportOpened:input_type -> rezify.v1.ClientServiceReportOpenedRequest
+	8,  // 18: rezify.v1.ClientService.GetPreferences:input_type -> rezify.v1.ClientServiceGetPreferencesRequest
+	13, // 19: rezify.v1.ClientService.ListInbox:input_type -> rezify.v1.ClientServiceListInboxRequest
+	15, // 20: rezify.v1.ClientService.UpdateInbox:input_type -> rezify.v1.ClientServiceUpdateInboxRequest
+	17, // 21: rezify.v1.ClientService.MarkAllInboxRead:input_type -> rezify.v1.ClientServiceMarkAllInboxReadRequest
+	3,  // 22: rezify.v1.ClientService.RegisterDevice:output_type -> rezify.v1.ClientServiceRegisterDeviceResponse
+	5,  // 23: rezify.v1.ClientService.DeactivateDevice:output_type -> rezify.v1.ClientServiceDeactivateDeviceResponse
+	7,  // 24: rezify.v1.ClientService.SetPreferences:output_type -> rezify.v1.ClientServiceSetPreferencesResponse
+	11, // 25: rezify.v1.ClientService.ReportOpened:output_type -> rezify.v1.ClientServiceReportOpenedResponse
+	9,  // 26: rezify.v1.ClientService.GetPreferences:output_type -> rezify.v1.ClientServiceGetPreferencesResponse
+	14, // 27: rezify.v1.ClientService.ListInbox:output_type -> rezify.v1.ClientServiceListInboxResponse
+	16, // 28: rezify.v1.ClientService.UpdateInbox:output_type -> rezify.v1.ClientServiceUpdateInboxResponse
+	18, // 29: rezify.v1.ClientService.MarkAllInboxRead:output_type -> rezify.v1.ClientServiceMarkAllInboxReadResponse
+	22, // [22:30] is the sub-list for method output_type
+	14, // [14:22] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_rezify_v1_client_proto_init() }
@@ -622,13 +1220,14 @@ func file_rezify_v1_client_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_rezify_v1_client_proto_rawDesc), len(file_rezify_v1_client_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   10,
+			NumEnums:      2,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_rezify_v1_client_proto_goTypes,
 		DependencyIndexes: file_rezify_v1_client_proto_depIdxs,
+		EnumInfos:         file_rezify_v1_client_proto_enumTypes,
 		MessageInfos:      file_rezify_v1_client_proto_msgTypes,
 	}.Build()
 	File_rezify_v1_client_proto = out.File

@@ -1,0 +1,100 @@
+package worker
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/rezify-labs/rezify/internal/pipeline"
+	"github.com/rezify-labs/rezify/internal/queue/memqueue"
+	"github.com/rezify-labs/rezify/internal/store"
+	"github.com/rezify-labs/rezify/internal/store/db"
+	"github.com/rezify-labs/rezify/internal/store/storetest"
+)
+
+func inboxOf(t *testing.T, st *store.Store, env, sub uuid.UUID) []db.ListInboxItemsRow {
+	t.Helper()
+	var rows []db.ListInboxItemsRow
+	if err := st.InEnv(context.Background(), env, func(q *db.Queries) error {
+		var err error
+		rows, err = q.ListInboxItems(context.Background(), db.ListInboxItemsParams{EnvID: env, SubscriberID: sub, BeforeAt: time.Now().Add(time.Minute), BeforeID: uuid.Max, N: 10})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// Every subscriber of the batch gets one item, with or without a device and however
+// often the batch arrives; opted-out subscribers get none unless it is critical.
+func TestInboxItemsAreWrittenOncePerSubscriber(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	ps := append(people(t, st, dev, 2, "", "fcm"), people(t, st, dev, 1, "")...) // the last has no active device
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		return q.UpsertPreferences(ctx, db.UpsertPreferencesParams{EnvID: dev, SubscriberID: ps[1].id, Categories: []string{"orders"}, Channels: []string{"push"}, Enabled: []bool{false}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	aud := pipeline.Audience{Subscribers: []string{ps[0].ext, ps[1].ext, ps[2].ext}}
+	run := func(c pipeline.Content) uuid.UUID {
+		id, at := notification(t, st, dev, aud, c, "")
+		for range 2 {
+			if err := Handler(Options{Store: st, Queue: memqueue.New(), Log: quiet})(ctx, batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, List: true})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	id := run(pipeline.Content{Title: "x", Category: "orders", Inbox: true})
+	for i, want := range []int{1, 0, 1} {
+		rows := inboxOf(t, st, dev, ps[i].id)
+		if len(rows) != want || want == 1 && rows[0].NotificationID != id {
+			t.Errorf("subscriber %d has %v, want %d items", i, rows, want)
+		}
+	}
+	run(pipeline.Content{Title: "x", Category: "orders", Critical: true, Inbox: true})
+	if n := len(inboxOf(t, st, dev, ps[1].id)); n != 1 {
+		t.Errorf("opted out, critical: %d items, want 1", n)
+	}
+	run(pipeline.Content{Title: "x"})
+	if n := len(inboxOf(t, st, dev, ps[0].id)); n != 2 {
+		t.Errorf("without inbox: %d items, want the 2 before", n)
+	}
+}
+
+// Quiet hours hold the push, not the item; the release adds no second one.
+func TestInboxItemsAreNotHeldByQuietHours(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	ps := people(t, st, dev, 1, "", "fcm")
+	s, e, tz := int16(0), int16(1439), "UTC"
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		return q.SetQuietHours(ctx, db.SetQuietHoursParams{EnvID: dev, ID: ps[0].id, QuietStart: &s, QuietEnd: &e, Timezone: &tz})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.Must(uuid.NewV7())
+	sec, nsec := id.Time().UnixTime()
+	at := time.Unix(sec, nsec).UTC().Truncate(time.Millisecond)
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		return q.InsertNotification(ctx, db.InsertNotificationParams{ID: id, EnvID: dev, Lane: "bulk", Audience: []byte(`{"subscribers":["` + ps[0].ext + `"]}`), Content: []byte(`{"title":"x","inbox":true}`), CreatedAt: at})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := memqueue.New()
+	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	if err := Handler(Options{Store: st, Queue: q, Log: quiet, Now: func() time.Time { return noon }})(ctx, batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, List: true})); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := q.Depth(ctx, pipeline.DeliveryQueue("fcm")); d != 0 {
+		t.Errorf("%d pushes queued during quiet hours", d)
+	}
+	if n := len(inboxOf(t, st, dev, ps[0].id)); n != 1 {
+		t.Errorf("%d items during quiet hours, want 1", n)
+	}
+}

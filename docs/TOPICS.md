@@ -36,6 +36,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_AUTH_FAILURES` | `2,20` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_KEY` | `1000,2000` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
+| `REZIFY_RATE_LIMIT_INBOX` | `1,30` | In-app inbox calls per subscriber. See 2.14 |
 | `REZIFY_WEBHOOK_ALLOW_PRIVATE` | `false` | Development and tests only: lets webhook endpoints use plain `http` and private or loopback addresses (2.6) |
 | `REZIFY_TEST_PROVIDER_URL` | unset | Load tests only: points FCM, HMS, Xiaomi, OPPO, vivo and Honor at fake providers. Loopback addresses only; `serve` warns while it is set |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
@@ -342,6 +343,15 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **`GetMe`** also returns `totpEnrollmentRequired` and the install's `requireTotp`, so the dashboard can show only enrolment, and the owner's switch its state. Every member sees `requireTotp` (accepted: it is the rule they are under).
 - **Not yet (📋):** WebAuthn, OIDC SSO, email invitations and password reset (no email channel); changing one's own password (owners reset it with `rezify admin reset-password`).
 - **Guide:** `docs/operations/members.md`. **Code:** `internal/members`, `internal/api/dashboard.go`, `internal/cli/admin_members.go`, `proto/rezify/v1/dashboard.proto`.
+
+### 2.14 In-app inbox 🚧 (Phase 4; storage and API ✅ 4.1, realtime and SDKs not yet)
+Design: `docs/specs/2026-11-30-inbox-design.md`; plan `docs/plans/2026-11-30-phase-4.1-inbox.md`.
+- **Opt-in:** `inbox` on a send, or on a workflow (its sends then always do); off by default. Copied into the notification's content, so approvals show it. Dashboard: a checkbox on Send (written messages) and in the workflow dialog.
+- **Who gets an item:** every subscriber of the audience, with or without a device. Opt-outs of the category apply (not to critical sends); quiet hours and frequency caps do not, because an item is silent. The batch worker writes a batch's items (one statement) before it queues the pushes; a batch delivered twice adds nothing.
+- **Storage:** `inbox_items` (migration 00029), one small row per subscriber pointing at the notification, partitioned by month (`created_at` is the notification's), forced RLS, dropped with notifications after 13 months (`rezify_ensure_inbox_partitions`, `rezify_drop_old_inbox_partitions`). No foreign keys: a broadcast would lock every subscriber row. **Deleting a subscriber (not built yet) must delete its items.**
+- **Reading:** the text is resolved when read, for the subscriber's locale and attributes now; an item whose template no longer renders is left out. Only the one or two locale variants the reader can get are fetched.
+- **API** (`ClientService`, verified subscriber only; anonymous is 403): `ListInbox` (`GET /v1/client/inbox`: view inbox, unread or archived; 1 to 50 a page, keyset; unread count up to 100 meaning "99+"), `UpdateInbox` (`POST /v1/client/inbox:update`: up to 50 ids; read, unread, archive, unarchive; unknown ids are ignored and the answer is the same), `MarkAllInboxRead` (`POST /v1/client/inbox:readAll`: up to `before`, at most 10,000 a call). Limit: `REZIFY_RATE_LIMIT_INBOX` (`1,30`) per subscriber, in the per-device buckets' memory.
+- **Files:** `internal/api/inbox.go`, `internal/store/inbox.sql`, `internal/worker/worker.go` (`toInbox`).
 
 ### 2.10 Android SDK ✅ (Phase 3.2; real-phone checklist run, see below)
 - **Where:** `sdks/android` (Gradle; library module `rezify`, package `io.github.rezifylabs.rezify`; `sample` app), Apache-2.0. minSdk 23, compile and target 35, Kotlin 2.0, Java 17. Not published to Maven yet.

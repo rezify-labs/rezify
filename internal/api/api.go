@@ -102,7 +102,8 @@ type Options struct {
 	ClientAuthFailures ratelimit.Limit // failed client authentications per address
 	ClientPerEnv       ratelimit.Limit // client calls per environment, all addresses together
 	PerDevice          ratelimit.Limit // client calls per push token
-	// DeviceLimiter holds the per-device buckets. Tokens are chosen by callers, so in
+	InboxPerSubscriber ratelimit.Limit // inbox calls per subscriber
+	// DeviceLimiter holds the per-device and inbox buckets. Tokens are chosen by callers, so in
 	// memory they must not crowd out the address and failed-login buckets. nil: Limiter.
 	DeviceLimiter ratelimit.Limiter
 
@@ -348,6 +349,7 @@ const (
 	bucketAuthFail = "authfail:"
 	bucketKey      = "key:"
 	bucketDevice   = "device:"
+	bucketInbox    = "inbox:"
 	// Client SDK buckets, apart from the server API's.
 	bucketClientIP       = "cip:"
 	bucketClientAuthFail = "cauthfail:"

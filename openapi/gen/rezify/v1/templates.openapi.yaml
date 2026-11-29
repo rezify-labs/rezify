@@ -474,6 +474,12 @@ components:
             Optional. Limits how often one subscriber receives this category from capped
              workflows. Not allowed on a critical workflow.
           $ref: '#/components/schemas/rezify.v1.FrequencyCap'
+        inbox:
+          type: boolean
+          title: inbox
+          description: |-
+            Its sends also go to the in-app inbox. Opt-outs apply there too (not to a critical
+             workflow); quiet hours and frequency caps do not.
       title: Workflow
       additionalProperties: false
 paths:
