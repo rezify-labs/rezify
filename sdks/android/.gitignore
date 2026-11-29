@@ -5,3 +5,4 @@ local.properties
 *.iml
 # The owner's Firebase app config; the sample builds without it.
 sample/google-services.json
+.kotlin/

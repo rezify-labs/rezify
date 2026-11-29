@@ -98,6 +98,24 @@ describe("Rezify", () => {
     expect(current?.endpoint).toBe("https://fcm.googleapis.com/fcm/send/e2");
   });
 
+  it("a page that leaves during a refused logout renews on the next load", async () => {
+    const s = server(true);
+    const store = new MapStore();
+    const opts = { appKey: "pk_test_x", baseUrl: "https://p", vapidPublicKey: VAPID, storage: store, fetch: s.fetchFn };
+    const r = new Rezify(opts);
+    await r.subscribe();
+    await r.login("alice", "a".repeat(64));
+    const real = navigator;
+    vi.stubGlobal("navigator", { serviceWorker: { getRegistration: async () => undefined } });
+    await r.logout();
+    vi.stubGlobal("navigator", real);
+    await new Rezify(opts).start();
+    const last = s.calls[s.calls.length - 1]!;
+    expect([last.method, endpointOf(last), last.user]).toEqual(["RegisterDevice", "https://fcm.googleapis.com/fcm/send/e2", null]);
+    await new Rezify(opts).start();
+    expect(subscribeSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("start renews a subscription made with another VAPID key", async () => {
     const s = server();
     current = makeSub(new Uint8Array(65).fill(7));

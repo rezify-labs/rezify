@@ -1,0 +1,27 @@
+name: rezify_flutter
+description: Push notifications with a self-hosted Rezify server, over the native Android and iOS SDKs.
+version: 0.1.0
+homepage: https://github.com/rezify-labs/rezify
+publish_to: none # until the native SDKs are published
+
+environment:
+  sdk: ^3.5.0
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_lints: ^5.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: io.github.rezifylabs.rezify_flutter
+        pluginClass: RezifyFlutterPlugin
+      ios:
+        pluginClass: RezifyFlutterPlugin

@@ -46,10 +46,17 @@ object Rezify {
     @JvmStatic
     fun init(context: Context, appKey: String, baseUrl: String) {
         val app = context.applicationContext
+        val client = RezifyClient(baseUrl, appKey)
         val registration = Registration(FileStore.at(app))
+        registration.setServer(appKey, baseUrl)
         registration.setAppVersion(appVersion(app))
-        state = State(app, RezifyClient(baseUrl, appKey), registration)
-        (app as? Application)?.registerActivityLifecycleCallbacks(OpenTracker)
+        val started = State(app, client, registration)
+        state = started
+        flushEarly(started)
+        (app as? Application)?.let {
+            it.unregisterActivityLifecycleCallbacks(OpenTracker) // init again: one tracker
+            it.registerActivityLifecycleCallbacks(OpenTracker)
+        }
         Notifications.ensureChannel(app)
         runCatching {
             FirebaseMessaging.getInstance().token.addOnSuccessListener { if (!it.isNullOrEmpty()) onNewToken(it) }
@@ -77,19 +84,42 @@ object Rezify {
     @JvmStatic
     fun onNewToken(token: String) {
         val s = state ?: return
+        onNewToken(s.app, token)
+    }
+
+    /** A new token can start the process before init: kept for the server of the last init. */
+    internal fun onNewToken(context: Context, token: String) {
         if (token.isEmpty()) return
-        s.registration.setToken(token)
-        scheduleSync(s.app)
+        val reg = registration(context)
+        reg.setToken(token)
+        if (reg.server != null) scheduleSync(context.applicationContext)
     }
 
     /** For apps that route notification taps themselves: pass the intent that opened the app. */
     @JvmStatic
     fun handleOpen(intent: Intent?) {
-        val s = state ?: return
         // Read only our key: another app can start the launcher with extras that fail to unparcel.
         val raw = runCatching { intent?.getStringExtra("rezify_nid") }.getOrNull() ?: return
         val nid = Registration.notificationId(mapOf("rezify_nid" to raw)) ?: return
+        val s = state ?: return keepEarly(nid)
         if (!s.registration.firstOpen(nid)) return
+        enqueueOpen(s, nid)
+    }
+
+    // A tap can arrive before init in Flutter and React Native; init reports it.
+    private val early = LinkedHashSet<String>()
+
+    private fun keepEarly(nid: String) = synchronized(early) {
+        if (early.size < 20) early.add(nid)
+        Unit
+    }
+
+    private fun flushEarly(s: State) {
+        val nids = synchronized(early) { early.toList().also { early.clear() } }
+        nids.filter { s.registration.firstOpen(it) }.forEach { enqueueOpen(s, it) }
+    }
+
+    private fun enqueueOpen(s: State, nid: String) {
         val req = OneTimeWorkRequestBuilder<OpenWorker>()
             .setInputData(workDataOf(OpenWorker.NID to nid))
             .setConstraints(online)
@@ -129,7 +159,8 @@ object Rezify {
     internal fun registration(context: Context): Registration =
         state?.registration ?: Registration(FileStore.at(context))
 
-    internal fun client(): RezifyClient? = state?.client
+    internal fun client(context: Context): RezifyClient? = state?.client
+        ?: registration(context).server?.let { (key, url) -> runCatching { RezifyClient(url, key) }.getOrNull() }
 
     private fun require() = state ?: throw IllegalStateException("call Rezify.init first")
 
@@ -210,7 +241,7 @@ internal class FileStore private constructor(private val file: File) : KeyValue 
 
 internal class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val client = Rezify.client() ?: return@withContext Result.retry() // init not run yet in this process
+        val client = Rezify.client(applicationContext) ?: return@withContext Result.retry() // init not run yet in this process
         val reg = Rezify.registration(applicationContext)
         try {
             reg.sync(client, Build.MANUFACTURER)
@@ -231,7 +262,7 @@ internal class SyncWorker(context: Context, params: WorkerParameters) : Coroutin
         val fresh = Tasks.await(fcm.token, 30, TimeUnit.SECONDS)
         if (fresh.isNullOrEmpty()) return false
         reg.setToken(fresh)
-        reg.sync(Rezify.client() ?: return false, Build.MANUFACTURER)
+        reg.sync(Rezify.client(applicationContext) ?: return false, Build.MANUFACTURER)
         true
     }.getOrElse { if (it is RezifyException && !it.retryable) true else false }
 
@@ -241,7 +272,7 @@ internal class SyncWorker(context: Context, params: WorkerParameters) : Coroutin
 internal class OpenWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val nid = inputData.getString(NID) ?: return@withContext Result.failure()
-        val client = Rezify.client() ?: return@withContext Result.retry()
+        val client = Rezify.client(applicationContext) ?: return@withContext Result.retry()
         val token = Rezify.registration(applicationContext).token ?: return@withContext Result.failure()
         try {
             client.reportOpened(token, nid)

@@ -1,7 +1,11 @@
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
+    `maven-publish`
 }
+
+group = "io.github.rezify-labs"
+version = "0.1.0"
 
 android {
     namespace = "io.github.rezifylabs.rezify"
@@ -10,13 +14,14 @@ android {
         minSdk = 23
         consumerProguardFiles("consumer-rules.pro")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "SDK_VERSION", "\"0.1.0\"")
+        buildConfigField("String", "SDK_VERSION", "\"$version\"")
     }
     buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    publishing { singleVariant("release") { withSourcesJar() } }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         warningsAsErrors = true
@@ -42,4 +47,19 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.work:work-testing:2.9.1")
+}
+
+// Not on Maven Central yet. The Flutter and React Native packages take it from Maven Local:
+// ./gradlew :rezify:publishReleasePublicationToMavenLocal
+afterEvaluate {
+    publishing.publications.create<MavenPublication>("release") {
+        artifactId = "rezify-android"
+        from(components["release"])
+        pom {
+            name = "Rezify Android SDK"
+            description = "Push notifications with a self-hosted Rezify server."
+            url = "https://github.com/rezify-labs/rezify"
+            licenses { license { name = "Apache-2.0" } }
+        }
+    }
 }

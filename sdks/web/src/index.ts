@@ -78,7 +78,7 @@ export class Rezify {
     const reg = await navigator.serviceWorker.getRegistration(this.swScope);
     if (reg) {
       // Granted but no usable subscription (expired, or the VAPID key changed): renew quietly.
-      this.registrar.setToken(await this.subscription(reg, false));
+      this.registrar.setToken(await this.subscription(reg, this.registrar.mustRenew()));
     }
     await this.sync();
   }
@@ -95,7 +95,7 @@ export class Rezify {
       ...(this.swScope ? { scope: this.swScope } : {}),
       ...(this.opts.serviceWorkerType ? { type: this.opts.serviceWorkerType } : {}),
     });
-    this.registrar.setToken(await this.subscription(reg, false));
+    this.registrar.setToken(await this.subscription(reg, this.registrar.mustRenew()));
     await this.sync();
     return true;
   }

@@ -1,0 +1,63 @@
+name: mobile-sdks
+# Slow builds, so only when a mobile SDK changes. Nothing here needs a Mac; see apple.yml.
+on:
+  push:
+    branches: [main]
+    paths: ["sdks/ios/**", "sdks/android/**", "sdks/flutter/**", "sdks/react-native/**", ".github/workflows/mobile-sdks.yml"]
+  pull_request:
+    paths: ["sdks/ios/**", "sdks/android/**", "sdks/flutter/**", "sdks/react-native/**", ".github/workflows/mobile-sdks.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: mobile-sdks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios-sdk:
+    # Tests on Linux, and a type-check of the iOS-only files against stubs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          docker run --rm -v "$PWD/sdks":/src -w /src/ios swift@sha256:ae8eacc602559b7060d5aabdfcdf69f79a9fcaac778162ec1be291b71c018331 \
+            bash -c 'swift test && ./typecheck-ios.sh'
+  flutter-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: ./gradlew --no-daemon :rezify:publishReleasePublicationToMavenLocal
+        working-directory: sdks/android
+      - run: |
+          docker run --rm -v "$PWD/sdks/flutter":/in:ro \
+            -v "$HOME/.m2/repository/io/github/rezify-labs":/root/.m2/repository/io/github/rezify-labs:ro \
+            ghcr.io/cirruslabs/flutter@sha256:46691e311715845de03a3ba4753a475476936805b29431b1f00f1816981033f8 \
+            bash -c 'cp -r /in /work && /work/scripts/check.sh'
+  react-native-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: ./gradlew --no-daemon :rezify:publishReleasePublicationToMavenLocal
+        working-directory: sdks/android
+      - run: npm ci --ignore-scripts && npm run typecheck && npm test && npm audit --audit-level=high
+        working-directory: sdks/react-native
+      - run: scripts/android-build.sh
+        working-directory: sdks/react-native

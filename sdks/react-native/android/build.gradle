@@ -1,0 +1,42 @@
+buildscript {
+  repositories {
+    google()
+    mavenCentral()
+  }
+  dependencies {
+    classpath("com.android.tools.build:gradle:8.7.3")
+    classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21")
+  }
+}
+
+rootProject.allprojects {
+  repositories {
+    google()
+    mavenCentral()
+    // The Android SDK until it is on Maven Central, and nothing else from there.
+    mavenLocal { content { includeGroup("io.github.rezify-labs") } }
+  }
+}
+
+apply plugin: "com.android.library"
+// AGP 9 compiles Kotlin itself; older versions need the plugin.
+if (!project.extensions.findByName("kotlin")) apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+android {
+  namespace = "io.github.rezifylabs.reactnative"
+  compileSdk = rootProject.ext.has("compileSdkVersion") ? rootProject.ext.compileSdkVersion : 35
+  defaultConfig { minSdk = rootProject.ext.has("minSdkVersion") ? rootProject.ext.minSdkVersion : 24 }
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
+}
+
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+
+dependencies {
+  implementation("com.facebook.react:react-android")
+  implementation("io.github.rezify-labs:rezify-android:0.1.0")
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+}
