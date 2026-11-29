@@ -61,7 +61,7 @@ Not in v1: the in-app inbox (Phase 4), rich media beyond one image, action butto
 
 ## 5. iOS, Flutter, React Native (Phase 3.4–3.5)
 
-iOS (Swift Package, APNs, `UNUserNotificationCenter`) needs a Mac or a macOS runner and an Apple Developer account (owner). Flutter and React Native wrap the native SDKs and follow them.
+iOS (Swift Package, APNs, `UNUserNotificationCenter`) needs a Mac or a macOS runner and an Apple Developer account (owner). Flutter and React Native wrap the native SDKs and follow them. Built ahead of the Mac and account on 2026-11-30 (owner): `docs/plans/2026-11-30-phase-3.4-3.5-ios-flutter-react-native.md`.
 
 ## 6. Sub-phases
 

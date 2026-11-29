@@ -67,14 +67,14 @@ describe("Registrar", () => {
     expect(api.calls[api.calls.length - 1]).toBe("register t2 as anon");
   });
 
-  it("login moves the subscription to the user; switching users moves it again", async () => {
+  it("login moves the subscription to the user; switching users frees it first", async () => {
     const r = reg();
     r.setToken("t1");
     r.login("alice", A);
     await r.sync();
     r.login("bob", B);
     await r.sync();
-    expect(api.calls).toEqual(["register t1 as alice", "register t1 as bob"]);
+    expect(api.calls).toEqual(["register t1 as alice", "deactivate t1 as alice", "register t1 as bob"]);
   });
 
   it("logout deactivates as the old user, then registers anonymously", async () => {
@@ -114,7 +114,12 @@ describe("Registrar", () => {
     expect(r.token()).toBeNull();
     expect(api.calls).toEqual(["register t1 as alice"]);
     api.failDeactivate = null;
+    // The page left before the new subscription was made: the next one still replaces it.
+    expect(reg().mustRenew()).toBe(true);
+    reg().setToken("t1");
+    expect(r.token()).toBeNull();
     r.setToken("t2");
+    expect(r.mustRenew()).toBe(false);
     expect(await r.sync()).toBe("done");
     expect(api.calls[api.calls.length - 1]).toBe("register t2 as anon");
   });

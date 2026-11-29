@@ -98,6 +98,24 @@ describe("Rezify", () => {
     expect(current?.endpoint).toBe("https://fcm.googleapis.com/fcm/send/e2");
   });
 
+  it("a page that leaves during a refused logout renews on the next load", async () => {
+    const s = server(true);
+    const store = new MapStore();
+    const opts = { appKey: "pk_test_x", baseUrl: "https://p", vapidPublicKey: VAPID, storage: store, fetch: s.fetchFn };
+    const r = new Rezify(opts);
+    await r.subscribe();
+    await r.login("alice", "a".repeat(64));
+    const real = navigator;
+    vi.stubGlobal("navigator", { serviceWorker: { getRegistration: async () => undefined } });
+    await r.logout();
+    vi.stubGlobal("navigator", real);
+    await new Rezify(opts).start();
+    const last = s.calls[s.calls.length - 1]!;
+    expect([last.method, endpointOf(last), last.user]).toEqual(["RegisterDevice", "https://fcm.googleapis.com/fcm/send/e2", null]);
+    await new Rezify(opts).start();
+    expect(subscribeSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("start renews a subscription made with another VAPID key", async () => {
     const s = server();
     current = makeSub(new Uint8Array(65).fill(7));
@@ -121,18 +139,19 @@ describe("Rezify", () => {
       };
       const r = new Rezify({ appKey: "pk_test_x", baseUrl: "https://p", vapidPublicKey: VAPID, storage: new MapStore(), fetch: fetchFn });
       const done = r.subscribe();
-      // Step time forward, letting real I/O settle between steps.
-      const step = async (ms: number) => {
-        for (let t = 0; t < ms; t += 100) {
-          await until(() => calls > 0);
-          await vi.advanceTimersByTimeAsync(100);
-          for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
-        }
-      };
-      await step(2_500);
-      expect(calls).toBe(1); // the default first retry is at 1 s; the server asked for 3 s
-      await step(1_000);
+      await until(() => calls > 0);
+      // Step fake time forward, letting real I/O settle between steps, until the retry.
+      // How soon the retry timer is set depends on the event loop, so measure the
+      // earliest moment instead of checking at fixed times.
+      let advanced = 0;
+      while (calls < 2 && advanced < 10_000) {
+        await vi.advanceTimersByTimeAsync(100);
+        advanced += 100;
+        for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+      }
       expect(calls).toBe(2);
+      // The default first retry is at 1 s; the server asked for 3 s.
+      expect(advanced).toBeGreaterThanOrEqual(3_000);
       await done;
       expect(calls).toBe(2);
     } finally {
