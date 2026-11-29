@@ -36,6 +36,9 @@ jobs:
           java-version: "17"
       - run: ./gradlew --no-daemon :rezify:publishReleasePublicationToMavenLocal
         working-directory: sdks/android
+      # The Flutter image and its build need more than the runner's free disk. After the
+      # Gradle step, which uses the runner's Android SDK.
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
       - run: |
           docker run --rm -v "$PWD/sdks/flutter":/in:ro \
             -v "$HOME/.m2/repository/io/github/rezify-labs":/root/.m2/repository/io/github/rezify-labs:ro \
