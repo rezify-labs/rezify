@@ -158,3 +158,24 @@ func TestDecodeRefusesMalformed(t *testing.T) {
 		t.Error("refused a good message")
 	}
 }
+
+// A Redis user that may not use the channel is an error, not silence.
+func TestRedisBusWithoutPermission(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Redis")
+	}
+	old := subscribeTimeout
+	subscribeTimeout = 500 * time.Millisecond
+	defer func() { subscribeTimeout = old }()
+	ctx := context.Background()
+	if err := client.Do(ctx, "ACL", "SETUSER", "nochan", "on", ">p", "~*", "resetchannels", "+@all").Err(); err != nil {
+		t.Fatal(err)
+	}
+	opts := *client.Options()
+	opts.Username, opts.Password = "nochan", "p"
+	rdb := redis.NewClient(&opts)
+	defer func() { _ = rdb.Close() }()
+	if err := NewRedis(rdb, "t-acl:").Listen(ctx, func(uuid.UUID, []uuid.UUID) {}, func() {}); err == nil {
+		t.Error("no error")
+	}
+}

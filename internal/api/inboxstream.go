@@ -82,6 +82,13 @@ func (s *inboxStream) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
+	if r.ContentLength != 0 {
+		// Over HTTP/1.1 a body that never comes would block the first write in a read,
+		// past every limit here.
+		w.Header().Set("Connection", "close")
+		refuse(w, invalid("this call takes no body"))
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), callTimeout)
 	defer cancel()
 	who, err := s.auth.caller(ctx, r.Header.Get)
@@ -145,20 +152,23 @@ func (s *inboxStream) stream(w http.ResponseWriter, r *http.Request, who clientC
 	_ = rc.SetReadDeadline(time.Time{})
 	send := func(text string) bool {
 		_ = rc.SetWriteDeadline(time.Now().Add(s.o.WriteWait))
-		_, err := w.Write([]byte(text))
-		return err == nil && rc.Flush() == nil
+		if _, err := w.Write([]byte(text)); err != nil || rc.Flush() != nil {
+			return false
+		}
+		_ = rc.SetWriteDeadline(time.Time{}) // HTTP/2 resets an idle stream whose deadline passes
+		return true
 	}
+	defer func() { _ = rc.SetWriteDeadline(time.Now().Add(s.o.WriteWait)) }() // the last chunk
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no") // nginx
 	w.WriteHeader(http.StatusOK)
-	hello := ": connected\n\n"
-	if !known {
-		hello = changedEvent(0) // nothing can be there yet
-	}
-	if !send(hello) {
+	if !send(": connected\n\n") {
 		return
+	}
+	if !known {
+		st.Empty() // as for a subscriber without items, so it reveals nothing
 	}
 	// Spread, so streams opened together are not all opened again together.
 	end := time.NewTimer(s.o.MaxAge - time.Duration(rand.Int64N(int64(s.o.MaxAge)/6+1))) //nolint:gosec // not a secret

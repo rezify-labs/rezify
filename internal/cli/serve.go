@@ -121,13 +121,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		defer closeBus()
 	}
-	var limiter ratelimit.Limiter
+	var limiter, devLimiter ratelimit.Limiter
 	if st != nil && (runAPI || runRealtime) {
 		var closeLimiter func()
 		if limiter, closeLimiter, err = rateLimiter(cfg, log); err != nil {
 			return err
 		}
 		defer closeLimiter()
+		devLimiter = deviceLimiter(limiter)
 	}
 	if st != nil && runAPI {
 		h, err := api.New(st, auth.New(st), log, api.Options{
@@ -145,7 +146,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			ClientPerEnv:       cfg.RateLimits.ClientPerEnv,
 			PerDevice:          cfg.RateLimits.PerDevice,
 			InboxPerSubscriber: cfg.RateLimits.Inbox,
-			DeviceLimiter:      deviceLimiter(limiter),
+			DeviceLimiter:      devLimiter,
 			PushServers:        pushServers.Hosts,
 
 			DashboardPerIP:          cfg.RateLimits.DashboardPerIP,
@@ -180,7 +181,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			ClientAuthFailures: cfg.RateLimits.ClientAuthFailures,
 			ClientPerEnv:       cfg.RateLimits.ClientPerEnv,
 			InboxPerSubscriber: cfg.RateLimits.Inbox,
-			DeviceLimiter:      deviceLimiter(limiter),
+			DeviceLimiter:      devLimiter,
 		}})
 	}
 

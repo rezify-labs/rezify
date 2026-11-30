@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -87,8 +88,18 @@ type Hub struct {
 	perIP      map[string]int
 	users      map[userKey]*user
 	byID       map[subKey]*user
-	dirty      map[*user]struct{}
+	dirty      map[*user]bool // true: send soon, not spread with a broadcast
+	nextFree   time.Time      // when the events given out so far have been sent
 	wake       chan struct{}
+	logged     throttle
+}
+
+// throttle lets one log line through every 10 seconds.
+type throttle struct{ last atomic.Int64 }
+
+func (t *throttle) ok() bool {
+	now := time.Now().Unix()
+	return t.last.Load()+10 <= now && t.last.Swap(now)+10 <= now
 }
 
 // NewHub returns an empty hub; Run sends its events.
@@ -96,7 +107,7 @@ func NewHub(o HubOptions) *Hub {
 	o.defaults()
 	return &Hub{
 		o: o, perIP: map[string]int{}, users: map[userKey]*user{}, byID: map[subKey]*user{},
-		dirty: map[*user]struct{}{}, wake: make(chan struct{}, 1),
+		dirty: map[*user]bool{}, wake: make(chan struct{}, 1),
 	}
 }
 
@@ -208,8 +219,11 @@ func (s *Stream) Identify(id uuid.UUID) {
 	}
 	s.u.id = id
 	h.byID[k] = s.u
-	h.mark(s.u)
+	h.mark(s.u, true)
 }
+
+// Empty sends a first event for a subscriber that does not exist yet.
+func (s *Stream) Empty() { s.offer(0, time.Now().Add(s.h.o.Gather), 0) }
 
 // Ready receives when an event is due; Take then returns it.
 func (s *Stream) Ready() <-chan struct{} { return s.ready }
@@ -230,15 +244,20 @@ func (s *Stream) Take() (unread int32, wait time.Duration, ok bool) {
 	return s.unread, 0, true
 }
 
+func (s *Stream) isPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pending
+}
+
 func (s *Stream) offer(unread int32, due time.Time, interval time.Duration) {
 	s.mu.Lock()
 	s.unread = unread
-	if !s.pending {
-		s.pending = true
-		s.due = due
-		if next := s.last.Add(interval); next.After(due) {
-			s.due = next
-		}
+	if next := s.last.Add(interval); next.After(due) {
+		due = next
+	}
+	if !s.pending || due.Before(s.due) {
+		s.pending, s.due = true, due
 	}
 	s.mu.Unlock()
 	select {
@@ -248,8 +267,8 @@ func (s *Stream) offer(unread int32, due time.Time, interval time.Duration) {
 }
 
 // mark makes a user's count due. Called with h.mu held.
-func (h *Hub) mark(u *user) {
-	h.dirty[u] = struct{}{}
+func (h *Hub) mark(u *user, soon bool) {
+	h.dirty[u] = soon || h.dirty[u]
 	select {
 	case h.wake <- struct{}{}:
 	default:
@@ -262,7 +281,7 @@ func (h *Hub) Changed(env uuid.UUID, subs []uuid.UUID) {
 	defer h.mu.Unlock()
 	for _, id := range subs {
 		if u := h.byID[subKey{env, id}]; u != nil {
-			h.mark(u)
+			h.mark(u, len(subs) == 1)
 		}
 	}
 }
@@ -272,7 +291,7 @@ func (h *Hub) ChangedAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, u := range h.byID {
-		h.mark(u)
+		h.mark(u, false)
 	}
 }
 
@@ -339,22 +358,63 @@ const (
 	countChunk    = 1000
 	countParallel = 4
 	countTimeout  = 10 * time.Second
+	// maxSoon is how many users of a round skip the spreading: one user's change, or one
+	// app opening, is not made to wait for a broadcast.
+	maxSoon = 100
 )
+
+// window is the time a round's events are spread over.
+type window struct{ start, end time.Time }
+
+func (w window) pick() time.Time {
+	d := w.end.Sub(w.start)
+	if d < 50*time.Millisecond { // a handful of streams need no spreading
+		return w.start
+	}
+	return w.start.Add(time.Duration(rand.Int64N(int64(d)))) //nolint:gosec // not a secret
+}
+
+// reserve takes a window for n events after those already given out, so rounds that
+// overlap still keep to PerSecond, unless that would delay one beyond MaxSpread. Called
+// with h.mu held.
+func (h *Hub) reserve(n int) window {
+	now := time.Now()
+	w := window{start: now}
+	if h.nextFree.After(now) {
+		w.start = h.nextFree
+	}
+	d := min(time.Duration(n)*time.Second/time.Duration(h.o.PerSecond), h.o.MaxSpread)
+	w.end = w.start.Add(d)
+	if last := now.Add(h.o.MaxSpread); w.end.After(last) {
+		w = window{last.Add(-d), last}
+	}
+	h.nextFree = w.end
+	return w
+}
 
 func (h *Hub) flush(ctx context.Context) {
 	h.mu.Lock()
 	byEnv := map[uuid.UUID][]uuid.UUID{}
+	soon := map[subKey]bool{}
 	n := 0
-	for u := range h.dirty {
+	for u, s := range h.dirty {
 		byEnv[u.key.env] = append(byEnv[u.key.env], u.id)
-		n += len(u.streams)
+		if s && len(soon) < maxSoon {
+			soon[subKey{u.key.env, u.id}] = true
+			continue
+		}
+		for _, s := range u.streams {
+			if !s.isPending() { // a pending event only gets a newer count
+				n++
+			}
+		}
 	}
 	clear(h.dirty)
-	h.mu.Unlock()
-	if n == 0 {
-		return
+	var w window
+	if n > 0 {
+		w = h.reserve(n)
 	}
-	spread := min(time.Duration(n)*time.Second/time.Duration(h.o.PerSecond), h.o.MaxSpread)
+	h.mu.Unlock()
 	g := new(errgroup.Group)
 	g.SetLimit(countParallel)
 	for env, all := range byEnv {
@@ -365,12 +425,14 @@ func (h *Hub) flush(ctx context.Context) {
 				counts, err := h.o.Count(cctx, env, ids)
 				if err != nil {
 					if ctx.Err() == nil {
-						h.o.Log.Error("realtime: unread counts failed; trying again", "err", err)
+						if h.logged.ok() {
+							h.o.Log.Error("realtime: unread counts failed; trying again", "err", err)
+						}
 						h.Changed(env, ids)
 					}
 					return nil
 				}
-				h.deliver(env, ids, counts, spread)
+				h.deliver(env, ids, counts, soon, w)
 				return nil
 			})
 		}
@@ -378,7 +440,7 @@ func (h *Hub) flush(ctx context.Context) {
 	_ = g.Wait()
 }
 
-func (h *Hub) deliver(env uuid.UUID, ids []uuid.UUID, counts map[uuid.UUID]int32, spread time.Duration) {
+func (h *Hub) deliver(env uuid.UUID, ids []uuid.UUID, counts map[uuid.UUID]int32, soon map[subKey]bool, w window) {
 	now := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -389,8 +451,8 @@ func (h *Hub) deliver(env uuid.UUID, ids []uuid.UUID, counts map[uuid.UUID]int32
 		}
 		for _, s := range u.streams {
 			due := now
-			if spread >= 50*time.Millisecond { // a handful of streams need no spreading
-				due = now.Add(time.Duration(rand.Int64N(int64(spread)))) //nolint:gosec // not a secret
+			if !soon[subKey{env, id}] {
+				due = w.pick()
 			}
 			s.offer(counts[id], due, h.o.Interval)
 		}

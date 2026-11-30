@@ -286,6 +286,15 @@ func (c *clientDevices) changeInbox(ctx context.Context, who clientCaller, step 
 	var unread int64
 	var id uuid.UUID
 	more := true
+	defer func() { // also after a later step failed: the earlier ones are committed
+		if c.bus == nil || id == uuid.Nil {
+			return
+		}
+		// The user's other devices. Only a hint, so a failure does not fail the call.
+		if err := c.bus.Publish(ctx, who.env, []uuid.UUID{id}); err != nil && busLogged.ok() {
+			c.subs.log.Warn("api: inbox change not announced", "err", err)
+		}
+	}()
 	for i := 0; more && i < inboxReadSteps; i++ {
 		err := c.subs.st.InEnv(ctx, who.env, func(q *db.Queries) error {
 			more = false
@@ -305,12 +314,6 @@ func (c *clientDevices) changeInbox(ctx context.Context, who clientCaller, step 
 		})
 		if err != nil {
 			return 0, c.subs.dbError("change inbox", err)
-		}
-	}
-	// The user's other devices. Only a hint, so a failure does not fail the call.
-	if c.bus != nil && id != uuid.Nil {
-		if err := c.bus.Publish(ctx, who.env, []uuid.UUID{id}); err != nil && busLogged.ok() {
-			c.subs.log.Warn("api: inbox change not announced", "err", err)
 		}
 	}
 	return int32(unread), nil //nolint:gosec // at most 100

@@ -72,6 +72,7 @@ func streamSetup(t *testing.T, o api.StreamOptions, ho realtime.HubOptions) stre
 type sse struct {
 	resp  *http.Response
 	lines chan string
+	err   error // why it ended, once lines is closed
 }
 
 func openStream(t *testing.T, url, pk string, who *identity, h2 bool) (*sse, int, string) {
@@ -107,6 +108,7 @@ func openStream(t *testing.T, url, pk string, who *identity, h2 bool) (*sse, int
 		for sc.Scan() {
 			s.lines <- sc.Text()
 		}
+		s.err = sc.Err()
 	}()
 	return s, resp.StatusCode, ""
 }
@@ -292,6 +294,45 @@ func TestInboxStreamBeforeTheSubscriberExists(t *testing.T) {
 	}
 	deliverToInbox(t, f.fixture, f.prod, `{"title":"hi"}`, id)
 	for s.unread(t) != 1 { //nolint:revive // the first event after it exists may precede the item
+	}
+}
+
+// Between two events a stream is idle for longer than a write may take.
+func TestInboxStreamIsIdleBetweenHeartbeats(t *testing.T) {
+	f := streamSetup(t, api.StreamOptions{Heartbeat: 700 * time.Millisecond, WriteWait: 100 * time.Millisecond, MaxAge: 2 * time.Second}, realtime.HubOptions{})
+	pk, secret := storetest.PublicKey(t, f.st, f.prod), f.secret(t, f.prod)
+	alice, _ := inboxUser(t, f.fixture, f.prod, secret, "", `{}`)
+	for _, h2 := range []bool{false, true} {
+		s, _, _ := openStream(t, f.url, pk, alice, h2)
+		s.event(t, ": hb")
+		s.event(t, ": hb")
+		s.ended(t)
+		if s.err != nil {
+			t.Errorf("h2=%v: the stream's normal end looks like a failure: %v", h2, s.err)
+		}
+	}
+}
+
+// A body that never comes must not pin the connection past every limit.
+func TestInboxStreamTakesNoBody(t *testing.T) {
+	f := streamSetup(t, api.StreamOptions{}, realtime.HubOptions{})
+	pk, secret := storetest.PublicKey(t, f.st, f.prod), f.secret(t, f.prod)
+	alice, _ := inboxUser(t, f.fixture, f.prod, secret, "", `{}`)
+	for _, extra := range []string{"Content-Length: 100", "Transfer-Encoding: chunked"} {
+		c, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", strings.TrimPrefix(f.url, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: x\r\n%s: %s\r\n%s: %s\r\n%s: %s\r\n%s\r\n\r\n", api.InboxStreamPath, api.HeaderAppKey, pk, api.HeaderSubscriberID, alice.id, api.HeaderSubscriberHash, alice.hash, extra)
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		b, err := io.ReadAll(c) // until the server closes it
+		_ = c.Close()
+		if err != nil || !strings.HasPrefix(string(b), "HTTP/1.1 400") {
+			t.Errorf("%s: %q %v", extra, b, err)
+		}
+	}
+	if n := f.hub.Streams(); n != 0 {
+		t.Errorf("%d streams", n)
 	}
 }
 

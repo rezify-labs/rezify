@@ -281,3 +281,51 @@ func TestHubConcurrentUse(t *testing.T) {
 		t.Errorf("left behind: %d streams, %d users, %d ids", h.total, len(h.users), len(h.byID))
 	}
 }
+
+// Rounds that overlap share the rate, and one user's change does not wait for them.
+func TestHubSpreadsAcrossRounds(t *testing.T) {
+	h, b, _ := startHub(t, HubOptions{PerSecond: 1000, Interval: 50 * time.Millisecond, MaxPerIP: 10_000})
+	env := uuid.New()
+	var mu sync.Mutex
+	var at []time.Duration
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range 3 {
+		ids := make([]uuid.UUID, 1000)
+		for i := range ids {
+			ids[i] = uuid.New()
+			s := open(t, h, env, ids[i].String(), "1")
+			h.mu.Lock()
+			s.u.id = ids[i]
+			h.byID[subKey{env, ids[i]}] = s.u
+			h.mu.Unlock()
+			wg.Go(func() {
+				next(t, s)
+				mu.Lock()
+				defer mu.Unlock()
+				at = append(at, time.Since(start))
+			})
+		}
+		_ = b.Publish(context.Background(), env, ids)
+		time.Sleep(100 * time.Millisecond)
+	}
+	one := open(t, h, env, "one", "1")
+	asked := time.Now()
+	one.Identify(uuid.New())
+	next(t, one)
+	if d := time.Since(asked); d > time.Second {
+		t.Errorf("a newly opened app waited %v for a broadcast", d)
+	}
+	wg.Wait()
+	for from := time.Duration(0); from < 3*time.Second; from += 500 * time.Millisecond {
+		n := 0
+		for _, d := range at {
+			if d >= from && d < from+500*time.Millisecond {
+				n++
+			}
+		}
+		if n > 750 { // 500 due; rand and scheduling
+			t.Errorf("%d events in the half second from %v", n, from)
+		}
+	}
+}

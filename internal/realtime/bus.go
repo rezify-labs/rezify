@@ -67,6 +67,9 @@ const maxPerMessage = 1000
 // publishTimeout bounds a publish whatever the caller's deadline: it is only a hint.
 const publishTimeout = 500 * time.Millisecond
 
+// subscribeTimeout is how long the first subscription may take. A var for tests.
+var subscribeTimeout = 10 * time.Second
+
 // Redis is a Bus over Redis pub/sub. Every process with streams hears every message and
 // drops the subscribers it does not hold, so one channel is enough.
 type Redis struct {
@@ -98,16 +101,22 @@ func (r *Redis) Listen(ctx context.Context, onChange func(uuid.UUID, []uuid.UUID
 	ps := r.rdb.Subscribe(ctx, r.channel)
 	defer func() { _ = ps.Close() }()
 	ch := ps.ChannelWithSubscriptions(redis.WithChannelSize(1000))
+	// go-redis tries forever and silently, also when the Redis user may not use the channel.
+	first := time.NewTimer(subscribeTimeout)
+	defer first.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-first.C:
+			return errors.New("realtime: Redis did not accept the subscription; is it reachable, and may its user use the channel " + r.channel + "?")
 		case m, ok := <-ch:
 			if !ok {
 				return errors.New("realtime: subscription closed")
 			}
 			switch m := m.(type) {
 			case *redis.Subscription:
+				first.Stop()
 				onGap()
 			case *redis.Message:
 				if env, subs, ok := decode(m.Payload); ok {

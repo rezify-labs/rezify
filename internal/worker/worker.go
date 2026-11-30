@@ -21,6 +21,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -317,12 +318,15 @@ func (o Options) toInbox(ctx context.Context, b pipeline.BatchJob, subs []subscr
 	return err
 }
 
+var announceLogged atomic.Int64 // a broadcast is many batches
+
 // announce is only a hint, so a failure does not fail the batch.
 func (o Options) announce(ctx context.Context, b pipeline.BatchJob, ids []uuid.UUID) {
 	if o.Bus == nil {
 		return
 	}
-	if err := o.Bus.Publish(ctx, b.EnvID, ids); err != nil {
+	if err := o.Bus.Publish(ctx, b.EnvID, ids); err != nil && time.Now().Unix()-announceLogged.Load() >= 10 {
+		announceLogged.Store(time.Now().Unix())
 		o.Log.Warn("worker: new inbox items not announced", "notification", b.NotificationID, "err", err)
 	}
 }
