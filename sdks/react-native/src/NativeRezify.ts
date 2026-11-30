@@ -15,6 +15,13 @@ export interface Spec extends TurboModule {
   ): Promise<void>;
   batteryGuidance(): Promise<CodegenTypes.UnsafeObject | null>;
   openBatterySettings(): Promise<boolean>;
+  inboxList(view: string, pageSize: number, pageToken: string): Promise<CodegenTypes.UnsafeObject>;
+  inboxUpdate(ids: Array<string>, action: string): Promise<number>;
+  inboxReadAll(before: string): Promise<number>;
+  /** One subscription at a time; a start while listening tells what is known again. */
+  inboxListen(): void;
+  inboxUnlisten(): void;
+  readonly onInboxChange: CodegenTypes.EventEmitter<{ unread: number; externalId: string | null }>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('Rezify');

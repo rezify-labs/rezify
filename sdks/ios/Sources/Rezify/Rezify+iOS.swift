@@ -101,10 +101,15 @@ extension Rezify {
         static func observe() {
             if observing { return }
             observing = true
+            visible.value = UIApplication.shared.applicationState != .background
+            for (name, on) in [(UIApplication.willEnterForegroundNotification, true), (UIApplication.didEnterBackgroundNotification, false)] {
+                _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in visible.value = on }
+            }
             for name in [UIApplication.willEnterForegroundNotification, UIApplication.protectedDataDidBecomeAvailableNotification] {
                 _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                     Task { @MainActor in
                         guard let s = try? current() else { return }
+                        inbox.userChanged() // readable only now, after a restart
                         registerIfAllowed(s)
                         syncInBackground(s)
                     }

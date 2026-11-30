@@ -24,7 +24,7 @@ final class FakeServer: Transport, @unchecked Sendable {
     func status(_ s: Int) { answer(Answer(status: s)) }
     func ok(_ n: Int = 1) { for _ in 0..<n { answer(Answer()) } }
 
-    private func record(_ s: Seen) -> Answer {
+    fileprivate func record(_ s: Seen) -> Answer {
         lock.lock(); defer { lock.unlock() }
         seen.append(s)
         return answers.isEmpty ? Answer() : answers.removeFirst()
@@ -37,6 +37,20 @@ final class FakeServer: Transport, @unchecked Sendable {
         await onRequest?(s)
         if a.unreachable { throw URLError(.notConnectedToInternet) }
         return (Data(a.body.utf8), HTTPURLResponse(url: r.url!, statusCode: a.status, httpVersion: "HTTP/1.1", headerFields: a.headers)!)
+    }
+}
+
+extension FakeServer {
+    /// The next answer as a stream that stays open when `hold`.
+    func stream(_ r: URLRequest) -> AsyncThrowingStream<StreamPart, Error> {
+        AsyncThrowingStream { k in
+            let s = Seen(method: r.httpMethod ?? "", path: r.url!.path, headers: r.allHTTPHeaderFields ?? [:], body: [:])
+            let a = record(s)
+            if a.unreachable { return k.finish(throwing: URLError(.notConnectedToInternet)) }
+            k.yield(.head(HTTPURLResponse(url: r.url!, statusCode: a.status, httpVersion: "HTTP/1.1", headerFields: a.headers)!))
+            for b in a.body.utf8 { k.yield(.body(Data([b]))) }
+            k.finish()
+        }
     }
 }
 

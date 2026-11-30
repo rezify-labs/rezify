@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   native: {
     start: vi.fn(), login: vi.fn(), logout: vi.fn(), requestPermission: vi.fn(), getPreferences: vi.fn(),
+    inboxList: vi.fn(), inboxUpdate: vi.fn(), inboxReadAll: vi.fn(), inboxListen: vi.fn(), inboxUnlisten: vi.fn(), onInboxChange: vi.fn(),
     setPreferences: vi.fn(), batteryGuidance: vi.fn(), openBatterySettings: vi.fn(),
   },
   platform: { OS: 'android', Version: 34 as number | string },
@@ -52,6 +53,50 @@ describe('Rezify', () => {
       [{ category: 'm', enabled: true }], { startMinute: 1, endMinute: 2, timezone: '' }, false);
     await Rezify.setPreferences([], { clearQuietHours: true });
     expect(m.native.setPreferences).toHaveBeenLastCalledWith([], null, true);
+  });
+
+  it('passes inbox calls on', async () => {
+    const item = { notificationId: 'n1', title: 'T', body: '', imageUrl: '', data: {}, category: '', createdAt: '2026-11-30T10:00:00.123456Z', read: false, archived: false };
+    m.native.inboxList.mockResolvedValue({ items: [item], nextPageToken: 'p', unread: 3 });
+    expect((await Rezify.inbox.list({ view: 'archived', pageSize: 5, pageToken: 't' })).items).toEqual([item]);
+    expect(m.native.inboxList).toHaveBeenLastCalledWith('archived', 5, 't');
+    expect(await Rezify.inbox.unread()).toBe(3);
+    expect(m.native.inboxList).toHaveBeenLastCalledWith('inbox', 1, '');
+    m.native.inboxUpdate.mockResolvedValue(2);
+    expect(await Rezify.inbox.markRead('n1')).toBe(2);
+    await Rezify.inbox.markUnread(['a', 'b']);
+    await Rezify.inbox.archive('n1');
+    await Rezify.inbox.unarchive('n1');
+    expect(m.native.inboxUpdate.mock.calls).toEqual([[['n1'], 'read'], [['a', 'b'], 'unread'], [['n1'], 'archive'], [['n1'], 'unarchive']]);
+    await Rezify.inbox.markAllRead(item);
+    expect(m.native.inboxReadAll).toHaveBeenCalledWith(item.createdAt);
+    m.native.inboxUpdate.mockRejectedValue(Object.assign(new Error('x'), { code: 'not_logged_in' }));
+    await expect(Rezify.inbox.archive('n1')).rejects.toBeInstanceOf(RezifyError);
+  });
+
+  it('shares one native subscription between inbox listeners', async () => {
+    let emit!: (c: { unread: number; externalId: string | null }) => void;
+    const remove = vi.fn();
+    m.native.onInboxChange.mockImplementation((f: typeof emit) => ((emit = f), { remove }));
+    const a: unknown[] = [], b: unknown[] = [];
+    const stopA = Rezify.inbox.onChange((c) => a.push(c.unread));
+    emit({ unread: 4, externalId: 'alice' });
+    const stopB = Rezify.inbox.onChange((c) => b.push([c.unread, c.externalId]));
+    await Promise.resolve();
+    emit({ unread: 0, externalId: null });
+    expect([a, b]).toEqual([[4, 0], [[4, 'alice'], [0, null]]]);
+    expect(m.native.inboxListen).toHaveBeenCalledOnce();
+    stopA();
+    stopA();
+    expect(m.native.inboxUnlisten).not.toHaveBeenCalled();
+    stopB();
+    expect(m.native.inboxUnlisten).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledOnce();
+    // The user may have left before the next one listens: nothing old is told.
+    const c: unknown[] = [];
+    Rezify.inbox.onChange((x) => c.push(x))();
+    await Promise.resolve();
+    expect(c).toEqual([]);
   });
 
   it('turns native errors into RezifyError and leaves others alone', async () => {

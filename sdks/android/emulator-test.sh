@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 : "${ANDROID_HOME:?set ANDROID_HOME}"
 STATE=../../dev/.state
-[ -f "$STATE/app.txt" ] && [ -s "$STATE/idv_dev" ] || { echo "run dev/up.sh, then ./live-test.sh once (it creates the secret)"; exit 1; }
+[ -f "$STATE/app.txt" ] && [ -s "$STATE/idv_dev" ] && [ -s "$STATE/live_key" ] || { echo "run dev/up.sh, then ./live-test.sh once (it creates the secret and the key)"; exit 1; }
+DEV_ENV=$(awk '/development environment/ {print $3}' "$STATE/app.txt")
 KEY=$(awk '/development environment/ {print $6}' "$STATE/app.txt")
 USER_ID="emu-$(date +%s)"
 # The secret is read from the file, not passed in argv where `ps` would show it.
@@ -27,5 +28,7 @@ until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 
 ./gradlew --no-daemon -q :rezify:connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.appKey="$KEY" \
   -Pandroid.testInstrumentationRunnerArguments.user="$USER_ID" \
-  -Pandroid.testInstrumentationRunnerArguments.hash="$HASH"
+  -Pandroid.testInstrumentationRunnerArguments.hash="$HASH" \
+  -Pandroid.testInstrumentationRunnerArguments.env="$DEV_ENV" \
+  -Pandroid.testInstrumentationRunnerArguments.serviceKey="$(cat "$STATE/live_key")"
 echo "device flow passed on the emulator"

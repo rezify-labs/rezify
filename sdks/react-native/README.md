@@ -52,6 +52,19 @@ Opens are reported on both platforms without extra code. Calls reject with `Rezi
 `code` (`not_started`, `not_logged_in`, `invalid_argument`, `server`), and for `server` the
 HTTP `status`, `retryable` and `retryAfterSeconds`.
 
+## In-app inbox
+
+```ts
+const page = await Rezify.inbox.list();                   // needs login
+await Rezify.inbox.markRead(page.items[0].notificationId); // also markUnread, archive, unarchive
+await Rezify.inbox.markAllRead(page.items[0]);            // up to the newest item the user has seen
+
+const stop = Rezify.inbox.onChange(({ unread, externalId }) => {
+  badge(unread);                                          // 100 means "99+"
+  reloadFirstPage(externalId);                            // clear it first when the user changed
+});
+```
+
 ## Developing
 
 `npm run typecheck`, `npm test`, and `scripts/android-build.sh`, which builds a fresh app with

@@ -13,3 +13,12 @@ public protocol FlutterPluginRegistrar: AnyObject {
     func addApplicationDelegate(_ d: FlutterPlugin)
 }
 public protocol FlutterPlugin: AnyObject { static func register(with registrar: FlutterPluginRegistrar) }
+public typealias FlutterEventSink = (Any?) -> Void
+public protocol FlutterStreamHandler: AnyObject {
+    func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError?
+    func onCancel(withArguments arguments: Any?) -> FlutterError?
+}
+public final class FlutterEventChannel: NSObject {
+    public init(name: String, binaryMessenger: FlutterBinaryMessenger) {}
+    public func setStreamHandler(_ h: FlutterStreamHandler?) {}
+}

@@ -83,4 +83,52 @@ void main() {
     answer = {'title': 'Allow autostart', 'steps': 'Turn it on'};
     expect((await Rezify.batteryGuidance())!.title, 'Allow autostart');
   });
+
+  test('inbox calls pass their arguments and read the answers', () async {
+    answer = {
+      'items': [
+        {
+          'notificationId': 'n1', 'title': 'T', 'body': 'B', 'imageUrl': '', 'data': {'k': 'v'},
+          'category': '', 'createdAt': '2026-11-30T10:00:00.123456Z', 'read': false, 'archived': false,
+        },
+      ],
+      'nextPageToken': 'p',
+      'unread': 3,
+    };
+    final page = await Rezify.inbox.list(view: InboxView.archived, pageSize: 5, pageToken: 't');
+    expect(calls.last.method, 'inboxList');
+    expect(calls.last.arguments, {'view': 'archived', 'pageSize': 5, 'pageToken': 't'});
+    expect(page.items.single.data, {'k': 'v'});
+    expect(DateTime.parse(page.items.single.createdAt).isUtc, isTrue);
+    expect((page.nextPageToken, page.unread), ('p', 3));
+    expect(await Rezify.inbox.unread(), 3);
+    answer = 2;
+    expect(await Rezify.inbox.markRead(['n1']), 2);
+    await Rezify.inbox.markUnread(['n1']);
+    await Rezify.inbox.archive(['n1']);
+    await Rezify.inbox.unarchive(['n1']);
+    expect(calls.skip(2).map((c) => (c.arguments as Map)['action']), ['read', 'unread', 'archive', 'unarchive']);
+    await Rezify.inbox.markAllRead(page.items.single);
+    expect(calls.last.arguments, {'before': '2026-11-30T10:00:00.123456Z'});
+    answer = PlatformException(code: 'not_logged_in');
+    await expectLater(Rezify.inbox.unread(), throwsA(isA<RezifyException>()));
+  });
+
+  test('inbox changes', () async {
+    const events = EventChannel('io.github.rezifylabs/rezify/inbox');
+    var cancelled = false;
+    messenger.setMockStreamHandler(
+      events,
+      MockStreamHandler.inline(
+        onListen: (_, sink) {
+          sink.success({'unread': 100, 'externalId': 'alice'});
+          sink.success({'unread': 0, 'externalId': null});
+        },
+        onCancel: (_) => cancelled = true,
+      ),
+    );
+    expect(await Rezify.inbox.changes.take(2).toList(), const [InboxChange(100, 'alice'), InboxChange(0, null)]);
+    await pumpEventQueue();
+    expect(cancelled, isTrue);
+  });
 }

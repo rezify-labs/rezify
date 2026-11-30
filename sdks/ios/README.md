@@ -72,6 +72,22 @@ from `didReceive`, and can pass `handlesNotifications: false` to `start`.
 Calls throw `RezifyError`; `.server` has the HTTP status (0 when the server was not reached)
 and `isRetryable`.
 
+## In-app inbox
+
+```swift
+let page = try await Rezify.inbox.list()                  // needs login
+try await Rezify.inbox.markRead(page.items[0].id)         // also markUnread, archive, unarchive
+try await Rezify.inbox.markAllRead(page.items[0])         // up to the newest item the user has seen
+
+subscription = Rezify.inbox.onChange { change in          // on the main actor, until cancelled or released
+    badge = change.unread                                 // 100 means "99+"
+    reloadFirstPage(change.externalId)                    // clear it first when the user changed
+}
+```
+
+While something listens and the app is in the foreground, the SDK keeps one connection. The
+list is your app's own UI; titles and bodies are plain text.
+
 ## Images
 
 Add a Notification Service Extension, link `RezifyNotificationService`, and make its class a
@@ -113,4 +129,6 @@ its own mirror repository; CocoaPods can use this one.
 6. Restart the phone and do not unlock it, send a push: after unlocking, the user is still
    logged in.
 7. A push with an image shows it (Notification Service Extension).
-8. An app with its own notification delegate still gets its calls.
+8. The inbox: a send with `"inbox": true` changes the count while the app is open, and after a
+   minute in the background the count is right again at once.
+9. An app with its own notification delegate still gets its calls.

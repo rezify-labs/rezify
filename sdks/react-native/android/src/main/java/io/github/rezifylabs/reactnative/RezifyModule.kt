@@ -11,6 +11,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
+import io.github.rezifylabs.rezify.InboxView
 import io.github.rezifylabs.rezify.Preference
 import io.github.rezifylabs.rezify.QuietHours
 import io.github.rezifylabs.rezify.Rezify
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 class RezifyModule(private val context: ReactApplicationContext) : NativeRezifySpec(context), ActivityEventListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile private var started = false
+    private var inboxSub: AutoCloseable? = null
 
     init {
         context.addActivityEventListener(this)
@@ -35,6 +37,7 @@ class RezifyModule(private val context: ReactApplicationContext) : NativeRezifyS
 
     override fun invalidate() {
         context.removeActivityEventListener(this)
+        inboxUnlisten()
         scope.cancel()
         super.invalidate()
     }
@@ -110,6 +113,57 @@ class RezifyModule(private val context: ReactApplicationContext) : NativeRezifyS
         val from: Context = context.currentActivity ?: context
         if (from !is Activity) intent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         intent != null && runCatching { from.startActivity(intent) }.isSuccess
+    }
+
+    override fun inboxList(view: String, pageSize: Double, pageToken: String, promise: Promise) = answer(promise) {
+        val p = Rezify.inbox.list(InboxView.valueOf(view.uppercase()), pageSize.toInt(), pageToken)
+        Arguments.createMap().apply {
+            putArray("items", Arguments.createArray().apply {
+                p.items.forEach { i ->
+                    pushMap(Arguments.createMap().apply {
+                        putString("notificationId", i.notificationId)
+                        putString("title", i.title)
+                        putString("body", i.body)
+                        putString("imageUrl", i.imageUrl)
+                        putMap("data", Arguments.createMap().apply { i.data.forEach { (k, v) -> putString(k, v) } })
+                        putString("category", i.category)
+                        putString("createdAt", i.createdAt)
+                        putBoolean("read", i.read)
+                        putBoolean("archived", i.archived)
+                    })
+                }
+            })
+            putString("nextPageToken", p.nextPageToken)
+            putInt("unread", p.unread)
+        }
+    }
+
+    override fun inboxUpdate(ids: ReadableArray, action: String, promise: Promise) = answer(promise) {
+        val all = (0 until ids.size()).map { ids.getString(it).orEmpty() }.toTypedArray()
+        when (action) {
+            "read" -> Rezify.inbox.markRead(*all)
+            "unread" -> Rezify.inbox.markUnread(*all)
+            "archive" -> Rezify.inbox.archive(*all)
+            "unarchive" -> Rezify.inbox.unarchive(*all)
+            else -> throw IllegalArgumentException("unknown action $action")
+        }
+    }
+
+    override fun inboxReadAll(before: String, promise: Promise) = answer(promise) { Rezify.inbox.markAllRead(before) }
+
+    @Synchronized override fun inboxListen() {
+        inboxSub?.close()
+        inboxSub = Rezify.inbox.onChange {
+            emitOnInboxChange(Arguments.createMap().apply {
+                putInt("unread", it.unread)
+                putString("externalId", it.externalId)
+            })
+        }
+    }
+
+    @Synchronized override fun inboxUnlisten() {
+        inboxSub?.close()
+        inboxSub = null
     }
 
     override fun onNewIntent(intent: Intent) {
