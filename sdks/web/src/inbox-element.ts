@@ -1,7 +1,7 @@
 import type { InboxItem } from "./client.js";
 import type { Rezify } from "./index.js";
 import type { InboxChange } from "./inbox.js";
-import { safeUrl } from "./url.js";
+import { sameOriginUrl } from "./url.js";
 
 /** Texts of the element; set `labels` to translate them. */
 export interface InboxLabels {
@@ -15,8 +15,8 @@ export interface InboxLabels {
   empty: string;
   more: string;
   error: string;
+  changeError: string;
   retry: string;
-  close: string;
 }
 
 export const defaultLabels: InboxLabels = {
@@ -29,8 +29,8 @@ export const defaultLabels: InboxLabels = {
   empty: "You're all caught up",
   more: "Show more",
   error: "Could not load your notifications.",
+  changeError: "That did not work. Try again.",
   retry: "Try again",
-  close: "Close",
 };
 
 /**
@@ -44,6 +44,12 @@ export interface RezifyInboxElement extends HTMLElement {
   labels: Partial<InboxLabels>;
   open(): void;
   close(): void;
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "rezify-inbox": RezifyInboxElement;
+  }
 }
 
 const CSS = `
@@ -98,6 +104,7 @@ li:hover .archive, .archive:focus-visible { opacity: 1; }
 .archive svg { width: 16px; height: 16px; }
 .note { margin: 0; padding: 36px 24px; text-align: center; font-size: 14px; color: var(--_muted); }
 .note .link { display: block; margin: 10px auto 0; }
+.oops { margin: 0; padding: 10px 16px; font-size: 13px; background: var(--_hover); border-bottom: 1px solid var(--_line); }
 .more { width: 100%; padding: 12px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 `;
@@ -110,12 +117,12 @@ const ARCHIVE = ["M21 8v13H3V8", "M1 3h22v5H1z", "M10 12h4"];
  *
  * ```ts
  * defineRezifyInbox();
- * document.querySelector("rezify-inbox").rezify = rezify;
+ * document.querySelector("rezify-inbox")!.rezify = rezify;
  * ```
  *
  * Choosing an item marks it read and fires a cancelable `rezify-open` event with the item
  * in `detail`; unless it is cancelled, the page goes to the item's `url` data when that is
- * on this origin.
+ * on this origin. Otherwise it stays.
  */
 export function defineRezifyInbox(name = "rezify-inbox"): void {
   if (customElements.get(name)) return;
@@ -134,9 +141,22 @@ function elementClass(): CustomElementConstructor {
     private next = "";
     private owner: string | null = null;
     private count = 0;
-    private state: "idle" | "loading" | "ready" | "error" = "idle";
-    /** Grows with every load, so a slower, older answer is dropped. */
-    private loads = 0;
+    private state: "idle" | "ready" | "error" = "idle";
+    /** Grows when the list is another user's or another SDK's: older answers are dropped. */
+    private epoch = 0;
+    /** Grows with every change made here: a read started before one holds the old state. */
+    private version = 0;
+    private changing = 0;
+    /** Grows with every count received: a read started before it must not set the count. */
+    private counted = 0;
+    /** One read at a time; what was asked meanwhile follows. */
+    private reading = false;
+    private wantLoad = false;
+    private wantMore = false;
+    private moreFailed = false;
+    private changeFailed = false;
+    private lastLoad = 0;
+    private timer: ReturnType<typeof setTimeout> | undefined;
     private shown = false;
     private readonly root: ShadowRoot;
     private readonly bell: HTMLButtonElement;
@@ -193,6 +213,7 @@ function elementClass(): CustomElementConstructor {
       this.sdk = r;
       this.reset();
       if (this.isConnected) this.listen();
+      if (!r) this.hide();
     }
 
     get labels(): Partial<InboxLabels> {
@@ -222,15 +243,22 @@ function elementClass(): CustomElementConstructor {
       document.removeEventListener("pointerdown", this.outside);
       document.removeEventListener("keydown", this.onKey);
       this.hide();
+      this.reset(); // the user may change before it is back
     }
 
     open(): void {
       if (this.shown || !this.sdk) return;
       this.shown = true;
       this.panel.hidden = false;
+      // Rows read long ago may be out of date: start from the first page.
+      this.items = [];
+      this.next = "";
+      this.state = this.owner === null ? "ready" : "idle";
+      this.moreFailed = this.changeFailed = false;
+      this.version++;
       this.render();
-      this.panel.focus();
-      void this.load();
+      this.panel.focus({ preventScroll: true });
+      this.load();
     }
 
     close(): void {
@@ -243,7 +271,8 @@ function elementClass(): CustomElementConstructor {
     private hide(): void {
       this.shown = false;
       this.panel.hidden = true;
-      this.render();
+      clearTimeout(this.timer);
+      this.renderBell();
     }
 
     /** Escape closes it, also when what had the focus was replaced by an update. */
@@ -265,137 +294,205 @@ function elementClass(): CustomElementConstructor {
       this.stop = null;
     }
 
+    /** Forgets everything of a user, in the page too. */
     private reset(): void {
-      this.loads++;
+      this.epoch++;
+      this.counted++;
+      clearTimeout(this.timer);
       this.items = [];
       this.next = "";
       this.count = 0;
       this.owner = null;
-      this.state = "idle";
+      this.state = "ready";
+      this.wantLoad = this.wantMore = this.moreFailed = this.changeFailed = false;
+      this.listBox.replaceChildren();
       this.render();
     }
 
     private onChange(c: InboxChange): void {
-      if (c.externalId !== this.owner) {
-        // Never show one user's items to the next.
+      if (c.externalId === null || c.externalId !== this.owner) {
         this.reset();
         this.owner = c.externalId;
+        if (c.externalId !== null) this.state = "idle";
       }
       this.count = c.unread;
+      this.counted++;
       this.renderBell();
-      if (c.externalId === null) {
-        this.state = "ready"; // nobody signed in: an empty list
-        this.render();
-      } else if (this.changing > 0) {
-        this.missed = true;
-      } else if (this.shown) {
-        void this.load();
-      }
+      // What this element changed is already shown.
+      if (!(c.own && this.changing > 0)) this.load();
     }
 
-    /** Our own changes in flight: a read now could show the state before them. */
-    private changing = 0;
-    private missed = false;
+    /** Reads the rows shown, now or soon after the last time; keeps them until it is done. */
+    private load(): void {
+      if (!this.shown || this.owner === null) return this.render();
+      clearTimeout(this.timer);
+      if (this.reading || this.changing > 0) {
+        this.wantLoad = true;
+        return;
+      }
+      const wait = this.lastLoad + LOAD_INTERVAL_MS - Date.now();
+      if (wait > 0 && this.state === "ready") this.timer = setTimeout(() => void this.loadNow(), wait);
+      else void this.loadNow();
+    }
 
-    /** Reads the first page; keeps what is shown until it is there. */
-    private async load(): Promise<void> {
-      const n = ++this.loads;
-      if (this.items.length === 0) {
-        this.state = "loading";
-        this.render();
-      }
-      try {
-        const page = await this.sdk!.inbox.list({ pageSize: 20 });
-        if (n !== this.loads) return;
-        // Pages read with "more" stay when they continue this one.
-        const last = page.items[page.items.length - 1];
-        const at = last ? this.items.findIndex((i) => i.notificationId === last.notificationId) : -1;
-        if (at >= 0 && at + 1 < this.items.length) {
-          this.items = [...page.items, ...this.items.slice(at + 1)];
-        } else {
-          this.items = page.items;
-          this.next = page.nextPageToken;
-        }
-        this.count = page.unread;
-        this.state = "ready";
-      } catch {
-        if (n !== this.loads) return;
-        if (this.items.length === 0) this.state = "error";
-      }
+    private async loadNow(): Promise<void> {
+      const { epoch, version, counted } = this;
+      if (this.reading || !this.sdk || !this.shown || this.owner === null) return;
+      this.reading = true;
+      this.lastLoad = Date.now();
       this.render();
+      try {
+        const rows: InboxItem[] = [];
+        const want = this.items.length;
+        let next = "";
+        let unread = 0;
+        for (let n = 0; n < MAX_PAGES; n++) {
+          const page = await this.sdk.inbox.list({ pageSize: Math.min(50, Math.max(PAGE, want)), ...(next ? { pageToken: next } : {}) });
+          if (epoch !== this.epoch) return;
+          if (n === 0) unread = page.unread;
+          append(rows, page.items);
+          next = page.nextPageToken;
+          if (!next || rows.length >= want) break;
+        }
+        if (version !== this.version) {
+          this.wantLoad = true;
+          return;
+        }
+        this.items = rows;
+        this.next = next;
+        this.state = "ready";
+        this.moreFailed = false;
+        if (counted === this.counted) this.count = unread;
+      } catch {
+        if (epoch === this.epoch && this.items.length === 0) this.state = "error";
+      } finally {
+        this.done(epoch);
+      }
     }
 
     private async more(): Promise<void> {
-      const n = ++this.loads;
+      if (this.reading) {
+        this.wantMore = true;
+        return;
+      }
+      const { epoch, version, next } = this;
+      if (!next || !this.sdk) return;
+      this.reading = true;
+      this.moreFailed = false;
+      let first: InboxItem | undefined;
       try {
-        const page = await this.sdk!.inbox.list({ pageSize: 20, pageToken: this.next });
-        if (n !== this.loads) return;
-        const have = new Set(this.items.map((i) => i.notificationId));
-        const added = page.items.filter((i) => !have.has(i.notificationId));
-        this.items = [...this.items, ...added];
+        const page = await this.sdk.inbox.list({ pageSize: PAGE, pageToken: next });
+        if (epoch !== this.epoch) return;
+        if (next !== this.next) return; // the list was opened again meanwhile
+        first = append(this.items, page.items)[0];
         this.next = page.nextPageToken;
-        this.render();
-        if (added[0]) (this.listBox.querySelector(`[data-id="${quoted(added[0].notificationId)}"] .item`) as HTMLElement | null)?.focus();
+        if (version !== this.version) this.wantLoad = true;
       } catch {
-        // The button stays, to try again.
+        if (epoch === this.epoch) this.moreFailed = true;
+      } finally {
+        this.done(epoch);
+      }
+      if (first && this.shown && epoch === this.epoch) this.focusKey(`item:${first.notificationId}`, false);
+    }
+
+    /** After a read: what was asked for meanwhile. */
+    private done(epoch: number): void {
+      this.reading = false;
+      this.render();
+      if (epoch !== this.epoch) return this.load(); // for the user there is now
+      if (this.wantMore) {
+        this.wantMore = false;
+        void this.more();
+      } else if (this.wantLoad) {
+        this.wantLoad = false;
+        this.load();
       }
     }
 
-    /** Shows a change at once, and reads again if the server refuses it. */
-    private async change(apply: () => void, send: () => Promise<number>): Promise<void> {
-      this.loads++; // a read in flight holds the old state
+    /** Shows a change at once, and takes it back if the server refuses it. */
+    private async change(apply: () => void, undo: () => void, send: () => Promise<number>): Promise<void> {
+      const { epoch } = this;
+      this.version++;
+      this.changing++;
+      this.changeFailed = false;
       apply();
       this.render();
-      this.changing++;
-      const owner = this.owner;
       try {
         const n = await send();
-        if (owner === this.owner) this.count = n;
-        this.renderBell();
+        if (epoch === this.epoch) this.count = n;
       } catch {
-        this.missed = true;
-      } finally {
-        if (--this.changing === 0 && this.missed) {
-          this.missed = false;
-          if (this.shown && this.sdk) void this.load();
+        if (epoch === this.epoch) {
+          undo();
+          this.version++;
+          this.changeFailed = true;
         }
       }
+      this.changing--;
+      this.render();
+      if (this.changing === 0 && this.wantLoad && !this.reading) {
+        this.wantLoad = false;
+        this.load();
+      }
+    }
+
+    private setRead(ids: Set<string>, read: boolean): void {
+      this.items = this.items.map((i) => (ids.has(i.notificationId) ? { ...i, read } : i));
     }
 
     private async readAll(): Promise<void> {
       const newest = this.items[0];
-      if (!newest) return;
+      if (!newest || !this.sdk) return;
+      const sdk = this.sdk;
+      const ids = new Set(this.items.filter((i) => !i.read).map((i) => i.notificationId));
       await this.change(
-        () => (this.items = this.items.map((i) => ({ ...i, read: true }))),
-        () => this.sdk!.inbox.markAllRead(newest),
+        () => this.setRead(ids, true),
+        () => this.setRead(ids, false),
+        () => sdk.inbox.markAllRead(newest),
       );
     }
 
     private choose(item: InboxItem): void {
+      if (!this.sdk) return;
+      const sdk = this.sdk;
       const event = new CustomEvent<InboxItem>("rezify-open", { detail: item, bubbles: true, composed: true, cancelable: true });
       const go = this.dispatchEvent(event);
-      const url = item.data.url ? safeUrl(item.data.url, location.origin, "/") : null;
+      const url = sameOriginUrl(item.data.url, location.origin);
+      const ids = new Set([item.notificationId]);
       const read = item.read
         ? Promise.resolve()
         : this.change(
-            () => (this.items = this.items.map((i) => (i.notificationId === item.notificationId ? { ...i, read: true } : i))),
-            () => this.sdk!.inbox.markRead(item.notificationId),
+            () => this.setRead(ids, true),
+            () => this.setRead(ids, false),
+            () => sdk.inbox.markRead(item.notificationId),
           );
-      if (!go) return;
       this.close();
       // Leaving at once would cut off the call that marks it read; a slow one does not hold the page.
-      if (url) void Promise.race([read, new Promise((r) => setTimeout(r, 1500))]).then(() => location.assign(url));
+      if (go && url) void Promise.race([read, new Promise((r) => setTimeout(r, 1500))]).then(() => location.assign(url));
     }
 
     private async archiveItem(item: InboxItem): Promise<void> {
+      if (!this.sdk) return;
+      const sdk = this.sdk;
       const at = this.items.findIndex((i) => i.notificationId === item.notificationId);
+      if (at < 0) return;
       const sent = this.change(
         () => (this.items = this.items.filter((i) => i.notificationId !== item.notificationId)),
-        () => this.sdk!.inbox.archive(item.notificationId),
+        () => {
+          if (this.items.some((i) => i.notificationId === item.notificationId)) return;
+          const before = this.items.findIndex((i) => i.createdAt < item.createdAt);
+          this.items = before < 0 ? [...this.items, item] : [...this.items.slice(0, before), item, ...this.items.slice(before)];
+        },
+        () => sdk.inbox.archive(item.notificationId),
       );
-      const rows = this.listBox.querySelectorAll<HTMLElement>(".item");
-      (rows[Math.min(at, rows.length - 1)] ?? this.panel).focus(); // the button is gone
+      const near = this.items[Math.min(at, this.items.length - 1)];
+      this.focusKey(near ? `item:${near.notificationId}` : "", false); // the button is gone
       await sent;
+    }
+
+    /** Focuses a control of the list, or the panel when it is gone. */
+    private focusKey(key: string, quiet: boolean): void {
+      const found = Array.from(this.listBox.querySelectorAll<HTMLElement>("[data-key]")).find((e) => e.dataset.key === key);
+      (found ?? this.panel).focus({ preventScroll: quiet });
     }
 
     private renderBell(): void {
@@ -413,43 +510,46 @@ function elementClass(): CustomElementConstructor {
       this.heading.textContent = t.title;
       this.allRead.textContent = t.markAllRead;
       if (!this.shown) return;
-      const focused = (this.root.activeElement?.closest("[data-id]") as HTMLElement | null)?.dataset.id;
-      const focusedClass = this.root.activeElement?.classList.contains("archive") ? ".archive" : ".item";
+      const focused = this.listBox.contains(this.root.activeElement) ? ((this.root.activeElement as HTMLElement).dataset.key ?? "") : null;
       const top = this.listBox.scrollTop;
       const out: Node[] = [];
+      const ask = (label: string, key: string, cls: string, onClick: () => void) => {
+        const b = button(cls, onClick);
+        b.textContent = label;
+        b.dataset.key = key;
+        return b;
+      };
+      const alert = (text: string, cls: string) => {
+        const p = el("div", cls, text);
+        p.setAttribute("role", "alert");
+        return p;
+      };
+      if (this.changeFailed) out.push(alert(t.changeError, "oops"));
       if (this.items.length > 0) {
         const list = el("ul", "");
         for (const i of this.items) list.append(this.row(i));
         out.push(list);
-        if (this.next) {
-          const more = button("link more", () => void this.more());
-          more.textContent = t.more;
-          out.push(more);
-        }
-      } else if (this.state === "error") {
-        const p = el("div", "note", t.error);
-        p.setAttribute("role", "alert");
-        const again = button("link", () => void this.load());
-        again.textContent = t.retry;
-        p.append(again);
+      }
+      if (this.next) {
+        if (this.moreFailed) out.push(alert(t.error, "oops"));
+        out.push(ask(this.moreFailed ? t.retry : t.more, "more", "link more", () => void this.more()));
+      } else if (this.items.length === 0 && this.state === "error") {
+        const p = alert(t.error, "note");
+        p.append(ask(t.retry, "retry", "link", () => this.load()));
         out.push(p);
-      } else if (this.state === "ready" && this.next) {
-        const more = button("link more", () => void this.more());
-        more.textContent = t.more;
-        out.push(more);
-      } else {
+      } else if (this.items.length === 0) {
         out.push(el("p", "note", this.state === "ready" ? t.empty : "…"));
       }
-      this.listBox.setAttribute("aria-busy", String(this.state === "loading"));
+      this.listBox.setAttribute("aria-busy", String(this.state === "idle"));
       this.listBox.replaceChildren(...out);
+      if (focused !== null) this.focusKey(focused, true);
       this.listBox.scrollTop = top;
-      if (focused) (this.listBox.querySelector(`[data-id="${quoted(focused)}"] ${focusedClass}`) as HTMLElement | null)?.focus();
     }
 
     private row(i: InboxItem): HTMLElement {
       const li = el("li", i.read ? "" : "is-unread");
-      li.dataset.id = i.notificationId;
       const b = button("item", () => this.choose(i));
+      b.dataset.key = `item:${i.notificationId}`;
       const text = el("span", "text");
       if (!i.read) text.append(el("span", "sr", `${this.texts.unread}: `));
       text.append(el("span", "title", i.title));
@@ -467,6 +567,7 @@ function elementClass(): CustomElementConstructor {
         b.append(img);
       }
       const archive = button("archive", () => void this.archiveItem(i));
+      archive.dataset.key = `archive:${i.notificationId}`;
       archive.title = this.texts.archive;
       archive.setAttribute("aria-label", `${this.texts.archive}: ${i.title}`);
       archive.append(icon(ARCHIVE));
@@ -504,7 +605,19 @@ function icon(paths: string[]): SVGElement {
   return svg;
 }
 
-const quoted = (s: string) => s.replace(/["\\]/g, "\\$&");
+const PAGE = 20;
+/** At most this many pages are read again when something changes. */
+const MAX_PAGES = 5;
+/** Changes that come together are read together. */
+const LOAD_INTERVAL_MS = 2000;
+
+/** Adds the rows not there yet, and returns them. */
+function append(rows: InboxItem[], more: InboxItem[]): InboxItem[] {
+  const have = new Set(rows.map((i) => i.notificationId));
+  const added = more.filter((i) => !have.has(i.notificationId));
+  rows.push(...added);
+  return added;
+}
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [["day", 86_400], ["hour", 3600], ["minute", 60]];
 

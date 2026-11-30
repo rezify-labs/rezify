@@ -217,6 +217,7 @@ export class RezifyClient implements ClientApi, InboxApi {
     const ctl = typeof AbortController === "undefined" ? undefined : new AbortController();
     const timer = ctl ? setTimeout(() => ctl.abort(), this.timeoutMs) : undefined;
     let res: Response;
+    let text: string;
     try {
       res = await this.fetchFn(`${this.base}/rezify.v1.ClientService/${method}`, {
         method: "POST",
@@ -226,13 +227,13 @@ export class RezifyClient implements ClientApi, InboxApi {
         credentials: "omit",
         cache: "no-store",
       });
+      text = await res.text(); // within the timeout too
     } catch {
       // The cause can name the host; the token and hash never reach it.
       throw new RezifyError(0, "network error", true);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
-    const text = await res.text().catch(() => "");
     if (res.ok) return parse(text) ?? {};
     throw refused(res, text);
   }

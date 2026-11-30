@@ -54,11 +54,11 @@ Or the ready-made bell and list, a custom element with no dependencies:
 ```ts
 import { defineRezifyInbox } from "@rezify-labs/web/inbox-element";
 defineRezifyInbox();
-document.querySelector("rezify-inbox").rezify = rezify;   // <rezify-inbox></rezify-inbox>
+document.querySelector("rezify-inbox")!.rezify = rezify;   // <rezify-inbox></rezify-inbox>
 ```
 
 It fires a cancelable `rezify-open` event (the item in `detail`), then opens the item's
-`url` data when that is on this origin. `theme="light|dark|auto"`, `placement="start"`,
+`url` data when that is on this origin; another origin's is left to you. `theme="light|dark|auto"`, `placement="start"`,
 `labels` for translations, `--rezify-*` CSS properties for the look (see `src/inbox-element.ts`).
 It shows content as text only and needs no `'unsafe-inline'`.
 

@@ -28,7 +28,7 @@ const rezify = new Rezify({ appKey: "pk_live_...", baseUrl: "https://push.exampl
 await rezify.login(user.id, hashFromYourBackend);
 
 defineRezifyInbox();
-document.querySelector("rezify-inbox").rezify = rezify;
+document.querySelector("rezify-inbox")!.rezify = rezify;
 ```
 
 ```html
@@ -39,8 +39,10 @@ document.querySelector("rezify-inbox").rezify = rezify;
 
 ```ts
 inbox.addEventListener("rezify-open", (e) => {
+  const { url } = (e as CustomEvent<InboxItem>).detail.data;
+  if (!url || !/^\/(?!\/)/.test(url)) return;   // only paths of your own site
   e.preventDefault();
-  router.push(e.detail.data.url);
+  router.push(url);
 });
 ```
 
@@ -49,7 +51,7 @@ inbox.addEventListener("rezify-open", (e) => {
 | `placement="start"` | Opens the list toward the other side (a bell on the left of the page) |
 | `theme` | `light` (default), `dark` or `auto` (as the system) |
 | `labels` property | The texts, for another language |
-| `--rezify-accent`, `--rezify-background`, `--rezify-text`, `--rezify-muted`, `--rezify-border`, `--rezify-hover`, `--rezify-badge`, `--rezify-radius`, `--rezify-font`, `--rezify-bell`, `--rezify-z-index` | CSS custom properties |
+| `--rezify-accent`, `--rezify-background`, `--rezify-text`, `--rezify-muted`, `--rezify-border`, `--rezify-hover`, `--rezify-badge`, `--rezify-on-badge`, `--rezify-radius`, `--rezify-font`, `--rezify-bell`, `--rezify-z-index` | CSS custom properties |
 
 The element needs no `'unsafe-inline'` in your Content Security Policy; allow your Rezify server in `connect-src`, and `https:` images in `img-src` if your notifications have pictures.
 
@@ -63,7 +65,7 @@ await rezify.inbox.markAllRead(items[0]);        // up to the newest item the us
 
 const stop = rezify.inbox.onChange(({ unread, externalId }) => {
   showBadge(unread);                             // 100 means "99+"
-  reloadFirstPage();                             // clear it first when externalId changed
+  reloadFirstPage();                             // clear it first when externalId changed (null: signed out)
 });
 ```
 

@@ -126,7 +126,7 @@ export class Rezify {
    */
   async login(externalId: string, hash: string): Promise<void> {
     this.registrar.login(externalId, hash);
-    this.inbox.userChanged();
+    this.inbox.userChanged(true);
     await this.sync();
   }
 
