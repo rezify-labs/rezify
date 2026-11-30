@@ -87,7 +87,7 @@ val sub = Rezify.inbox.onChange { change ->               // on the main thread,
 
 While something listens and the app is on screen, the SDK keeps one connection. The list is
 your app's own UI; titles and bodies are plain text. An answer that comes after the user
-changed is dropped with an `IllegalStateException`.
+changed is dropped with a `UserChangedException`.
 
 ## Permission and battery savers
 

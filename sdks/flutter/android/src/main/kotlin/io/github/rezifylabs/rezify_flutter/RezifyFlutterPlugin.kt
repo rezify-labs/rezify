@@ -20,6 +20,7 @@ import io.github.rezifylabs.rezify.Preference
 import io.github.rezifylabs.rezify.QuietHours
 import io.github.rezifylabs.rezify.Rezify
 import io.github.rezifylabs.rezify.RezifyException
+import io.github.rezifylabs.rezify.UserChangedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -152,6 +153,8 @@ class RezifyFlutterPlugin :
                     "server", e.message,
                     mapOf("status" to e.status, "retryable" to e.retryable, "retryAfterSeconds" to e.retryAfterSeconds),
                 )
+            } catch (e: UserChangedException) {
+                result.error("user_changed", e.message, null)
             } catch (e: IllegalStateException) {
                 result.error(if (started) "not_logged_in" else "not_started", e.message, null)
             } catch (e: Exception) {

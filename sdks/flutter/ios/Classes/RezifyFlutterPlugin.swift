@@ -120,6 +120,7 @@ public final class RezifyFlutterPlugin: NSObject, FlutterPlugin, FlutterStreamHa
         switch e {
         case .notStarted: return FlutterError(code: "not_started", message: message, details: nil)
         case .notLoggedIn: return FlutterError(code: "not_logged_in", message: message, details: nil)
+        case .userChanged: return FlutterError(code: "user_changed", message: message, details: nil)
         case .invalidArgument: return FlutterError(code: "invalid_argument", message: message, details: nil)
         case .server(let status, _, let after):
             var d: [String: Any] = ["status": status, "retryable": e.isRetryable]

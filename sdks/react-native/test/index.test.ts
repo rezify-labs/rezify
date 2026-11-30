@@ -99,6 +99,25 @@ describe('Rezify', () => {
     expect(c).toEqual([]);
   });
 
+  it('tells a late inbox listener nothing of the user before, and survives a listener that throws', async () => {
+    let emit!: (c: { unread: number; externalId: string | null }) => void;
+    m.native.onInboxChange.mockImplementation((f: typeof emit) => ((emit = f), { remove: vi.fn() }));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const stops = [Rezify.inbox.onChange(() => { throw new Error('x'); })];
+    const got: unknown[] = [];
+    emit({ unread: 5, externalId: 'alice' });
+    m.native.login.mockImplementation(async () => emit({ unread: 6, externalId: 'alice' })); // told before it is done
+    await Rezify.login('bob', 'h');
+    stops.push(Rezify.inbox.onChange((c) => got.push(c.externalId)));
+    await Promise.resolve();
+    expect(got).toEqual([]);
+    expect(m.native.inboxListen).toHaveBeenCalledTimes(2); // asks native instead
+    emit({ unread: 0, externalId: 'bob' });
+    expect(got).toEqual(['bob']);
+    expect(error).toHaveBeenCalled();
+    stops.forEach((s) => s());
+  });
+
   it('turns native errors into RezifyError and leaves others alone', async () => {
     m.native.getPreferences.mockRejectedValue(
       Object.assign(new Error('slow down'), { code: 'server', userInfo: { status: 429, retryable: true, retryAfterSeconds: 7 } }));

@@ -276,6 +276,19 @@ class InboxTest {
         assertEquals(listOf("alice" to 0, null to 0), got)
     }
 
+    @Test fun anEarlierListenerThatSignsOutOrClosesKeepsTheOldUsersChangeFromLaterOnes() = run {
+        val later = mutableListOf<InboxChange>()
+        var second: AutoCloseable? = null
+        inbox.onChange { if (it.unread == 7) become(null) else if (it.unread == 8) second?.close() }
+        second = inbox.onChange { later += it }
+        go(0)
+        api.streams[0].changed(8)
+        assertEquals(listOf(InboxChange(0, "alice")), later)
+        second = inbox.onChange { later += it }
+        api.streams[0].changed(7)
+        assertEquals(listOf(InboxChange(0, "alice"), InboxChange(8, "alice"), InboxChange(0, null)), later)
+    }
+
     @Test fun aClosedListenerGetsNothingMore() = run {
         val sub = listen()
         go(0)
@@ -289,7 +302,7 @@ class InboxTest {
     @Test fun callsNeedAUserAndDropAnAnswerThatComesAfterTheyChanged() = run {
         listen()
         api.during = { who = bob }
-        assertEquals("the user changed", runCatching { inbox.list() }.exceptionOrNull()?.message)
+        assertTrue(runCatching { inbox.list() }.exceptionOrNull() is UserChangedException)
         who = alice
         api.unread = 5
         assertEquals("the user changed", runCatching { inbox.archive("a") }.exceptionOrNull()?.message)

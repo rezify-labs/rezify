@@ -50,6 +50,9 @@ data class InboxPage(val items: List<InboxItem>, val nextPageToken: String, val 
  */
 data class InboxChange(val unread: Int, val externalId: String?)
 
+/** The user changed before the answer came: it was for the one before. Not worth a retry. */
+class UserChangedException internal constructor() : IllegalStateException("the user changed")
+
 internal enum class InboxAction { READ, UNREAD, ARCHIVE, UNARCHIVE }
 
 internal interface InboxApi {
@@ -77,8 +80,8 @@ internal data class InboxTiming(
 
 /**
  * The signed-in user's in-app inbox. Every call needs [Rezify.login] first and throws
- * [RezifyException], or IllegalStateException when nobody is signed in or the user changed
- * before the answer came.
+ * [RezifyException], [UserChangedException] when the user changed before the answer came, or
+ * another IllegalStateException when nobody is signed in.
  *
  * ```kotlin
  * val page = Rezify.inbox.list()
@@ -191,7 +194,7 @@ class Inbox internal constructor(
         return changed {
             var unread = 0
             for (part in all.chunked(MAX_IDS)) {
-                check(isCurrent(this)) { USER_CHANGED }
+                if (!isCurrent(this)) throw UserChangedException()
                 unread = api.updateInbox(identity, part, action)
             }
             unread
@@ -213,7 +216,7 @@ class Inbox internal constructor(
     /** Runs a call as [s]; its answer is dropped if the user changes meanwhile. */
     private suspend fun <T> asUser(s: Session, call: Session.() -> T): T {
         val out = withContext(io) { s.call() }
-        check(isCurrent(s)) { USER_CHANGED }
+        if (!isCurrent(s)) throw UserChangedException()
         return out
     }
 
@@ -230,8 +233,11 @@ class Inbox internal constructor(
         val c = InboxChange(unread, of?.identity?.externalId)
         deliver {
             // The user may have changed while this waited for the main thread.
-            val still = synchronized(lock) { if (if (of == null) current == null else of.sameUser(current)) to.filter { it in listeners } else emptyList() }
-            still.forEach { it(c) }
+            // An earlier listener may also sign them out or close a later one.
+            for (l in to) {
+                val still = synchronized(lock) { l in listeners && if (of == null) current == null else of.sameUser(current) }
+                if (still) l(c)
+            }
         }
     }
 
@@ -335,7 +341,6 @@ class Inbox internal constructor(
 
     private companion object {
         const val MAX_IDS = 50
-        const val USER_CHANGED = "the user changed"
 
         fun unreadOf(data: String): Int? = runCatching { org.json.JSONObject(data).getInt("unread") }.getOrNull()
     }

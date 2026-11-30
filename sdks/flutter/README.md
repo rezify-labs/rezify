@@ -39,7 +39,7 @@ if (advice != null) await Rezify.openBatterySettings();
 ```
 
 Opens are reported on both platforms without extra code. Calls throw `RezifyException` with a
-`code` (`not_started`, `not_logged_in`, `invalid_argument`, `server`), and for `server` the
+`code` (`not_started`, `not_logged_in`, `user_changed`, `invalid_argument`, `server`), and for `server` the
 HTTP `status`, `retryable` and `retryAfterSeconds`.
 
 ## In-app inbox

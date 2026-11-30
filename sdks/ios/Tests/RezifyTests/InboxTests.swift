@@ -392,14 +392,42 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(t.got.last, "bob 0")
     }
 
+    func testAnEarlierListenerThatSignsOutOrCancelsKeepsTheOldUsersChangeFromLaterOnes() async {
+        let t = T()
+        t.subs.append(t.inbox.observe { c in
+            if c.unread == 7 { t.identity = nil; t.inbox.userChanged() } else if c.unread == 8 { t.subs[1].cancel() }
+        })
+        t.listen()
+        await t.go(0)
+        t.server.streams[0].changed(8)
+        await settle()
+        XCTAssertEqual(t.got, ["alice 0"])
+        t.listen()
+        t.server.streams[0].changed(7)
+        await settle()
+        XCTAssertEqual(t.got, ["alice 0", "alice 8", "- 0"])
+        t.stop()
+    }
+
+    @MainActor
+    func testAnAnswerThatWaitedForABusyMainThreadIsNotTheNextUsers() async {
+        let t = T()
+        let call = Task { @MainActor in try await t.inbox.list() }
+        await Task.yield()
+        usleep(200_000) // the answer arrives while the main thread is busy
+        t.identity = bob
+        do { _ = try await call.value; XCTFail("answered") } catch { XCTAssertEqual(error as? RezifyError, .userChanged) }
+    }
+
+    @MainActor
     func testCallsNeedAUserAndDropAnAnswerThatComesAfterTheyChanged() async throws {
         let t = T()
         t.listen()
         t.server.during = { t.identity = self.bob }
-        do { _ = try await t.inbox.list(); XCTFail("answered") } catch { XCTAssertEqual(error.localizedDescription, "the user changed") }
+        do { _ = try await t.inbox.list(); XCTFail("answered") } catch { XCTAssertEqual(error as? RezifyError, .userChanged); XCTAssertFalse((error as! RezifyError).isRetryable) }
         t.identity = uid("alice", "h1")
         t.server.unread = 5
-        do { try await t.inbox.archive("a"); XCTFail("answered") } catch { XCTAssertEqual(error.localizedDescription, "the user changed") }
+        do { try await t.inbox.archive("a"); XCTFail("answered") } catch { XCTAssertEqual(error as? RezifyError, .userChanged); XCTAssertFalse((error as! RezifyError).isRetryable) }
         XCTAssertEqual(t.got, ["alice 0"])
         t.identity = nil
         do { _ = try await t.inbox.unread(); XCTFail("answered") } catch { XCTAssertEqual(error as? RezifyError, .notStarted) }
@@ -407,6 +435,7 @@ final class InboxTests: XCTestCase {
         t.stop()
     }
 
+    @MainActor
     func testChangesGoInGroupsOf50AndAreTold() async throws {
         let t = T()
         t.listen()

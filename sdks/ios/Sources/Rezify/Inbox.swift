@@ -73,7 +73,8 @@ struct SystemClock: InboxClock {
     func random() -> Double { Double.random(in: 0..<1) }
 }
 
-/// The signed-in user's in-app inbox. Every call needs `Rezify.login` first.
+/// The signed-in user's in-app inbox. The calls are on the main actor, so that no login or
+/// logout there can come between the check of the user and the answer. Every call needs `Rezify.login` first.
 ///
 ///     let page = try await Rezify.inbox.list()
 ///     subscription = Rezify.inbox.onChange { badge = $0.unread }   // live until cancelled
@@ -100,7 +101,6 @@ public final class Inbox: @unchecked Sendable {
     }
 
     private static let maxIds = 50
-    private static let userChanged = RezifyError.server(status: 0, message: "the user changed", retryAfterSeconds: nil)
 
     private let session: @Sendable () -> Session?
     private let visible: Visible
@@ -123,41 +123,53 @@ public final class Inbox: @unchecked Sendable {
     }
 
     /// A page of the inbox, newest first. `pageSize` is 1 to 50.
+    @MainActor
     public func list(_ view: InboxView = .inbox, pageSize: Int = 20, pageToken: String = "") async throws -> InboxPage {
         guard (1...Inbox.maxIds).contains(pageSize) else { throw RezifyError.invalidArgument("pageSize must be 1 to 50") }
         return try await asUser(signedIn()) { try await $0.client.listInbox($0.identity, view, pageSize: pageSize, pageToken: pageToken) }
     }
 
     /// The unread count: 0 to 99, then 100, meaning "99+".
+    @MainActor
     public func unread() async throws -> Int { try await list(pageSize: 1).unread }
 
     /// These return the unread count after the change.
     @discardableResult
+    @MainActor
     public func markRead(_ ids: String...) async throws -> Int { try await update(ids, .read) }
     @discardableResult
+    @MainActor
     public func markUnread(_ ids: String...) async throws -> Int { try await update(ids, .unread) }
     /// Archiving also marks read.
     @discardableResult
+    @MainActor
     public func archive(_ ids: String...) async throws -> Int { try await update(ids, .archive) }
     @discardableResult
+    @MainActor
     public func unarchive(_ ids: String...) async throws -> Int { try await update(ids, .unarchive) }
 
     @discardableResult
+    @MainActor
     public func markRead(_ ids: [String]) async throws -> Int { try await update(ids, .read) }
     @discardableResult
+    @MainActor
     public func markUnread(_ ids: [String]) async throws -> Int { try await update(ids, .unread) }
     @discardableResult
+    @MainActor
     public func archive(_ ids: [String]) async throws -> Int { try await update(ids, .archive) }
     @discardableResult
+    @MainActor
     public func unarchive(_ ids: [String]) async throws -> Int { try await update(ids, .unarchive) }
 
     /// Marks everything up to `newest` read: the newest item the user has seen, so a
     /// notification that arrives meanwhile stays unread.
     @discardableResult
+    @MainActor
     public func markAllRead(_ newest: InboxItem) async throws -> Int { try await markAllRead(before: newest.createdAt) }
 
     /// `before` is the `createdAt` of the newest item the user has seen.
     @discardableResult
+    @MainActor
     public func markAllRead(before: String) async throws -> Int {
         try await changed { try await $0.client.markAllInboxRead($0.identity, before: before) }
     }
@@ -222,6 +234,7 @@ public final class Inbox: @unchecked Sendable {
         gate = nil
     }
 
+    @MainActor
     private func update(_ ids: [String], _ action: InboxAction) async throws -> Int {
         var seen = Set<String>()
         let all = ids.filter { seen.insert($0).inserted }
@@ -229,7 +242,7 @@ public final class Inbox: @unchecked Sendable {
         return try await changed { [self] s in
             var unread = 0
             for at in stride(from: 0, to: all.count, by: Inbox.maxIds) {
-                guard isCurrent(s) else { throw Inbox.userChanged }
+                guard isCurrent(s) else { throw RezifyError.userChanged }
                 unread = try await s.client.updateInbox(s.identity, Array(all[at..<min(at + Inbox.maxIds, all.count)]), action)
             }
             return unread
@@ -237,6 +250,7 @@ public final class Inbox: @unchecked Sendable {
     }
 
     /// A call that answers with the new count.
+    @MainActor
     private func changed(_ call: (Session) async throws -> Int) async throws -> Int {
         let s = try signedIn()
         let unread = try await asUser(s, call)
@@ -252,9 +266,10 @@ public final class Inbox: @unchecked Sendable {
     }
 
     /// Runs a call as `s`; its answer is dropped if the user changes meanwhile.
+    @MainActor
     private func asUser<T>(_ s: Session, _ call: (Session) async throws -> T) async throws -> T {
         let out = try await call(s)
-        guard isCurrent(s) else { throw Inbox.userChanged }
+        guard isCurrent(s) else { throw RezifyError.userChanged }
         return out
     }
 
@@ -274,14 +289,18 @@ public final class Inbox: @unchecked Sendable {
         deliver { [weak self] in
             guard let self else { return }
             // The user may have changed while this waited for the main thread.
-            let calls: [@Sendable (InboxChange) -> Void] = self.locked {
-                guard of == nil ? self.current == nil : of!.sameUser(self.current) else { return [] }
-                return self.listeners.filter { to.contains($0.id) }.map(\.call)
+            // An earlier listener may also sign them out or cancel a later one.
+            for id in to {
+                let call: (@Sendable (InboxChange) -> Void)? = self.locked {
+                    guard of == nil ? self.current == nil : of!.sameUser(self.current) else { return nil }
+                    return self.listeners.first { $0.id == id }?.call
+                }
+                call?(c)
             }
-            calls.forEach { $0(c) }
         }
     }
 
+    @MainActor
     private func refresh(_ s: Session) async {
         // A failure is repaired by the next event or poll.
         if let p = try? await asUser(s, { try await $0.client.listInbox($0.identity, .inbox, pageSize: 1, pageToken: "") }) { emit(s, p.unread) }

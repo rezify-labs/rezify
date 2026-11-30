@@ -64,7 +64,7 @@ export interface InboxChange {
   externalId: string | null;
 }
 
-export type RezifyErrorCode = 'not_started' | 'not_logged_in' | 'invalid_argument' | 'server';
+export type RezifyErrorCode = 'not_started' | 'not_logged_in' | 'user_changed' | 'invalid_argument' | 'server';
 
 export class RezifyError extends Error {
   constructor(
@@ -86,7 +86,7 @@ async function call<T>(f: () => Promise<T>): Promise<T> {
   } catch (e) {
     const n = e as { code?: string; message?: string; userInfo?: Record<string, unknown> | null };
     const u = n.userInfo ?? {};
-    if (n.code !== 'server' && n.code !== 'not_started' && n.code !== 'not_logged_in' && n.code !== 'invalid_argument') {
+    if (n.code !== 'server' && n.code !== 'not_started' && n.code !== 'not_logged_in' && n.code !== 'user_changed' && n.code !== 'invalid_argument') {
       throw e;
     }
     throw new RezifyError(
@@ -102,6 +102,24 @@ async function call<T>(f: () => Promise<T>): Promise<T> {
 const listeners = new Set<(c: InboxChange) => void>();
 let native: { remove(): void } | null = null;
 let last: InboxChange | null = null;
+
+function tell(l: (c: InboxChange) => void, c: InboxChange): void {
+  try {
+    l(c);
+  } catch (e) {
+    console.error('rezify: an inbox listener failed', e);
+  }
+}
+
+/** The user may change: what is known may be the one before's, until native tells again. */
+async function changesUser(f: () => Promise<void>): Promise<void> {
+  last = null;
+  try {
+    await call(f);
+  } finally {
+    last = null;
+  }
+}
 
 function update(ids: string | string[], action: string): Promise<number> {
   return call(() => Native.inboxUpdate(typeof ids === 'string' ? [ids] : ids, action));
@@ -145,12 +163,14 @@ const inbox = {
     if (!native) {
       native = Native.onInboxChange((c) => {
         last = { unread: c.unread, externalId: c.externalId ?? null };
-        for (const each of [...listeners]) if (listeners.has(each)) each(last);
+        for (const each of [...listeners]) if (listeners.has(each)) tell(each, last);
       });
       Native.inboxListen();
     } else if (last) {
       const known = last;
-      void Promise.resolve().then(() => listeners.has(l) && last === known && l(known));
+      void Promise.resolve().then(() => listeners.has(l) && last === known && tell(l, known));
+    } else {
+      Native.inboxListen(); // tells what is known
     }
     return () => {
       if (!listeners.delete(l) || listeners.size > 0) return;
@@ -171,17 +191,17 @@ export const Rezify = {
 
   /** `appKey` is the environment's public key (pk_live_... or pk_test_...); `baseUrl` is your Rezify server. */
   start(options: { appKey: string; baseUrl: string }): Promise<void> {
-    return call(() => Native.start(options.appKey, options.baseUrl));
+    return changesUser(() => Native.start(options.appKey, options.baseUrl));
   },
 
   /** Ties this device to `externalId`. `hash` is hex(HMAC-SHA256(secret, externalId)) from your backend. */
   login(externalId: string, hash: string): Promise<void> {
-    return call(() => Native.login(externalId, hash));
+    return changesUser(() => Native.login(externalId, hash));
   },
 
   /** The device stops receiving this user's pushes and stays reachable anonymously. */
   logout(): Promise<void> {
-    return call(() => Native.logout());
+    return changesUser(() => Native.logout());
   },
 
   /** Asks for the notification permission. True when notifications may be shown. */

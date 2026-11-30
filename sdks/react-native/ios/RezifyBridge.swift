@@ -139,6 +139,7 @@ public final class RezifyBridge: NSObject {
                 switch e {
                 case .notStarted: reject("not_started", message, [:])
                 case .notLoggedIn: reject("not_logged_in", message, [:])
+                case .userChanged: reject("user_changed", message, [:])
                 case .invalidArgument: reject("invalid_argument", message, [:])
                 case .server(let status, _, let after):
                     var info: [String: Any] = ["status": status, "retryable": e.isRetryable]

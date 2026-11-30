@@ -187,7 +187,8 @@ final class Inbox {
       (await Rezify._call<int>('inboxUpdate', {'ids': ids, 'action': action}))!;
 }
 
-/// [code] is one of `not_started`, `not_logged_in`, `invalid_argument` or `server`.
+/// [code] is one of `not_started`, `not_logged_in`, `user_changed` (the answer came after the
+/// user changed and was dropped), `invalid_argument` or `server`.
 class RezifyException implements Exception {
   const RezifyException(this.code, this.message,
       {this.status = 0, this.retryable = false, this.retryAfterSeconds});

@@ -110,6 +110,48 @@ class InboxClientTest {
         assertTrue(read().second!!.retryable)
     }
 
+    @Test fun whatAHeaderCannotCarryIsRefusedWithoutTheHash() {
+        for (make in listOf({ Identity("alice", "secrethash\n") }, { Identity("a\u0000", "secrethash") }, { Identity("a\u007f", "secrethash") })) {
+            val e = runCatching(make).exceptionOrNull()
+            assertTrue(e is IllegalArgumentException)
+            assertFalse("secrethash" in e.toString())
+        }
+    }
+
+    @Test fun streamsCancelledWhileConnectingLeaveNoThread() = runBlocking<Unit> {
+        val beats = java.net.ServerSocket(0, 400, java.net.InetAddress.getByName("127.0.0.1"))
+        val accepts = kotlin.concurrent.thread(isDaemon = true) {
+            while (!beats.isClosed) {
+                val s = runCatching { beats.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) {
+                    runCatching {
+                        s.getInputStream().read(ByteArray(4096))
+                        s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+                        while (true) {
+                            s.getOutputStream().write("6\r\n: hb\n\n\r\n".toByteArray())
+                            Thread.sleep(100)
+                        }
+                    }
+                }
+            }
+        }
+        val c = RezifyClient("http://127.0.0.1:${beats.localPort}", "pk_test_abc")
+        repeat(300) { n ->
+            val job = launch(Dispatchers.Default) { runCatching { c.inboxStream(alice) { _, _ -> } } }
+            val until = System.nanoTime() + n * 5_000L // 0 to 1.5 ms: before, while and after it connects
+            while (System.nanoTime() < until) Thread.onSpinWait()
+            job.cancelAndJoin()
+        }
+        try {
+            withTimeout(5_000) {
+                while (Thread.getAllStackTraces().values.any { t -> t.any { f -> f.methodName.startsWith("readStream") } }) kotlinx.coroutines.delay(50)
+            }
+        } finally {
+            beats.close()
+            accepts.join()
+        }
+    }
+
     @Test fun aCancelReturnsAtOnce() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val job = launch(Dispatchers.Default) { client.inboxStream(alice) { _, _ -> } }

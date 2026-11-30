@@ -16,6 +16,8 @@ data class Identity(val externalId: String, val hash: String) {
     init {
         require(externalId.isNotEmpty() && externalId.length <= 255) { "externalId must be 1 to 255 characters" }
         require(hash.isNotEmpty()) { "hash is required" }
+        // Both travel in HTTP headers. The message must not name the hash.
+        require((externalId + hash).none { it.code < 0x20 || it.code == 0x7F }) { "externalId and hash must not hold control characters (a line break, say)" }
     }
 
     // The hash proves the identity; keep it out of logs and crash reports.
@@ -161,12 +163,12 @@ internal class RezifyClient(
                 if (!k.isActive) return@dispatch
                 val conn = try {
                     open("GET", "/v1/client/inbox/stream", who)
-                } catch (_: IOException) {
-                    k.resumeWithException(RezifyException(0, "could not reach Rezify"))
+                } catch (e: Exception) {
+                    k.resumeWithException(e as? RezifyException ?: RezifyException(0, "could not reach Rezify"))
                     return@dispatch
                 }
                 k.invokeOnCancellation { Dispatchers.IO.dispatch(k.context) { conn.disconnect() } }
-                val end = runCatching { readStream(conn) { event, data -> if (k.isActive) onEvent(event, data) } }
+                val end = runCatching { readStream(conn, { k.isActive }, onEvent) }
                 conn.disconnect()
                 end.fold({ k.resume(Unit) }, {
                     k.resumeWithException(it as? RezifyException ?: RezifyException(0, "the stream failed", cause = it))
@@ -174,12 +176,14 @@ internal class RezifyClient(
             }
         }
 
-    private fun readStream(conn: HttpURLConnection, onEvent: (String, String) -> Unit) {
+    // A disconnect while it connects does nothing, so [active] is asked on every line too.
+    private fun readStream(conn: HttpURLConnection, active: () -> Boolean, onEvent: (String, String) -> Unit) {
         conn.readTimeout = silenceMs
         conn.setRequestProperty("Accept", "text/event-stream")
         conn.setRequestProperty("Accept-Encoding", "identity") // compression would hold events back
         conn.setRequestProperty("Cache-Control", "no-store")
         val status = conn.responseCode
+        if (!active()) return
         if (status !in 200..299) throw refused(conn, status)
         // A page from a proxy or a captive portal is not a stream, whatever its status.
         if (conn.contentType?.startsWith("text/event-stream") != true) throw RezifyException(404, "no event stream here")
@@ -196,6 +200,7 @@ internal class RezifyClient(
                 }
                 val l = line.toString().removeSuffix("\r")
                 line.setLength(0)
+                if (!active()) return
                 when {
                     l.isEmpty() -> event = ""
                     l.startsWith("event:") -> event = l.substring(6).trim()
@@ -210,6 +215,16 @@ internal class RezifyClient(
 
     private fun open(method: String, path: String, identity: Identity?): HttpURLConnection {
         val conn = URL(base + path).openConnection() as HttpURLConnection
+        try {
+            prepare(conn, method, identity)
+        } catch (_: IllegalArgumentException) {
+            // A character a header cannot carry; the cause names the value, the hash too.
+            throw RezifyException(400, "the user's id or hash cannot be sent")
+        }
+        return conn
+    }
+
+    private fun prepare(conn: HttpURLConnection, method: String, identity: Identity?) {
         conn.requestMethod = method
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
@@ -221,7 +236,6 @@ internal class RezifyClient(
             conn.setRequestProperty("X-Rezify-Subscriber-Id", it.externalId)
             conn.setRequestProperty("X-Rezify-Subscriber-Hash", it.hash)
         }
-        return conn
     }
 
     private fun refused(conn: HttpURLConnection, status: Int): RezifyException {
