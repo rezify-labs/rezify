@@ -46,6 +46,50 @@ export interface ClientApi {
   setPreferences(who: Identity, preferences: Preference[], quietHours: QuietHours | null, clearQuietHours: boolean): Promise<void>;
 }
 
+/** One notification in a user's inbox. */
+export interface InboxItem {
+  notificationId: string;
+  title: string;
+  body: string;
+  /** "" when there is none. */
+  imageUrl: string;
+  /** The notification's data, as the push carried it. */
+  data: Record<string, string>;
+  /** The workflow's category; "" for a notification sent without one. */
+  category: string;
+  createdAt: Date;
+  read: boolean;
+  archived: boolean;
+}
+
+/** "inbox": not archived (the default). "unread": not archived and not read. */
+export type InboxView = "inbox" | "unread" | "archived";
+
+export interface InboxPage {
+  items: InboxItem[];
+  /** Pass it as `pageToken` for the next page; "" on the last. */
+  nextPageToken: string;
+  /** Unread items: 0 to 99, then 100, meaning "99+". */
+  unread: number;
+}
+
+export interface InboxQuery {
+  view?: InboxView;
+  /** 1 to 50; default 20. */
+  pageSize?: number;
+  pageToken?: string;
+}
+
+export type InboxAction = "read" | "unread" | "archive" | "unarchive";
+
+export interface InboxApi {
+  listInbox(who: Identity, q: InboxQuery): Promise<InboxPage>;
+  updateInbox(who: Identity, notificationIds: string[], action: InboxAction): Promise<number>;
+  markAllInboxRead(who: Identity, before: Date): Promise<number>;
+  /** Opens the live stream; the caller reads the body. Throws RezifyError when refused. */
+  inboxStream(who: Identity, signal: AbortSignal): Promise<Response>;
+}
+
 export const VERSION = "0.1.0";
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
@@ -54,7 +98,7 @@ type Fetch = (input: string, init: RequestInit) => Promise<Response>;
  * The Rezify client API over the Connect protocol (POST + JSON), which the server's CORS
  * policy allows from any origin; the REST mapping uses PUT, which it does not.
  */
-export class RezifyClient implements ClientApi {
+export class RezifyClient implements ClientApi, InboxApi {
   private readonly base: string;
 
   constructor(
@@ -107,16 +151,69 @@ export class RezifyClient implements ClientApi {
     await this.call("SetPreferences", who, body);
   }
 
-  private async call(method: string, who: Identity | null, body: unknown): Promise<unknown> {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "Connect-Protocol-Version": "1",
-      "X-Rezify-App-Key": this.appKey,
+  async listInbox(who: Identity, q: InboxQuery): Promise<InboxPage> {
+    const body: Record<string, unknown> = {};
+    if (q.view === "unread") body.view = "INBOX_VIEW_UNREAD";
+    if (q.view === "archived") body.view = "INBOX_VIEW_ARCHIVED";
+    if (q.pageSize) body.pageSize = q.pageSize;
+    if (q.pageToken) body.pageToken = q.pageToken;
+    const o = (await this.call("ListInbox", who, body)) as { items?: Record<string, unknown>[]; nextPageToken?: string; unread?: number };
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    return {
+      items: (o.items ?? []).map((i) => ({
+        notificationId: str(i.notificationId),
+        title: str(i.title),
+        body: str(i.body),
+        imageUrl: str(i.imageUrl),
+        data: (i.data as Record<string, string> | undefined) ?? {},
+        category: str(i.category),
+        createdAt: new Date(str(i.createdAt)),
+        read: i.read === true,
+        archived: i.archived === true,
+      })),
+      nextPageToken: o.nextPageToken ?? "",
+      unread: o.unread ?? 0,
     };
+  }
+
+  async updateInbox(who: Identity, notificationIds: string[], action: InboxAction): Promise<number> {
+    const o = (await this.call("UpdateInbox", who, { notificationIds, action: `INBOX_ACTION_${action.toUpperCase()}` })) as { unread?: number };
+    return o.unread ?? 0;
+  }
+
+  async markAllInboxRead(who: Identity, before: Date): Promise<number> {
+    const o = (await this.call("MarkAllInboxRead", who, { before: before.toISOString() })) as { unread?: number };
+    return o.unread ?? 0;
+  }
+
+  async inboxStream(who: Identity, signal: AbortSignal): Promise<Response> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.base}/v1/client/inbox/stream`, {
+        method: "GET",
+        headers: { Accept: "text/event-stream", ...this.identityHeaders(who) },
+        signal,
+        credentials: "omit",
+        cache: "no-store",
+      });
+    } catch {
+      throw new RezifyError(0, "network error", true);
+    }
+    if (res.ok) return res;
+    throw refused(res, await res.text().catch(() => ""));
+  }
+
+  private identityHeaders(who: Identity | null): Record<string, string> {
+    const headers: Record<string, string> = { "X-Rezify-App-Key": this.appKey };
     if (who) {
       headers["X-Rezify-Subscriber-Id"] = who.externalId;
       headers["X-Rezify-Subscriber-Hash"] = who.hash;
     }
+    return headers;
+  }
+
+  private async call(method: string, who: Identity | null, body: unknown): Promise<unknown> {
+    const headers = { "Content-Type": "application/json", "Connect-Protocol-Version": "1", ...this.identityHeaders(who) };
     const ctl = typeof AbortController === "undefined" ? undefined : new AbortController();
     const timer = ctl ? setTimeout(() => ctl.abort(), this.timeoutMs) : undefined;
     let res: Response;
@@ -136,20 +233,26 @@ export class RezifyClient implements ClientApi {
       if (timer !== undefined) clearTimeout(timer);
     }
     const text = await res.text().catch(() => "");
-    let parsed: Record<string, unknown> | null = null;
-    try {
-      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
-    } catch {
-      parsed = null;
-    }
-    if (res.ok) return parsed ?? {};
-    const message = typeof parsed?.message === "string" && parsed.message ? parsed.message : `HTTP ${res.status}`;
-    const ra = Number.parseInt(res.headers.get("Retry-After") ?? "", 10);
-    throw new RezifyError(
-      res.status,
-      message,
-      res.status === 408 || res.status === 429 || res.status >= 500,
-      Number.isFinite(ra) ? ra : undefined,
-    );
+    if (res.ok) return parse(text) ?? {};
+    throw refused(res, text);
   }
+}
+
+function parse(text: string): Record<string, unknown> | null {
+  try {
+    return text ? (JSON.parse(text) as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function refused(res: Response, text: string): RezifyError {
+  const m = parse(text)?.message;
+  const ra = Number.parseInt(res.headers.get("Retry-After") ?? "", 10);
+  return new RezifyError(
+    res.status,
+    typeof m === "string" && m ? m : `HTTP ${res.status}`,
+    res.status === 408 || res.status === 429 || res.status >= 500,
+    Number.isFinite(ra) ? ra : undefined,
+  );
 }

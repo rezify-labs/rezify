@@ -16,6 +16,9 @@ createServer((req, res) => {
     res.writeHead(404).end();
     return;
   }
+  // The inbox page has a strict policy: the element must need no 'unsafe-inline'.
+  const api = process.env.REZIFY_IT_URL ?? "";
+  if (rel.endsWith("inbox.html")) res.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'self'; connect-src ${api}`);
   res.writeHead(200, { "Content-Type": types[extname(file)] ?? "application/octet-stream", "Service-Worker-Allowed": "/" });
   createReadStream(file).pipe(res);
 }).listen(port, "127.0.0.1");

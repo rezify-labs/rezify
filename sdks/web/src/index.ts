@@ -1,9 +1,13 @@
 import { RezifyClient, RezifyError } from "./client.js";
 import type { Preference, Preferences, QuietHours } from "./client.js";
+import { Inbox } from "./inbox.js";
 import { Registrar, browserStore } from "./registrar.js";
 import type { KeyValue } from "./registrar.js";
 
 export { RezifyError, VERSION } from "./client.js";
+export { Inbox } from "./inbox.js";
+export type { InboxChange } from "./inbox.js";
+export type { InboxAction, InboxItem, InboxPage, InboxQuery, InboxView } from "./client.js";
 export type { Identity, Preference, Preferences, QuietHours } from "./client.js";
 export type { KeyValue } from "./registrar.js";
 
@@ -12,8 +16,9 @@ export interface RezifyOptions {
   appKey: string;
   /** Your Rezify server, such as https://push.example.com. */
   baseUrl: string;
-  /** The environment's VAPID public key (base64url), from `rezify admin generate-vapid`. */
-  vapidPublicKey: string;
+  /** The environment's VAPID public key (base64url), from `rezify admin generate-vapid`.
+   * Needed for push; a page that only shows the inbox can leave it out. */
+  vapidPublicKey?: string;
   /** Your service worker, which calls `installRezify` from `@rezify-labs/web/sw`. */
   serviceWorkerUrl?: string;
   serviceWorkerScope?: string;
@@ -44,16 +49,19 @@ export class Rezify {
   private readonly registrar: Registrar;
   private readonly swUrl: string;
   private readonly swScope: string | undefined;
-  private readonly vapidKey: Uint8Array;
+  private readonly vapidKey: Uint8Array | null;
+  /** The signed-in user's in-app inbox. */
+  readonly inbox: Inbox;
   private syncing: Promise<void> | null = null;
 
   constructor(private readonly opts: RezifyOptions) {
     if (!/^pk_(live|test)_/.test(opts.appKey)) throw new TypeError("appKey must be the environment's public key (pk_live_... or pk_test_...)");
     if (!/^https?:\/\//.test(opts.baseUrl)) throw new TypeError("baseUrl must be an http(s) URL");
-    this.vapidKey = base64UrlToBytes(opts.vapidPublicKey);
-    if (this.vapidKey.length !== 65 || this.vapidKey[0] !== 4) throw new TypeError("vapidPublicKey must be an uncompressed P-256 public key in base64url");
+    this.vapidKey = opts.vapidPublicKey === undefined ? null : base64UrlToBytes(opts.vapidPublicKey);
+    if (this.vapidKey && (this.vapidKey.length !== 65 || this.vapidKey[0] !== 4)) throw new TypeError("vapidPublicKey must be an uncompressed P-256 public key in base64url");
     this.client = new RezifyClient(opts.baseUrl, opts.appKey, opts.fetch);
     this.registrar = new Registrar(opts.storage ?? browserStore(opts.appKey), this.client);
+    this.inbox = new Inbox(this.client, () => this.registrar.identity());
     this.swUrl = opts.serviceWorkerUrl ?? "/rezify-sw.js";
     this.swScope = opts.serviceWorkerScope;
   }
@@ -74,7 +82,7 @@ export class Rezify {
    */
   async start(): Promise<void> {
     // After unsubscribe() only pending logouts run: the user turned push off.
-    if (!Rezify.isSupported() || Notification.permission !== "granted" || this.registrar.unsubscribed()) return this.sync();
+    if (!this.vapidKey || !Rezify.isSupported() || Notification.permission !== "granted" || this.registrar.unsubscribed()) return this.sync();
     const reg = await navigator.serviceWorker.getRegistration(this.swScope);
     if (reg) {
       // Granted but no usable subscription (expired, or the VAPID key changed): renew quietly.
@@ -88,6 +96,7 @@ export class Rezify {
    * push subscription, and registers it with Rezify. Resolves false when not granted.
    */
   async subscribe(): Promise<boolean> {
+    if (!this.vapidKey) throw new TypeError("subscribe needs vapidPublicKey");
     if (!Rezify.isSupported()) return false;
     const perm = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
     if (perm !== "granted") return false;
@@ -117,12 +126,15 @@ export class Rezify {
    */
   async login(externalId: string, hash: string): Promise<void> {
     this.registrar.login(externalId, hash);
+    this.inbox.userChanged();
     await this.sync();
   }
 
   /** This browser stops getting the user's notifications; it stays reachable anonymously. */
   async logout(): Promise<void> {
-    if (this.registrar.logout()) await this.sync();
+    if (!this.registrar.logout()) return;
+    this.inbox.userChanged();
+    await this.sync();
   }
 
   /** The signed-in user's preferences and quiet hours. */
@@ -143,18 +155,19 @@ export class Rezify {
 
   /** The current subscription as a token; a new one when [fresh] or the VAPID key changed. */
   private async subscription(reg: ServiceWorkerRegistration, fresh: boolean): Promise<string> {
+    const key = this.vapidKey!; // callers check it
     let sub = await reg.pushManager.getSubscription();
-    if (sub && (fresh || !sameKey(sub, this.vapidKey))) {
+    if (sub && (fresh || !sameKey(sub, key))) {
       await sub.unsubscribe();
       sub = null;
     }
-    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: this.vapidKey as BufferSource });
+    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key as BufferSource });
     return tokenOf(sub);
   }
 
   /** After a refused logout: a new subscription, so the old user's pushes stop here. */
   private async renew(): Promise<boolean> {
-    if (!Rezify.isSupported() || Notification.permission !== "granted") return false;
+    if (!this.vapidKey || !Rezify.isSupported() || Notification.permission !== "granted") return false;
     const reg = await navigator.serviceWorker.getRegistration(this.swScope);
     if (!reg) return false;
     this.registrar.setToken(await this.subscription(reg, true));

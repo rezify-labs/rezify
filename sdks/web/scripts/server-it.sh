@@ -35,6 +35,10 @@ export REZIFY_IT_APP_KEY=$(awk '$1=="production"{print $6}' "$STATE/app.txt")
 export REZIFY_IT_IDV_SECRET=$("$STATE/rezify" admin idv-secret "$PROD_ENV" | head -n1)
 "$STATE/rezify" admin generate-vapid mailto:it@example.com "$STATE/vapid.json" > "$STATE/vapid.txt"
 export REZIFY_IT_VAPID=$(grep -Eo '^B[A-Za-z0-9_-]{80,}$' "$STATE/vapid.txt" | head -n1)
+SERVICE=$("$STATE/rezify" admin create-service "Web SDK IT" | grep -Eo '[0-9a-f]{8}-[0-9a-f-]{27}' | head -n1)
+export REZIFY_IT_ENV=$PROD_ENV
+export REZIFY_IT_SERVICE_KEY=$("$STATE/rezify" admin create-key "$SERVICE" "$PROD_ENV" notifications:send,subscribers:write | grep -Eo 'rzf_live_[A-Za-z0-9_-]+' | head -n1)
+[ -n "$REZIFY_IT_SERVICE_KEY" ] || { echo "no service key"; exit 1; }
 export REZIFY_IT_URL="http://127.0.0.1:$PORT"
 [ -n "$REZIFY_IT_VAPID" ] || { echo "no VAPID public key in generate-vapid output"; exit 1; }
 
@@ -54,4 +58,4 @@ ROW=$(docker exec "$PG" psql -qtA -U rezify_owner -d "$DB" -c \
 COUNT=$(docker exec "$PG" psql -qtA -U rezify_owner -d "$DB" -c \
   "SELECT set_config('rezify.env_id', '$PROD_ENV', false); SELECT count(*) FROM devices WHERE provider = 'webpush' AND subscriber_id IS NULL AND active;" | tail -n1)
 [ "$COUNT" -ge 3 ] || { echo "want the contract and both browser subscriptions registered, found $COUNT"; exit 1; }
-echo "web SDK OK against a real server: contract test, Playwright (CORS, service worker push), logout ends anonymous"
+echo "web SDK OK against a real server: contract test, Playwright (CORS, service worker push, live inbox), logout ends anonymous"
