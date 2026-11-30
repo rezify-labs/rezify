@@ -40,7 +40,7 @@ const pages: [string, string, string, boolean?][] = [
   ["Connect", "ios-sdk", ios, true],
   ["Connect", "cross-platform", crossPlatform, true],
   ["Connect", "android-vendor-push", vendorPush, true],
-  ["Connect", "inbox", inbox, true],
+  ["Connect", "inbox", inbox],
   ["Run", "dashboard", dashboard],
   ["Run", "security", security],
   ["Run", "operations", operations],

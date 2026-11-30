@@ -1,8 +1,8 @@
 # @rezify-labs/web
 
 Web push for [Rezify](../../README.md): subscribes the browser, ties it to your signed-in
-user, shows notifications from a service worker, reports opens, and reads and sets
-preferences. Apache-2.0. No dependencies.
+user, shows notifications from a service worker, reports opens, reads and sets
+preferences, and shows the in-app inbox. Apache-2.0. No dependencies.
 
 ## Use
 
@@ -39,6 +39,34 @@ installRezify({ appKey: "pk_live_...", baseUrl: "https://push.example.com" });
 
 It shows Rezify pushes (other pushes are left to your own handlers), and on a click it
 reports the open and opens the push's `url` data when it is on your own origin, else `/`.
+
+## Inbox
+
+```ts
+const { items, nextPageToken, unread } = await rezify.inbox.list();
+await rezify.inbox.markRead(items[0].notificationId);  // markUnread, archive, unarchive: one id or many
+await rezify.inbox.markAllRead(items[0]);              // up to the newest item the user has seen
+const stop = rezify.inbox.onChange(({ unread, externalId }) => { /* live */ });
+```
+
+Or the ready-made bell and list, a custom element with no dependencies:
+
+```ts
+import { defineRezifyInbox } from "@rezify-labs/web/inbox-element";
+defineRezifyInbox();
+document.querySelector("rezify-inbox")!.rezify = rezify;   // <rezify-inbox></rezify-inbox>
+```
+
+It fires a cancelable `rezify-open` event (the item in `detail`), then opens the item's
+`url` data when that is on this origin; another origin's is left to you. `theme="light|dark|auto"`, `placement="start"`,
+`labels` for translations, `--rezify-*` CSS properties for the look (see `src/inbox-element.ts`).
+It shows content as text only and needs no `'unsafe-inline'`.
+
+`onChange` keeps one connection while the page is visible and a user is signed in. It
+follows logins and logouts, also from other tabs. A page that only shows the inbox can
+leave `vapidPublicKey` out.
+
+## Errors and state
 
 Errors are `RezifyError` (`status`, `message`, `retryable`). Registration retries a few
 times in the page; what still fails is finished by the next `start()`.

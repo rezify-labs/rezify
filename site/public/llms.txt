@@ -19,6 +19,7 @@
 - [Client access and identity](https://rezify.arifahammedreza.com.bd/docs/client-access)
 - [Android SDK](https://rezify.arifahammedreza.com.bd/docs/android-sdk)
 - [Web SDK](https://rezify.arifahammedreza.com.bd/docs/web-sdk)
+- [In-app inbox](https://rezify.arifahammedreza.com.bd/docs/inbox)
 - [Dashboard and members](https://rezify.arifahammedreza.com.bd/docs/dashboard)
 - [Security](https://rezify.arifahammedreza.com.bd/docs/security)
 - [Operations](https://rezify.arifahammedreza.com.bd/docs/operations)

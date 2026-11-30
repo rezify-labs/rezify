@@ -1,6 +1,6 @@
 # Web SDK
 
-The Web SDK subscribes the browser to push, ties it to your signed-in user, shows notifications from a service worker, reports opens, and reads and sets preferences. It has no dependencies.
+The Web SDK subscribes the browser to push, ties it to your signed-in user, shows notifications from a service worker, reports opens, reads and sets preferences, and shows the [in-app inbox](/docs/inbox). It has no dependencies.
 
 ## In your page
 
@@ -10,7 +10,7 @@ import { Rezify } from "@rezify-labs/web";
 const rezify = new Rezify({
   appKey: "pk_live_...",              // the environment's public key, never a service key
   baseUrl: "https://push.example.com",
-  vapidPublicKey: "B...",             // from `rezify admin generate-vapid`
+  vapidPublicKey: "B...",             // from `rezify admin generate-vapid`; not needed for the inbox alone
 });
 
 await rezify.start();                 // on every page load: picks up changes, never prompts

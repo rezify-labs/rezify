@@ -19,5 +19,9 @@ export default defineConfig(({ mode }) => ({
     },
   },
   // Built into the Go package that embeds it (internal/dashboardui).
-  build: { outDir: "../internal/dashboardui/dist", emptyOutDir: true, sourcemap: false },
+  build: {
+    outDir: "../internal/dashboardui/dist", emptyOutDir: true, sourcemap: false,
+    // The Content Security Policy allows no data: fonts, so small ones stay files too.
+    assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
+  },
 }));

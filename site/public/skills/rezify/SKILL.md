@@ -11,8 +11,8 @@ Full documentation: `https://rezify.arifahammedreza.com.bd/docs`. Every customer
 
 ## What exists today
 
-- Published: the server (every push service below), the **Android SDK** (FCM) and the **Web SDK**.
-- Not yet published (do not write code against them): the iOS SDK, Flutter and React Native packages, the Android add-ons for Huawei, Xiaomi, OPPO, vivo and Honor tokens, and the in-app inbox. Until then, register iOS (`PROVIDER_APNS`) or Huawei (`PROVIDER_HMS`) tokens from the customer's backend with the server API.
+- Published: the server (every push service below), the **Android SDK** (FCM), the **Web SDK**, and the **in-app inbox** (server API and Web SDK, see `/docs/inbox`).
+- Not yet published (do not write code against them): the iOS SDK, Flutter and React Native packages, the Android add-ons for Huawei, Xiaomi, OPPO, vivo and Honor tokens, and inbox calls in the mobile SDKs. Until then, register iOS (`PROVIDER_APNS`) or Huawei (`PROVIDER_HMS`) tokens from the customer's backend with the server API.
 
 ## Ground rules
 

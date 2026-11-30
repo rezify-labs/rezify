@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { safeUrl } from "./url.js";
 import { RezifyClient } from "./client.js";
 
 /**
@@ -122,14 +123,4 @@ async function openPage(scope: SwScope, url: string): Promise<void> {
   await scope.clients.openWindow(url);
 }
 
-/** Only same-origin pages: a push must not send the user to another site. */
-export function safeUrl(raw: string | undefined, origin: string, fallback: string): string {
-  const base = new URL(fallback, origin).href;
-  if (!raw) return base;
-  try {
-    const u = new URL(raw, origin);
-    return u.origin === origin ? u.href : base;
-  } catch {
-    return base;
-  }
-}
+export { safeUrl };
