@@ -2,7 +2,7 @@
 
 Written 2026-11-30. Order within Phase 4 is the implementer's; the phases are the core spec's (section 13).
 
-1. **4.3 Web SDK inbox** (branch `feat/phase-4.3-web-inbox`): finish what `2026-11-30-phase-4.3-web-inbox.md` lists, merge.
+1. **4.3 Web SDK inbox** (branch `feat/phase-4.3-web-inbox`): fix what `phase-4.3-open-failures.md` lists, document it, delete that file, merge.
 2. **4.4 mobile inbox** (inbox spec, section 6): list, unread, read, archive, mark all read, live changes.
    Android first (emulator, then one real phone by the owner), then Flutter and React Native, then iOS (Linux tests; Xcode and iPhone when a Mac is available).
    Mobile SDKs give data and change events, not screens. Core spec section 13 says "mobile inbox components": owner's decision.
