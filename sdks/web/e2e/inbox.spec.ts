@@ -98,6 +98,14 @@ test("choosing an item marks it read and goes to its page, unless the app takes 
   await page.getByRole("button", { name: /Elsewhere/ }).first().click();
   await expect(bell).toHaveAccessibleName("Notifications, 1 unread");
   expect(await page.evaluate(() => (window as unknown as { chosen: string }).chosen)).toBe("Elsewhere");
+  await expect(page.getByRole("dialog")).toBeHidden(); // choosing closes the list, whoever handles it
+  await bell.click();
+  // A link to another origin is not followed, though nobody cancelled the event.
+  await page.locator(".item", { hasText: "Elsewhere" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await page.waitForTimeout(300);
+  expect(new URL(page.url()).origin).toBe("http://127.0.0.1:4321");
+  await bell.click();
   await page.locator(".item", { hasText: "Order" }).click();
   await page.waitForURL("**/inbox.html?order=7");
   await page.waitForFunction(() => (window as unknown as W).rezifyReady === true);

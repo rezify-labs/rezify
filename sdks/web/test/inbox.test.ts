@@ -5,6 +5,7 @@ import { Inbox } from "../src/inbox.js";
 import { Rezify } from "../src/index.js";
 import type { KeyValue } from "../src/registrar.js";
 import { ago } from "../src/inbox-element.js";
+import { sameOriginUrl } from "../src/url.js";
 
 const alice: Identity = { externalId: "alice", hash: "a".repeat(64) };
 const bob: Identity = { externalId: "bob\nx", hash: "b".repeat(64) };
@@ -17,6 +18,7 @@ class FakeApi implements InboxApi {
   lists: InboxQuery[] = [];
   updates: [string[], InboxAction][] = [];
   unread = 0;
+  contentType = "text/event-stream; charset=utf-8";
   gate: Promise<void> | null = null;
 
   async listInbox(_: Identity, q: InboxQuery) {
@@ -49,7 +51,7 @@ class FakeApi implements InboxApi {
       end: () => ctl.close(),
       aborted: () => signal.aborted,
     });
-    return new Response(body);
+    return new Response(body, { headers: { "Content-Type": this.contentType } });
   }
 }
 
@@ -103,7 +105,7 @@ describe("live changes", () => {
     await flush();
     s.send('nged\r\ndata: {"unread":3}\r\n\r\n: hb\n\n' + changed(100) + "event: other\ndata: {\"unread\":9}\n\nevent: changed\ndata: junk\n\n");
     await flush();
-    expect(t.got).toEqual([["alice", 3], ["alice", 100]]);
+    expect(t.got).toEqual([["alice", 0], ["alice", 3], ["alice", 100]]);
     stop();
     expect(s.aborted()).toBe(true);
     await vi.advanceTimersByTimeAsync(600_000);
@@ -114,6 +116,7 @@ describe("live changes", () => {
     const t = make();
     t.listen();
     await flush();
+    await vi.advanceTimersByTimeAsync(30_000); // lasted long enough to be a normal end
     t.api.streams[0]!.end();
     await vi.advanceTimersByTimeAsync(2_499);
     expect(t.api.streams.length).toBe(1);
@@ -130,19 +133,20 @@ describe("live changes", () => {
     expect(t.api.streams.length).toBe(3);
   });
 
-  it("waits for Retry-After and does not loop on a refusal", async () => {
+  it("waits for Retry-After and tries a refused connection only every five minutes", async () => {
     const t = make();
-    t.api.refuse = [new RezifyError(429, "slow", true, 30), new RezifyError(401, "no", false)];
+    t.api.refuse = [new RezifyError(429, "slow", true, 30), ...Array.from({ length: 13 }, () => new RezifyError(401, "no", false))];
     t.listen();
     await vi.advanceTimersByTimeAsync(29_000);
-    expect(t.api.refuse.length).toBe(1);
+    expect(t.api.refuse.length).toBe(13);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(t.api.refuse.length).toBe(0);
-    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(t.api.refuse.length).toBe(12); // one 429, one 401
     visibility("hidden");
     visibility("visible");
     await flush();
-    expect([t.api.streams.length, t.api.lists.length]).toEqual([0, 0]);
+    expect(t.api.refuse.length).toBe(12); // showing the page is no reason to ask again
+    await vi.advanceTimersByTimeAsync(3_600_000 - 31_000);
+    expect([t.api.refuse.length, t.api.streams.length, t.api.lists.length]).toEqual([0, 0, 0]);
     t.state.who = { ...alice, hash: "c".repeat(64) }; // a new login
     t.inbox.userChanged();
     await flush();
@@ -168,9 +172,9 @@ describe("live changes", () => {
     t.api.refuse = [new RezifyError(404, "no", false)];
     t.listen();
     await flush();
-    expect(t.got).toEqual([["alice", 4]]);
+    expect(t.got).toEqual([["alice", 0], ["alice", 4]]);
     await vi.advanceTimersByTimeAsync(300_000);
-    expect([t.got.length, t.api.streams.length]).toEqual([2, 0]);
+    expect([t.got.length, t.api.streams.length]).toEqual([3, 0]);
   });
 
   it("a hidden page lets go of its connection and takes it up again", async () => {
@@ -209,7 +213,7 @@ describe("live changes", () => {
     t.state.who = null;
     t.inbox.userChanged();
     expect(t.api.streams[1]!.aborted()).toBe(true);
-    expect(t.got).toEqual([["alice", 0], ["alice", 7], [bob.externalId, 0], [null, 0]]);
+    expect(t.got).toEqual([[null, 0], ["alice", 0], ["alice", 7], [bob.externalId, 0], [null, 0]]);
   });
 
   it("drops an event that arrives as the user leaves", async () => {
@@ -219,7 +223,7 @@ describe("live changes", () => {
     t.state.who = null; // not told yet
     t.api.streams[0]!.send(changed(5));
     await flush();
-    expect(t.got).toEqual([]);
+    expect(t.got).toEqual([["alice", 0]]);
   });
 
   it("one connection for many listeners, and a failing one does not stop the others", async () => {
@@ -236,6 +240,140 @@ describe("live changes", () => {
     stop();
     stop();
     expect([t.api.streams.length, t.api.streams[0]!.aborted()]).toEqual([1, false]);
+  });
+});
+
+describe("connections that go wrong", () => {
+  const attempts = (api: FakeApi) => vi.spyOn(api, "inboxStream");
+
+  it("a 200 that ends at once backs off", async () => {
+    // Waits of 0.75, 1.5, 3, 6, 12, 24 and 45 s, not a try every second.
+    const u = make();
+    const tries = attempts(u.api);
+    u.listen();
+    for (let s = 0; s < 120; s++) {
+      for (const x of u.api.streams) {
+        try {
+          x.end();
+        } catch {
+          // ended before
+        }
+      }
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(tries.mock.calls.length).toBeLessThanOrEqual(9);
+  });
+
+  it("a 200 that is not a stream counts as no realtime role", async () => {
+    const t = make();
+    t.api.contentType = "text/html";
+    t.api.unread = 3;
+    const opened = attempts(t.api);
+    t.listen();
+    await vi.advanceTimersByTimeAsync(290_000);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(t.got).toEqual([["alice", 0], ["alice", 3]]);
+    expect(t.api.streams[0]!.aborted()).toBe(true);
+  });
+
+  it("a refused connection wakes at a login with the same hash, and a storage event does not", async () => {
+    const t = make();
+    t.api.refuse = [new RezifyError(403, "no", false)];
+    t.listen();
+    await vi.advanceTimersByTimeAsync(10_000);
+    for (const l of winListeners) l();
+    await flush();
+    expect(t.api.streams.length).toBe(0);
+    t.inbox.userChanged(true);
+    await flush();
+    expect(t.api.streams.length).toBe(1);
+  });
+
+  it("showing the page again keeps to Retry-After", async () => {
+    const t = make();
+    t.api.refuse = [new RezifyError(503, "full", true, 60)];
+    t.listen();
+    await flush();
+    for (let i = 0; i < 5; i++) {
+      visibility("hidden");
+      visibility("visible");
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    expect([t.api.refuse.length, t.api.streams.length]).toEqual([0, 0]);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(t.api.streams.length).toBe(1);
+  });
+
+  it("no answer in 15 s counts as a failure", async () => {
+    const t = make();
+    const opened = vi.spyOn(t.api, "inboxStream").mockImplementation(
+      (_, signal) => new Promise((_res, rej) => signal.addEventListener("abort", () => rej(new RezifyError(0, "network error", true)))),
+    );
+    t.listen();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(opened).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("who the count belongs to", () => {
+  it("a user who left with nobody listening leaves no count behind", async () => {
+    const t = make();
+    const stop = t.listen();
+    await flush();
+    t.api.streams[0]!.send(changed(7));
+    await flush();
+    stop();
+    t.state.who = bob; // another tab; this one hears of it only now
+    t.got.length = 0;
+    t.listen();
+    expect(t.got).toEqual([[bob.externalId, 0]]);
+    await flush();
+    expect(t.api.streams.at(-1)!.who).toBe(bob.externalId);
+    // And a logout in another tab after that.
+    t.state.who = null;
+    for (const l of winListeners) l();
+    expect(t.got).toEqual([[bob.externalId, 0], [null, 0]]);
+    expect(t.api.streams.at(-1)!.aborted()).toBe(true);
+  });
+
+  it("the second listener gets the count at once", async () => {
+    const t = make();
+    t.listen();
+    await flush();
+    t.api.streams[0]!.send(changed(7));
+    await flush();
+    t.listen();
+    expect(t.got).toEqual([["alice", 0], ["alice", 7], ["alice", 7]]);
+    expect(t.api.streams.length).toBe(1);
+  });
+
+  it("a listener that logs out while being called: the others hear only of the logout", async () => {
+    const t = make();
+    const order: [string | null, number][] = [];
+    t.inbox.onChange((c) => {
+      if (c.unread !== 5) return;
+      t.state.who = null;
+      t.inbox.userChanged();
+    });
+    t.inbox.onChange((c) => order.push([c.externalId, c.unread]));
+    await flush();
+    t.api.streams[0]!.send(changed(5));
+    await flush();
+    expect(order).toEqual([["alice", 0], [null, 0]]);
+    expect(t.api.streams[0]!.aborted()).toBe(true);
+  });
+
+  it("the hash alone changing reconnects and tells nobody", async () => {
+    const t = make();
+    t.listen();
+    await flush();
+    t.state.who = { ...alice, hash: "d".repeat(64) };
+    t.inbox.userChanged(true);
+    await flush();
+    expect([t.api.streams.length, t.api.streams[0]!.aborted()]).toEqual([2, true]);
+    expect(t.got).toEqual([["alice", 0]]);
   });
 });
 
@@ -259,7 +397,7 @@ describe("calls", () => {
     const ids = Array.from({ length: 120 }, (_, i) => `id${i}`);
     expect(await t.inbox.markRead([...ids, "id0"])).toBe(6);
     expect(t.api.updates.map(([i, a]) => [i.length, a])).toEqual([[50, "read"], [50, "read"], [20, "read"]]);
-    expect(t.got).toEqual([["alice", 6]]);
+    expect(t.got).toEqual([["alice", 0], ["alice", 6]]);
     await t.inbox.archive("one");
     expect(t.api.updates.at(-1)).toEqual([["one"], "archive"]);
     await expect(t.inbox.markRead([])).rejects.toThrow(TypeError);
@@ -285,6 +423,19 @@ describe("calls", () => {
       ["UpdateInbox", { notificationIds: ["n1"], action: "INBOX_ACTION_UNARCHIVE" }],
       ["MarkAllInboxRead", { before: "2026-11-30T10:00:00.123Z" }],
     ]);
+  });
+
+  it("time out when a body never ends", async () => {
+    let signal: AbortSignal | null | undefined;
+    const c = new RezifyClient("https://p", "pk_test_x", async (_, i) => {
+      signal = i.signal;
+      const body = new ReadableStream<Uint8Array>({ start: (ctl) => void i.signal!.addEventListener("abort", () => ctl.error(new Error("aborted"))) });
+      return new Response(body);
+    });
+    const call = c.listInbox(alice, {}).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(signal!.aborted).toBe(true);
+    expect(await call).toMatchObject({ status: 0, retryable: true, message: "network error" });
   });
 
   it("opens the stream with headers only, and reports a refusal without the hash", async () => {
@@ -313,6 +464,13 @@ describe("Rezify", () => {
     await expect(r.subscribe()).rejects.toThrow("vapidPublicKey");
     expect(urls).toEqual(["https://p/rezify.v1.ClientService/ListInbox"]);
   });
+});
+
+it("leaves the page only for its own origin", () => {
+  const o = "https://shop.example";
+  expect(sameOriginUrl("/orders/7", o)).toBe("https://shop.example/orders/7");
+  for (const bad of [undefined, "", "https://evil.example/", "//evil.example", "/\\evil.example", "javascript:alert(1)", "https://shop.example.evil.example", "http://["]) expect(sameOriginUrl(bad, o)).toBeNull();
+  for (const raw of ["/orders/7", "javascript:alert(1)", "https://shop.example/"]) expect(sameOriginUrl(raw, "null")).toBeNull(); // a file: page
 });
 
 it("says how long ago", () => {

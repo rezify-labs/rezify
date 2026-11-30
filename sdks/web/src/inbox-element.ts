@@ -347,7 +347,7 @@ function elementClass(): CustomElementConstructor {
         let next = "";
         let unread = 0;
         for (let n = 0; n < MAX_PAGES; n++) {
-          const page = await this.sdk.inbox.list({ pageSize: Math.min(50, Math.max(PAGE, want)), ...(next ? { pageToken: next } : {}) });
+          const page = await this.sdk.inbox.list({ pageSize: Math.min(50, Math.max(n === 0 ? PAGE : 1, want - rows.length)), ...(next ? { pageToken: next } : {}) });
           if (epoch !== this.epoch) return;
           if (n === 0) unread = page.unread;
           append(rows, page.items);
