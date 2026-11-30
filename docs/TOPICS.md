@@ -37,14 +37,15 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 | `REZIFY_RATE_LIMIT_PER_KEY` | `1000,2000` | `RATE,BURST` or `off`. See 1.10 |
 | `REZIFY_RATE_LIMIT_PER_DEVICE` | `0.2,10` | Client SDK calls per push token. See 2.4 |
 | `REZIFY_RATE_LIMIT_INBOX` | `1,30` | In-app inbox calls per subscriber. See 2.14 |
+| `REZIFY_REALTIME_MAX_STREAMS` / `_REALTIME_MAX_STREAMS_PER_IP` | `20000` / `1000` | Open inbox streams per process (about 40 KB each), and per client address. See 2.14 |
 | `REZIFY_WEBHOOK_ALLOW_PRIVATE` | `false` | Development and tests only: lets webhook endpoints use plain `http` and private or loopback addresses (2.6) |
 | `REZIFY_TEST_PROVIDER_URL` | unset | Load tests only: points FCM, HMS, Xiaomi, OPPO, vivo and Honor at fake providers. Loopback addresses only; `serve` warns while it is set |
 | `REZIFY_RATE_LIMIT_CLIENT_PER_IP` / `_CLIENT_AUTH_FAILURES` / `_CLIENT_PER_ENV` | `10,100` / `10,100` / `1000,10000` | Client SDK limits, kept apart from the server API's. See 2.4 |
 | `REZIFY_RATE_LIMIT_DASHBOARD_PER_IP` / `_DASHBOARD_LOGIN_FAILURES` / `_DASHBOARD_MEMBER_FAILURES` | `20,200` / `0.1,10` / `0.02,5` | Dashboard calls per address; sign-in attempts and TOTP codes per address and per account (the names keep "failures" for the limits' purpose). See 2.7 |
 
-### 1.2 Roles and process layout ✅ (api, planner, worker and scheduler ✅; realtime 📋)
+### 1.2 Roles and process layout ✅
 - **Command:** `rezify serve --roles api,planner,worker,scheduler,realtime` (or `all`).
-- **What runs today:** `api`, `planner`, `worker` (batch and provider steps) and `scheduler`. `realtime` logs "not built yet".
+- **What runs today:** `api`, `planner`, `worker` (batch and provider steps), `scheduler` and `realtime` (live inbox, 2.14). Every role but `api` needs `REZIFY_DATABASE_URL`.
 - **Worker (batch step, spec 5.4):**
   - Each batch loads its subscribers and their active devices with one query each, and picks each subscriber's message by locale.
   - It reads devices 2,000 at a time, without tokens, and queues delivery jobs of up to 500 devices on each provider's own queue (`deliver.<provider>`, e.g. `deliver.fcm`, `deliver.apns`, `deliver.webpush`, `deliver.hms`), in the notification's lane.
@@ -285,7 +286,7 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Egress guard** (`internal/egress`, spec 9.7): refuses loopback, private, link-local and cloud metadata, CGNAT, unspecified, multicast, broadcast and reserved, documentation, benchmarking, 6to4 relay, Teredo, ORCHID, discard, site-local, IPv4-compatible and IPv4-translated, and IPv4-mapped, NAT64 and 6to4 forms of blocked IPv4; a name with any blocked answer is refused. Checked when an endpoint is saved (the lookup bounded to 5 s) and again at every connection (one lookup, then a connection to the checked address), no redirects, no proxy, 10 s per request, 64 KB of a response read; one client per guard, so connections are reused. `REZIFY_WEBHOOK_ALLOW_PRIVATE=true` turns it off for development, and `serve` warns while it is set.
 - **Audit:** `webhook_endpoint.created`, `.updated`, `.deleted`, `webhook_secret.rotated`; URLs are recorded without their query, which may hold a receiver's token.
 - **Tables:** `webhook_endpoints`, `webhook_secrets` (migration 00021), forced RLS; a secret's foreign key includes `env_id`, so it can only belong to an endpoint of its own environment.
-- **Not yet (📋):** the gRPC event stream (v1.x); the realtime inbox (Phase 4).
+- **Not yet (📋):** the gRPC event stream (v1.x). The realtime inbox is in 2.14.
 
 ### 2.9 Dashboard UI ✅ (2.3b–d)
 - **App:** `dashboard/` (React 19, TypeScript, Vite, Tailwind CSS 4, Radix UI, TanStack Query, React Router). It is built into `internal/dashboardui/dist` (`make dashboard`) and embedded in the binary. The `api` role serves it for every path that is not the API (`/v1/` and each service's Connect path) or a health check. The app's own routes return `index.html`, and a missing asset is 404.
@@ -391,15 +392,20 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Dependency:** the Android SDK comes from Maven Local (`io.github.rezify-labs:rezify-android`, `:rezify:publishReleasePublicationToMavenLocal`) until Maven Central; the `Rezify` pod by path.
 - **Tests:** Dart and Vitest unit tests; `scripts/check.sh` and `scripts/android-build.sh` build a fresh Android app with the package; CI workflow `mobile-sdks`.
 
-### 2.14 In-app inbox 🚧 (Phase 4; storage and API ✅ 4.1, realtime and SDKs not yet)
-Design: `docs/specs/2026-11-30-inbox-design.md`; plan `docs/plans/2026-11-30-phase-4.1-inbox.md`.
+### 2.14 In-app inbox 🚧 (Phase 4; storage and API ✅ 4.1, realtime ✅ 4.2, SDKs not yet)
+Design: `docs/specs/2026-11-30-inbox-design.md`; plans `docs/plans/2026-11-30-phase-4.1-inbox.md`, `docs/plans/2026-11-30-phase-4.2-realtime.md`; guide `docs/operations/realtime-inbox.md`.
 - **Opt-in:** `inbox` on a send, or on a workflow (its sends then always do); off by default. Copied into the notification's content, so the pending approval shows it. Dashboard: a checkbox on Send (written messages) and in the workflow dialog.
 - **Who gets an item:** every subscriber of the audience, with or without a device. Opt-outs of the category apply (not to critical sends); quiet hours and frequency caps do not, because an item is silent. The batch worker writes a batch's items (one statement) before it queues the pushes; a batch delivered twice adds nothing.
 - **Storage:** `inbox_items` (migration 00029), one small row per subscriber pointing at the notification, partitioned by month (`created_at` is the notification's), forced RLS, dropped with notifications after 13 months (`rezify_ensure_inbox_partitions`, `rezify_drop_old_inbox_partitions`). No foreign keys: a broadcast would lock every subscriber row. **Deleting a subscriber (not built yet) must delete its items.**
 - **Reading:** the text is resolved when read, for the subscriber's locale and attributes now; an item whose template no longer renders is left out and marked read (the user could not clear it from the count). Only the one or two locale variants the reader can get are fetched.
 - **API** (`ClientService`, verified subscriber only; anonymous is 403): `ListInbox` (`GET /v1/client/inbox`: view inbox, unread or archived; 1 to 50 a page, keyset; unread count up to 100 meaning "99+"), `UpdateInbox` (`POST /v1/client/inbox:update`: up to 50 ids; read, unread, archive, unarchive; unknown ids are ignored and the answer is the same), `MarkAllInboxRead` (`POST /v1/client/inbox:readAll`: up to `before`, at most 10,000 a call). Limit: `REZIFY_RATE_LIMIT_INBOX` (`1,30`) per subscriber, in the per-device buckets' memory.
 - **Robustness:** every change locks its rows in one order, so two devices of a user cannot deadlock. A missing month partition is made by the worker; if that fails, the push still goes and the items are skipped (logged).
-- **Files:** `internal/api/inbox.go`, `internal/store/inbox.sql`, `internal/worker/worker.go` (`toInbox`).
+- **Live changes** (4.2): `GET /v1/client/inbox/stream`, Server-Sent Events, served by the `realtime` role (not part of the protobuf contract; described in `openapi/rezify.yaml`). The same headers, limits and environment cache as other client calls (`clientAuth`); verified subscriber only.
+  - Events are hints: `changed` with the unread count, on connecting and after each change; `replaced` when a sixth stream of a subscriber on one process takes the oldest's place. Heartbeat 25 s, write deadline 10 s, a stream lives 50 to 60 minutes. No replay, no `Last-Event-ID`.
+  - Announcements go out after the commit, from the batch worker and from `UpdateInbox`/`MarkAllInboxRead`, over Redis pub/sub (one channel per Redis database, up to 1,000 subscribers a message) or an in-process bus with the memory queue. A failure to announce never fails the batch or the call. A reconnect to Redis marks every connected subscriber as changed.
+  - The hub counts unread items 1,000 subscribers per query, at most one round a second, and spreads events to 2,000 a second per process (30 s at most).
+  - Limits per process: `REZIFY_REALTIME_MAX_STREAMS`, `REZIFY_REALTIME_MAX_STREAMS_PER_IP`, 5 per subscriber, 1,000 unverified.
+- **Files:** `internal/api/inbox.go`, `internal/api/inboxstream.go`, `internal/realtime`, `internal/store/inbox.sql`, `internal/worker/worker.go` (`toInbox`, `announce`).
 
 ## 3. Security model (for a security page and SECURITY.md)
 

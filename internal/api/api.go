@@ -27,6 +27,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
+	"github.com/rezify-labs/rezify/internal/realtime"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 )
@@ -135,10 +136,11 @@ type Options struct {
 	CredentialKeys *secrets.KeyRing
 	// TestSend sends the dashboard's test notifications. nil makes them unavailable.
 	TestSend TestSender
+	// Bus announces inbox changes to the realtime role.
+	Bus realtime.Bus
 }
 
-// New builds the API handler.
-func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (http.Handler, error) {
+func (o *Options) defaults() {
 	if o.Proxies == nil {
 		o.Proxies = clientip.New(nil)
 	}
@@ -148,6 +150,11 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	if o.ClientCacheTTL <= 0 {
 		o.ClientCacheTTL = defaultClientCacheTTL
 	}
+}
+
+// New builds the API handler.
+func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (http.Handler, error) {
+	o.defaults()
 	lim := newLimits(o, log)
 	subs := &subscribers{st: st, log: log, pushServers: o.PushServers}
 
@@ -166,8 +173,8 @@ func New(st *store.Store, a *auth.Authenticator, log *slog.Logger, o Options) (h
 	if err != nil {
 		return nil, err
 	}
-	clientServer := connect.NewServer(clientAuthenticate(newEnvCache(o.ClientCacheTTL, loadClientEnv(st, o.IDVKeys)), lim, log))
-	rezifyv1connect.RegisterClientServiceHandler(clientServer, &clientDevices{subs: subs, lim: lim})
+	clientServer := connect.NewServer(clientAuthenticate(newClientAuth(st, lim, log)))
+	rezifyv1connect.RegisterClientServiceHandler(clientServer, &clientDevices{subs: subs, lim: lim, bus: o.Bus})
 	clientAPI, err := protocols(clientServer)
 	if err != nil {
 		return nil, err
@@ -334,12 +341,12 @@ func (l *limits) failed(err error) {
 // tooMany refuses a call with ResourceExhausted (HTTP 429) and a Retry-After header in
 // whole seconds, rounded up so a client that waits that long is let in.
 func tooMany(info *connect.CallInfo, d ratelimit.Decision, msg string) error {
-	secs := int64(math.Ceil(d.RetryAfter.Seconds()))
-	if secs < 1 {
-		secs = 1
-	}
-	info.ResponseHeader().Set("Retry-After", strconv.FormatInt(secs, 10))
+	info.ResponseHeader().Set("Retry-After", retryAfter(d))
 	return connect.NewError(connect.CodeResourceExhausted, msg)
+}
+
+func retryAfter(d ratelimit.Decision) string {
+	return strconv.FormatInt(max(1, int64(math.Ceil(d.RetryAfter.Seconds()))), 10)
 }
 
 // Rate-limit bucket names. Client addresses and key ids never collide: they are

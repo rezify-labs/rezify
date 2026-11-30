@@ -41,6 +41,9 @@ type Config struct {
 	TLS             TLS
 	TrustedProxies  []netip.Prefix // proxies whose X-Forwarded-For is believed
 	RateLimits      RateLimits
+	// Open inbox streams per process, and per client address of it.
+	RealtimeMaxStreams      int
+	RealtimeMaxStreamsPerIP int
 	// TestProviderURL points every HTTP push provider at a fake (load tests). It is
 	// loopback-only, so device tokens can never be sent to another host.
 	TestProviderURL string
@@ -97,6 +100,10 @@ func Load(getenv func(string) string) (Config, error) {
 		LogLevel:        slog.LevelInfo,
 		QueueDriver:     QueueRedis,
 		ShutdownTimeout: 30 * time.Second,
+
+		RealtimeMaxStreams:      20_000,
+		RealtimeMaxStreamsPerIP: 1000,
+
 		RateLimits: RateLimits{
 			PerIP:        ratelimit.Limit{Rate: 2000, Burst: 4000},
 			AuthFailures: ratelimit.Limit{Rate: 2, Burst: 20},
@@ -306,6 +313,21 @@ func loadProxiesAndLimits(getenv func(string) string, c *Config, errs []error) [
 			continue
 		}
 		*l = parsed
+	}
+	for name, n := range map[string]*int{
+		"REZIFY_REALTIME_MAX_STREAMS":        &c.RealtimeMaxStreams,
+		"REZIFY_REALTIME_MAX_STREAMS_PER_IP": &c.RealtimeMaxStreamsPerIP,
+	} {
+		v := strings.TrimSpace(getenv(name))
+		if v == "" {
+			continue
+		}
+		parsed, err := strconv.Atoi(v)
+		if err != nil || parsed < 1 || parsed > 1_000_000 {
+			errs = append(errs, errors.New(name+" must be a number from 1 to 1000000"))
+			continue
+		}
+		*n = parsed
 	}
 	return errs
 }

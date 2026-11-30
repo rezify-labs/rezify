@@ -212,6 +212,10 @@ func (s *subscribers) GetPreferences(ctx context.Context, req *rezifyv1.GetPrefe
 	return &rezifyv1.GetPreferencesResponse{Preferences: out, QuietHours: quiet}, nil
 }
 
+func errNotVerified() error {
+	return connect.NewError(connect.CodePermissionDenied, "this call needs a verified subscriber (X-Rezify-Subscriber-Id and -Hash)")
+}
+
 // verifiedSubscriber refuses anonymous client calls: preferences and the inbox belong to
 // a known subscriber. The message is the same whether or not the subscriber exists.
 func verifiedSubscriber(ctx context.Context) (clientCaller, error) {
@@ -220,7 +224,7 @@ func verifiedSubscriber(ctx context.Context) (clientCaller, error) {
 		return who, err
 	}
 	if who.subscriber == "" {
-		return who, connect.NewError(connect.CodePermissionDenied, "this call needs a verified subscriber (X-Rezify-Subscriber-Id and -Hash)")
+		return who, errNotVerified()
 	}
 	return who, nil
 }

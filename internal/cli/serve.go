@@ -47,6 +47,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/queue/memqueue"
 	"github.com/rezify-labs/rezify/internal/queue/redisqueue"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
+	"github.com/rezify-labs/rezify/internal/realtime"
 	"github.com/rezify-labs/rezify/internal/scheduler"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/tlsserve"
@@ -71,18 +72,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	runAPI, runScheduler, runPlanner, runWorker := slices.Contains(roles, RoleAPI), slices.Contains(roles, RoleScheduler),
-		slices.Contains(roles, RolePlanner), slices.Contains(roles, RoleWorker)
-	for _, r := range roles {
-		if r == RoleRealtime {
-			log.Warn("role is not built yet, skipping", "role", string(r))
-		}
-	}
-	if !runAPI && !runScheduler && !runPlanner && !runWorker {
-		return errors.New("this build can only run the api, planner, worker and scheduler roles")
-	}
-	if (runScheduler || runPlanner || runWorker) && cfg.DatabaseURL == "" {
-		return errors.New("the planner, worker and scheduler roles need REZIFY_DATABASE_URL")
+	runAPI, runScheduler, runPlanner, runWorker, runRealtime := slices.Contains(roles, RoleAPI), slices.Contains(roles, RoleScheduler),
+		slices.Contains(roles, RolePlanner), slices.Contains(roles, RoleWorker), slices.Contains(roles, RoleRealtime)
+	if (runScheduler || runPlanner || runWorker || runRealtime) && cfg.DatabaseURL == "" {
+		return errors.New("the planner, worker, scheduler and realtime roles need REZIFY_DATABASE_URL")
 	}
 	if runWorker && cfg.MasterKeys == nil {
 		return errors.New("the worker role opens provider credentials: it needs REZIFY_MASTER_KEYS (or REZIFY_MASTER_KEYS_FILE)")
@@ -120,14 +113,26 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	if st != nil {
 		pushServers = pushservers.NewCache(st, 30*time.Second)
 	}
-	if st != nil && runAPI {
-		limiter, closeLimiter, err := rateLimiter(cfg, log)
-		if err != nil {
+	var bus realtime.Bus
+	if st != nil && (runAPI || runWorker || runRealtime) {
+		var closeBus func()
+		if bus, closeBus, err = newBus(cfg); err != nil {
+			return err
+		}
+		defer closeBus()
+	}
+	var limiter ratelimit.Limiter
+	if st != nil && (runAPI || runRealtime) {
+		var closeLimiter func()
+		if limiter, closeLimiter, err = rateLimiter(cfg, log); err != nil {
 			return err
 		}
 		defer closeLimiter()
+	}
+	if st != nil && runAPI {
 		h, err := api.New(st, auth.New(st), log, api.Options{
 			Queue:        q,
+			Bus:          bus,
 			Limiter:      limiter,
 			PerIP:        cfg.RateLimits.PerIP,
 			AuthFailures: cfg.RateLimits.AuthFailures,
@@ -161,6 +166,24 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		opts.Dashboard = dashboardui.Handler()
 	}
 
+	var hub *realtime.Hub
+	if runRealtime {
+		hub = realtime.NewHub(realtime.HubOptions{
+			Count: api.CountUnread(st), Log: log, MaxStreams: cfg.RealtimeMaxStreams, MaxPerIP: cfg.RealtimeMaxStreamsPerIP,
+		})
+		opts.StreamPath = api.InboxStreamPath
+		opts.Stream = api.NewInboxStream(st, log, api.StreamOptions{Hub: hub, Options: api.Options{
+			Limiter:            limiter,
+			Proxies:            clientip.New(cfg.TrustedProxies),
+			IDVKeys:            cfg.MasterKeys,
+			ClientPerIP:        cfg.RateLimits.ClientPerIP,
+			ClientAuthFailures: cfg.RateLimits.ClientAuthFailures,
+			ClientPerEnv:       cfg.RateLimits.ClientPerEnv,
+			InboxPerSubscriber: cfg.RateLimits.Inbox,
+			DeviceLimiter:      deviceLimiter(limiter),
+		}})
+	}
+
 	tlsCfg, err := tlsConfig(cfg, st, log)
 	if err != nil {
 		return err
@@ -180,10 +203,16 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	srv := httpserver.New(opts)
 	srv.TLSConfig = tlsCfg
+	if hub != nil {
+		srv.RegisterOnShutdown(hub.Close) // streams never end by themselves
+	}
 	log.Info("tls", "mode", cfg.TLS.Mode, "behind_proxy", cfg.TLS.BehindProxy)
 	// Every role serves health probes; a role that fails stops the others.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return runServer(gctx, srv, ln, cfg.ShutdownTimeout, log) })
+	if runRealtime {
+		g.Go(func() error { return hub.Run(gctx, bus) })
+	}
 	if runWorker {
 		if cfg.WebhookAllowPrivate {
 			log.Warn("REZIFY_WEBHOOK_ALLOW_PRIVATE is set: webhook endpoints may use plain http and private addresses; never use it in production")
@@ -203,7 +232,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 		defer closeCaps()
 		g.Go(func() error {
-			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log, Providers: providerNames(factories), Caps: caps}); err != nil {
+			if err := worker.Run(gctx, worker.Options{Store: st, Queue: q, Log: log, Providers: providerNames(factories), Caps: caps, Bus: bus}); err != nil {
 				return fmt.Errorf("worker: %w", err)
 			}
 			return nil
@@ -313,6 +342,23 @@ func newCapper(cfg config.Config) (freqcap.Capper, func(), error) {
 	}
 	rdb := redis.NewClient(opts)
 	return freqcap.NewRedis(rdb, "rezify:cap:"), func() { _ = rdb.Close() }, nil
+}
+
+// newBus carries inbox changes to the realtime role through Redis, or in memory when the
+// queue is in memory too (one process).
+func newBus(cfg config.Config) (realtime.Bus, func(), error) {
+	if cfg.QueueDriver == config.QueueMemory {
+		return realtime.NewMemory(), func() {}, nil
+	}
+	opts, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		return nil, nil, errors.New("REZIFY_REDIS_URL cannot be parsed") // the URL can hold a password: not echoed
+	}
+	// A change is only a hint: a slow Redis must not hold back a batch or a call.
+	opts.ContextTimeoutEnabled = true
+	opts.MaxRetries = -1
+	rdb := redis.NewClient(opts)
+	return realtime.NewRedis(rdb, "rezify:rt:"), func() { _ = rdb.Close() }, nil
 }
 
 // newQueue opens the job queue named by REZIFY_QUEUE_DRIVER.

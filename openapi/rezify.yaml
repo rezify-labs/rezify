@@ -18,6 +18,8 @@ security:
 tags:
   - name: system
     description: Probes for load balancers and orchestrators.
+  - name: inbox
+    description: In-app inbox.
 paths:
   /healthz:
     get:
@@ -51,8 +53,54 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthReport"
+  /v1/client/inbox/stream:
+    get:
+      operationId: streamInbox
+      summary: Live inbox changes
+      description: >
+        Server-Sent Events for one verified subscriber, served by the realtime role. Each
+        `changed` event carries the unread count (100 means "99+") and means: read the first
+        inbox page again. `replaced` means a newer stream of the same subscriber took this
+        one's place. The server ends a stream after about an hour; connect again.
+      tags: [inbox]
+      security:
+        - appKey: []
+          subscriberId: []
+          subscriberHash: []
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                event: changed
+                data: {"unread":3}
+        "400":
+          description: A header is malformed.
+        "401":
+          description: The app key or the identity hash is wrong.
+        "403":
+          description: No subscriber was given.
+        "429":
+          description: A rate or stream limit was reached. Wait for Retry-After.
+        "503":
+          description: Temporarily unavailable.
 components:
   securitySchemes:
+    appKey:
+      type: apiKey
+      in: header
+      name: X-Rezify-App-Key
+    subscriberId:
+      type: apiKey
+      in: header
+      name: X-Rezify-Subscriber-Id
+    subscriberHash:
+      type: apiKey
+      in: header
+      name: X-Rezify-Subscriber-Hash
     serviceKey:
       type: http
       scheme: bearer

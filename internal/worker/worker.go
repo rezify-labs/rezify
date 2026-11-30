@@ -31,6 +31,7 @@ import (
 	"github.com/rezify-labs/rezify/internal/pipeline"
 	"github.com/rezify-labs/rezify/internal/queue"
 	"github.com/rezify-labs/rezify/internal/quiethours"
+	"github.com/rezify-labs/rezify/internal/realtime"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
 	"github.com/rezify-labs/rezify/internal/webhooks"
@@ -54,6 +55,8 @@ type Options struct {
 	// should rely on: serve passes one shared by every worker.
 	Caps freqcap.Capper
 	Now  func() time.Time // time.Now: decides quiet hours
+	// Bus tells connected apps about new inbox items. nil tells nobody.
+	Bus realtime.Bus
 }
 
 func (o *Options) defaults() {
@@ -290,6 +293,9 @@ func (o Options) toInbox(ctx context.Context, b pipeline.BatchJob, subs []subscr
 		})
 	}
 	err := insert()
+	if err == nil {
+		o.announce(ctx, b, ids)
+	}
 	if !noInboxPartition(err) {
 		return err
 	}
@@ -305,7 +311,20 @@ func (o Options) toInbox(ctx context.Context, b pipeline.BatchJob, subs []subscr
 		o.Log.Error("worker: no inbox partition; items are not written", "notification", b.NotificationID, "created_at", b.CreatedAt)
 		return nil
 	}
+	if err == nil {
+		o.announce(ctx, b, ids)
+	}
 	return err
+}
+
+// announce is only a hint, so a failure does not fail the batch.
+func (o Options) announce(ctx context.Context, b pipeline.BatchJob, ids []uuid.UUID) {
+	if o.Bus == nil {
+		return
+	}
+	if err := o.Bus.Publish(ctx, b.EnvID, ids); err != nil {
+		o.Log.Warn("worker: new inbox items not announced", "notification", b.NotificationID, "err", err)
+	}
 }
 
 // noInboxPartition reports an insert outside every partition: a check violation that

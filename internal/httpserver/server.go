@@ -25,6 +25,8 @@ type Options struct {
 	Checks      []health.Check
 	API         http.Handler // optional; serves every path under APIPrefixes
 	APIPrefixes []string
+	Stream      http.Handler // optional; serves GET StreamPath (the realtime role)
+	StreamPath  string
 	HSTS        bool         // set when Rezify terminates TLS itself
 	Dashboard   http.Handler // optional; serves every other path (the embedded app)
 }
@@ -42,6 +44,10 @@ func NewRouter(o Options) chi.Router {
 	r.Use(recoverer(o.Logger)) // inside accessLog, so a panicking request is still logged as a 500
 	r.Method(http.MethodGet, "/healthz", health.Liveness())
 	r.Method(http.MethodGet, "/readyz", health.Readiness(o.Checks, 2*time.Second, o.Logger))
+	if o.Stream != nil {
+		r.Method(http.MethodGet, o.StreamPath, o.Stream)
+		r.Method(http.MethodOptions, o.StreamPath, o.Stream) // CORS preflight
+	}
 	if o.API != nil {
 		for _, p := range o.APIPrefixes {
 			r.Handle(p+"*", o.API)
@@ -54,7 +60,7 @@ func NewRouter(o Options) chi.Router {
 }
 
 // New wraps the router in a server with timeouts that protect against slow clients.
-// The realtime role (SSE) will need its own server without WriteTimeout.
+// Streams set their own deadlines for each write.
 func New(o Options) *http.Server {
 	// gRPC needs HTTP/2: over TLS when Rezify terminates TLS itself, unencrypted behind a
 	// TLS-terminating proxy. Both must be on; setting Protocols disables anything unlisted.
