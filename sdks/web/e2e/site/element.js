@@ -53,7 +53,8 @@ window.makeFake = (n, user, prefix) => {
   }
   async function change(name, id, apply) {
     if (fake.fail[name]) return answer(name, id, () => 0);
-    const out = await answer(name, id, () => (apply(), fake.rows.filter((r) => !r.read).length));
+    if (window.late) await answer(name, id, () => 0);
+    const out = window.late ? (apply(), fake.rows.filter((r) => !r.read).length) : await answer(name, id, () => (apply(), fake.rows.filter((r) => !r.read).length));
     fake.emit(out, true);
     return out;
   }

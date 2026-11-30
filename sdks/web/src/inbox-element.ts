@@ -81,7 +81,7 @@ header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; bord
 h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 700; }
 .link { color: var(--_accent); font-size: 13px; font-weight: 600; }
 .link:hover { text-decoration: underline; }
-.link[disabled] { color: var(--_muted); cursor: default; text-decoration: none; }
+.link[aria-disabled="true"] { color: var(--_muted); cursor: default; text-decoration: none; }
 .scroll { overflow-y: auto; overscroll-behavior: contain; }
 ul { list-style: none; margin: 0; padding: 0; }
 li { position: relative; display: flex; border-bottom: 1px solid var(--_line); }
@@ -103,8 +103,9 @@ li:hover .archive, .archive:focus-visible { opacity: 1; }
 .archive:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 .archive svg { width: 16px; height: 16px; }
 .note { margin: 0; padding: 36px 24px; text-align: center; font-size: 14px; color: var(--_muted); }
-.note .link { display: block; margin: 10px auto 0; }
+.note .link { display: block; margin: 0 auto; }
 .oops { margin: 0; padding: 10px 16px; font-size: 13px; background: var(--_hover); border-bottom: 1px solid var(--_line); }
+.oops:empty { display: none; }
 .more { width: 100%; padding: 12px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 `;
@@ -164,6 +165,7 @@ function elementClass(): CustomElementConstructor {
     private readonly panel: HTMLElement;
     private readonly heading: HTMLElement;
     private readonly allRead: HTMLButtonElement;
+    private readonly alert: HTMLElement;
     private readonly listBox: HTMLElement;
 
     constructor() {
@@ -198,7 +200,10 @@ function elementClass(): CustomElementConstructor {
       this.allRead = button("link", () => void this.readAll());
       header.append(this.heading, this.allRead);
       this.listBox = el("div", "scroll");
-      this.panel.append(header, this.listBox);
+      // Stays in the page: one put in again would be read out again.
+      this.alert = el("div", "oops");
+      this.alert.setAttribute("role", "alert");
+      this.panel.append(header, this.alert, this.listBox);
       this.root.append(this.bell, this.panel);
       this.render();
     }
@@ -328,10 +333,10 @@ function elementClass(): CustomElementConstructor {
       clearTimeout(this.timer);
       if (this.reading || this.changing > 0) {
         this.wantLoad = true;
-        return;
+        return this.render();
       }
       const wait = this.lastLoad + LOAD_INTERVAL_MS - Date.now();
-      if (wait > 0 && this.state === "ready") this.timer = setTimeout(() => void this.loadNow(), wait);
+      if (wait > 0 && this.state === "ready") this.timer = setTimeout(() => this.load(), wait);
       else void this.loadNow();
     }
 
@@ -400,8 +405,9 @@ function elementClass(): CustomElementConstructor {
       this.reading = false;
       this.render();
       if (epoch !== this.epoch) return this.load(); // for the user there is now
-      if (this.wantMore) {
-        this.wantMore = false;
+      const more = this.wantMore && this.next !== "";
+      this.wantMore = false;
+      if (more) {
         void this.more();
       } else if (this.wantLoad) {
         this.wantLoad = false;
@@ -441,7 +447,7 @@ function elementClass(): CustomElementConstructor {
 
     private async readAll(): Promise<void> {
       const newest = this.items[0];
-      if (!newest || !this.sdk) return;
+      if (!newest || !this.sdk || this.count === 0) return;
       const sdk = this.sdk;
       const ids = new Set(this.items.filter((i) => !i.read).map((i) => i.notificationId));
       await this.change(
@@ -501,7 +507,7 @@ function elementClass(): CustomElementConstructor {
       this.badge.textContent = this.count > 99 ? "99+" : String(this.count);
       this.bell.setAttribute("aria-label", this.count === 0 ? t.bell : t.bellUnread.replace("{n}", this.count > 99 ? "99+" : String(this.count)));
       this.bell.setAttribute("aria-expanded", String(this.shown));
-      this.allRead.disabled = this.count === 0 || this.items.length === 0;
+      this.allRead.setAttribute("aria-disabled", String(this.count === 0 || this.items.length === 0)); // not disabled: it keeps the focus
     }
 
     private render(): void {
@@ -519,22 +525,18 @@ function elementClass(): CustomElementConstructor {
         b.dataset.key = key;
         return b;
       };
-      const alert = (text: string, cls: string) => {
-        const p = el("div", cls, text);
-        p.setAttribute("role", "alert");
-        return p;
-      };
-      if (this.changeFailed) out.push(alert(t.changeError, "oops"));
+      const failed = this.items.length === 0 && !this.next && this.state === "error";
+      const said = this.changeFailed ? t.changeError : this.moreFailed || failed ? t.error : "";
+      if (this.alert.textContent !== said) this.alert.textContent = said;
       if (this.items.length > 0) {
         const list = el("ul", "");
         for (const i of this.items) list.append(this.row(i));
         out.push(list);
       }
       if (this.next) {
-        if (this.moreFailed) out.push(alert(t.error, "oops"));
         out.push(ask(this.moreFailed ? t.retry : t.more, "more", "link more", () => void this.more()));
-      } else if (this.items.length === 0 && this.state === "error") {
-        const p = alert(t.error, "note");
+      } else if (failed) {
+        const p = el("div", "note");
         p.append(ask(t.retry, "retry", "link", () => this.load()));
         out.push(p);
       } else if (this.items.length === 0) {

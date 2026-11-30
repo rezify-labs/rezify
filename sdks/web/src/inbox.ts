@@ -186,6 +186,8 @@ export class Inbox {
   }
 
   private async refresh(): Promise<void> {
+    this.userChanged(); // storage the app changed by itself tells nobody
+    if (!this.identity()) return;
     try {
       this.emit(await this.unread(), false);
     } catch {
@@ -229,13 +231,15 @@ export class Inbox {
       } catch (e) {
         const err = e instanceof RezifyError ? e : new RezifyError(0, "stream failed", true);
         failed = !hidden;
-        retryAfter = (err.retryAfterSeconds ?? 0) * 1000;
+        retryAfter = Math.min(err.retryAfterSeconds ?? 0, 3600) * 1000;
         if (!err.retryable) rest = err.status === 404 ? "none" : "refused";
       }
       if (Date.now() - opened >= timing.stableMs) failures = 0;
       if (failed) {
         const back = Math.min(timing.maxBackoffMs, timing.backoffMs * 2 ** failures++);
         wait = Math.max(retryAfter, back / 2) + (Math.random() * back) / 2;
+        // Many lose a server at once, and are told the same Retry-After.
+        if (retryAfter || failures === 1) wait += Math.random() * timing.reconnectMs;
       } else if (!hidden) {
         wait = Math.random() * timing.reconnectMs;
       }
@@ -248,6 +252,7 @@ export class Inbox {
     };
     const onVisibility = () => {
       clearTimeout(hideTimer);
+      this.userChanged();
       if (visible()) {
         if (rest !== "refused") rest = "";
         void connect();

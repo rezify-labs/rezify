@@ -237,3 +237,77 @@ test("a refused first load can be tried again", async ({ page }) => {
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(rows(page)).toHaveCount(3);
 });
+
+test("an archive in flight is not undone by a read that was waiting", async ({ page }) => {
+  await setup(page);
+  await bell(page).click();
+  await expect(rows(page)).toHaveCount(3);
+  await run(page, (k) => k.emit(3)); // reads again within 2 s
+  await run(page, (k) => (k.hold.archive = true));
+  await page.evaluate(() => ((window as unknown as W & { late: boolean }).late = true)); // the server acts late
+  await page.getByRole("button", { name: "Archive: Item 2" }).click();
+  await page.waitForTimeout(2500);
+  await expect(rows(page)).toHaveCount(2);
+  await run(page, (k) => ((k.hold.archive = false), k.release()));
+  await page.waitForTimeout(300);
+  await expect(rows(page)).toHaveCount(2);
+});
+
+test("a change while a page is read, and Show more when there is none left, still show the new row", async ({ page }) => {
+  await setup(page, 25);
+  await bell(page).click();
+  await expect(rows(page)).toHaveCount(20);
+  await run(page, (k) => (k.rows.unshift({ id: "n0", title: "First", read: false }), k.emit(26))); // a timer waits
+  await run(page, (k) => (k.hold.list = true));
+  await page.getByRole("button", { name: "Show more" }).click();
+  await page.waitForTimeout(2500); // the timer fires meanwhile
+  await run(page, (k) => ((k.hold.list = false), k.release()));
+  await expect(rows(page).first()).toContainText("First");
+
+  await setup(page, 25);
+  await bell(page).click();
+  await expect(rows(page)).toHaveCount(20);
+  await page.waitForTimeout(2100);
+  await run(page, (k) => ((k.hold.list = true), (k.rows = k.rows.slice(0, 5)), k.emit(5)));
+  await page.getByRole("button", { name: "Show more" }).click();
+  await run(page, (k) => (k.rows.unshift({ id: "n0", title: "First", read: false }), k.emit(6)));
+  await run(page, (k) => ((k.hold.list = false), k.release()));
+  await expect(rows(page).first()).toContainText("First");
+});
+
+test("the next user does not see an empty list while their first read waits", async ({ page }) => {
+  await setup(page);
+  await run(page, (k) => (k.hold.list = true));
+  await bell(page).click();
+  await run(page, (k) => ((k.user = "bob"), k.emit(0)));
+  await expect(page.getByRole("dialog")).not.toContainText("caught up");
+});
+
+test("a refused change is said once, and Mark all as read keeps the focus", async ({ page }) => {
+  await setup(page);
+  await bell(page).click();
+  await expect(rows(page)).toHaveCount(3);
+  await run(page, (k) => (k.fail.archive = true));
+  await page.getByRole("button", { name: "Archive: Item 1" }).click();
+  await expect(page.getByRole("alert")).toContainText("did not work");
+  const said = await page.evaluate(async () => {
+    const k = (window as unknown as W).fake;
+    const panel = k.el.shadowRoot!.querySelector(".panel")!;
+    let n = 0;
+    const o = new MutationObserver((ms) => {
+      for (const m of ms) if ((m.target as Element).closest?.("[role=alert]") || Array.from(m.addedNodes).some((a) => a instanceof Element && a.matches("[role=alert]"))) n++;
+    });
+    o.observe(panel, { subtree: true, childList: true });
+    for (let i = 0; i < 3; i++) k.emit(3);
+    await new Promise((r) => setTimeout(r, 2500));
+    return n;
+  });
+  expect(said).toBe(0);
+  await page.getByRole("button", { name: "Mark all as read" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".is-unread")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Mark all as read" })).toBeFocused();
+  await calls(page);
+  await page.keyboard.press("Enter"); // nothing left to mark
+  expect(await calls(page)).toEqual([]);
+});

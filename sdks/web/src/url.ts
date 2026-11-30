@@ -3,7 +3,7 @@ export function sameOriginUrl(raw: string | undefined, origin: string): string |
   if (!raw) return null;
   try {
     const u = new URL(raw, origin);
-    return u.origin === origin ? u.href : null;
+    return u.origin === origin && /^https?:$/.test(u.protocol) ? u.href : null;
   } catch {
     return null; // not a URL, or a page without an origin (file:)
   }

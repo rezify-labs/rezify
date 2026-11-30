@@ -132,8 +132,9 @@ export class Rezify {
 
   /** This browser stops getting the user's notifications; it stays reachable anonymously. */
   async logout(): Promise<void> {
-    if (!this.registrar.logout()) return;
-    this.inbox.userChanged();
+    const known = this.registrar.logout();
+    this.inbox.userChanged(); // also when the app cleared the storage first
+    if (!known) return;
     await this.sync();
   }
 

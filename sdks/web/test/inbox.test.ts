@@ -129,7 +129,7 @@ describe("live changes", () => {
     await vi.advanceTimersByTimeAsync(2_000); // 61 s without a byte
     expect(t.api.streams[1]!.aborted()).toBe(true);
     t.api.refuse = [1, 2, 3].map(() => new RezifyError(0, "network error", true));
-    await vi.advanceTimersByTimeAsync(10_000); // 0.75 s, then 0.75, 1.5, 3
+    await vi.advanceTimersByTimeAsync(15_000); // 0.75 s and a spread of 2.5, then 1.5, 3 and 6
     expect(t.api.streams.length).toBe(3);
   });
 
@@ -139,13 +139,13 @@ describe("live changes", () => {
     t.listen();
     await vi.advanceTimersByTimeAsync(29_000);
     expect(t.api.refuse.length).toBe(13);
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(t.api.refuse.length).toBe(12); // one 429, one 401
     visibility("hidden");
     visibility("visible");
     await flush();
     expect(t.api.refuse.length).toBe(12); // showing the page is no reason to ask again
-    await vi.advanceTimersByTimeAsync(3_600_000 - 31_000);
+    await vi.advanceTimersByTimeAsync(3_600_000 - 33_000);
     expect([t.api.refuse.length, t.api.streams.length, t.api.lists.length]).toEqual([0, 0, 0]);
     t.state.who = { ...alice, hash: "c".repeat(64) }; // a new login
     t.inbox.userChanged();
@@ -300,7 +300,17 @@ describe("connections that go wrong", () => {
       await vi.advanceTimersByTimeAsync(10_000);
     }
     expect([t.api.refuse.length, t.api.streams.length]).toEqual([0, 0]);
-    await vi.advanceTimersByTimeAsync(12_000);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(t.api.streams.length).toBe(1);
+  });
+
+  it("a wild Retry-After waits an hour", async () => {
+    const t = make();
+    t.api.refuse = [new RezifyError(503, "x", true, 9e9)];
+    t.listen();
+    await vi.advanceTimersByTimeAsync(3_590_000);
+    expect(t.api.streams.length).toBe(0);
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(t.api.streams.length).toBe(1);
   });
 
@@ -312,7 +322,9 @@ describe("connections that go wrong", () => {
     t.listen();
     await vi.advanceTimersByTimeAsync(14_999);
     expect(opened).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(800);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(opened).toHaveBeenCalledTimes(1); // the first try again is spread
+    await vi.advanceTimersByTimeAsync(2_300);
     expect(opened).toHaveBeenCalledTimes(2);
   });
 });
@@ -336,6 +348,20 @@ describe("who the count belongs to", () => {
     for (const l of winListeners) l();
     expect(t.got).toEqual([[bob.externalId, 0], [null, 0]]);
     expect(t.api.streams.at(-1)!.aborted()).toBe(true);
+  });
+
+  it("storage cleared by the page itself is noticed when the count is read or the page is shown", async () => {
+    for (const notice of [() => visibility("visible"), () => vi.advanceTimersByTimeAsync(300_000)]) {
+      const t = make();
+      t.listen();
+      await flush();
+      t.api.streams[0]!.send(changed(3));
+      await flush();
+      t.state.who = null;
+      await notice();
+      expect(t.got.at(-1)).toEqual([null, 0]);
+      expect(t.api.streams.every((s) => s.aborted())).toBe(true);
+    }
   });
 
   it("the second listener gets the count at once", async () => {
@@ -461,15 +487,21 @@ describe("Rezify", () => {
     expect(await r.inbox.unread()).toBe(3);
     await r.logout();
     await expect(r.inbox.unread()).rejects.toThrow("login first");
+    await r.login("alice", alice.hash);
+    const told: (string | null)[] = [];
+    r.inbox.onChange((c) => void told.push(c.externalId));
+    m.clear(); // as an app's own logout may, before it calls ours
+    await r.logout();
+    expect(told).toEqual(["alice", null]);
     await expect(r.subscribe()).rejects.toThrow("vapidPublicKey");
-    expect(urls).toEqual(["https://p/rezify.v1.ClientService/ListInbox"]);
+    expect(urls[0]).toBe("https://p/rezify.v1.ClientService/ListInbox");
   });
 });
 
 it("leaves the page only for its own origin", () => {
   const o = "https://shop.example";
   expect(sameOriginUrl("/orders/7", o)).toBe("https://shop.example/orders/7");
-  for (const bad of [undefined, "", "https://evil.example/", "//evil.example", "/\\evil.example", "javascript:alert(1)", "https://shop.example.evil.example", "http://["]) expect(sameOriginUrl(bad, o)).toBeNull();
+  for (const bad of [undefined, "", "https://evil.example/", "//evil.example", "/\\evil.example", "javascript:alert(1)", "https://shop.example.evil.example", "http://[", "blob:https://shop.example/1"]) expect(sameOriginUrl(bad, o)).toBeNull();
   for (const raw of ["/orders/7", "javascript:alert(1)", "https://shop.example/"]) expect(sameOriginUrl(raw, "null")).toBeNull(); // a file: page
 });
 
