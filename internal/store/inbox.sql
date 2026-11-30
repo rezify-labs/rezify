@@ -48,6 +48,19 @@ SELECT count(*) FROM (
     LIMIT 100
 ) u;
 
+-- name: CountUnreadInboxMany :many
+-- One query for many connected subscribers, each bounded as above.
+SELECT s.id::uuid AS subscriber_id, u.n::bigint AS unread
+FROM unnest(@subscriber_ids::uuid[]) AS s(id)
+CROSS JOIN LATERAL (
+    SELECT count(*) AS n FROM (
+        SELECT 1 FROM inbox_items i
+        WHERE i.env_id = @env_id::uuid AND i.subscriber_id = s.id
+          AND i.read_at IS NULL AND i.archived_at IS NULL
+        LIMIT 100
+    ) x
+) u;
+
 -- Every change locks its rows in (created_at, notification_id) order first, so two
 -- devices of one user cannot deadlock.
 

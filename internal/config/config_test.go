@@ -248,3 +248,22 @@ func TestWebhookAllowPrivate(t *testing.T) {
 		t.Fatalf("an invalid value: %v", err)
 	}
 }
+
+func TestRealtimeLimits(t *testing.T) {
+	load := func(v string) (Config, error) {
+		return Load(func(k string) string {
+			return map[string]string{"REZIFY_QUEUE_DRIVER": "memory", "REZIFY_REALTIME_MAX_STREAMS": v}[k]
+		})
+	}
+	if c, err := load(""); err != nil || c.RealtimeMaxStreams != 20_000 || c.RealtimeMaxStreamsPerIP != 1000 {
+		t.Errorf("defaults %d %d %v", c.RealtimeMaxStreams, c.RealtimeMaxStreamsPerIP, err)
+	}
+	if c, err := load("50000"); err != nil || c.RealtimeMaxStreams != 50_000 {
+		t.Errorf("%d %v", c.RealtimeMaxStreams, err)
+	}
+	for _, v := range []string{"0", "-1", "x", "1000001"} {
+		if _, err := load(v); err == nil || strings.Contains(err.Error(), v+" ") {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+}

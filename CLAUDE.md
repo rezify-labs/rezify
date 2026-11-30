@@ -28,6 +28,7 @@ Open source, self-hosted notification platform: push, in-app, email, SMS and cha
 | `proto/rezify/v1` | **API contract (source of truth).** `make proto-generate` → `internal/gen`, `openapi/gen`; never edit generated files |
 | `internal/api` | Handlers for every protocol; `procedureScopes` (deny by default) and `environment()` guard every call |
 | `tools/`, `tools/buf/` | Pinned codegen tools, run with `go tool -modfile=...` |
+| `internal/realtime` | Live inbox: the change bus (Redis pub/sub or in-process) and the hub of open streams; the SSE handler is `internal/api/inboxstream.go` |
 | `internal/queue/redisqueue` | Production queue driver (Redis Streams + Lua); its tests start Redis with testcontainers (`go test -short` skips them) |
 | `openapi/rezify.yaml` | API contract (OpenAPI 3.0.3); a test fails if the router differs |
 | `test/fakeproviders` | Fake FCM, APNs and Web Push used by all tests |

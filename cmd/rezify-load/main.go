@@ -32,6 +32,7 @@ import (
 
 	"github.com/rezify-labs/rezify/internal/auth"
 	"github.com/rezify-labs/rezify/internal/credentials"
+	"github.com/rezify-labs/rezify/internal/idv"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -60,6 +61,7 @@ type options struct {
 	optedOut float64
 	capped   bool
 	inbox    bool
+	streams  int
 	quiet    float64
 	webhooks bool
 }
@@ -82,6 +84,7 @@ func main() {
 	flag.Float64Var(&o.quiet, "quiet", 0, "share of subscribers (0..1) in quiet hours that end about 3 minutes after the send: they must be held, then sent once")
 	flag.BoolVar(&o.capped, "capped", false, "with -template: the workflow has a frequency cap of 1 a day; a second broadcast must skip every phone")
 	flag.BoolVar(&o.inbox, "inbox", false, "send to the in-app inbox too: every subscriber must have exactly one item")
+	flag.IntVar(&o.streams, "streams", 0, "with -inbox: open this many live inbox streams (at most -phones); each must hear of its item and read it")
 	flag.StringVar(&o.template, "template", "", "broadcast through a workflow: payload (rendered once per locale) or subscriber (per subscriber); empty sends inline content")
 	flag.Parse()
 	if o.out == "" {
@@ -112,7 +115,12 @@ type env struct {
 	redisURL string
 	quietEnd time.Time // when the -quiet window ends
 	keys     string
-	fakeURL  string
+	// for -streams
+	publicKey   string
+	idvSecret   []byte
+	realtimeURL string
+	realtime    *exec.Cmd
+	fakeURL     string
 }
 
 func run(ctx context.Context, o options) error {
@@ -261,7 +269,7 @@ func (e *env) tenant(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		e.envID = env.ID
+		e.envID, e.publicKey = env.ID, env.PublicKey
 		s, err := q.CreateService(ctx, db.CreateServiceParams{ID: uuid.Must(uuid.NewV7()), Name: "load"})
 		svc = s.ID
 		return err
@@ -274,6 +282,11 @@ func (e *env) tenant(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	secret, err := idv.New(e.st, ring).Rotate(ctx, e.envID, 0, "load")
+	if err != nil {
+		return err
+	}
+	e.idvSecret = []byte(secret)
 	creds, err := fakeproviders.LoadCredentials()
 	if err != nil {
 		return err
@@ -368,7 +381,7 @@ func (e *env) spawn(ctx context.Context) error {
 			"REZIFY_LOG_LEVEL=warn", "REZIFY_WEBHOOK_ALLOW_PRIVATE=true",
 			"REZIFY_RATE_LIMIT_PER_IP=off", "REZIFY_RATE_LIMIT_PER_KEY=off", "REZIFY_RATE_LIMIT_AUTH_FAILURES=off",
 			"REZIFY_RATE_LIMIT_PER_DEVICE=off", "REZIFY_RATE_LIMIT_CLIENT_PER_IP=off", "REZIFY_RATE_LIMIT_CLIENT_PER_ENV=off",
-			"REZIFY_RATE_LIMIT_CLIENT_AUTH_FAILURES=off")
+			"REZIFY_RATE_LIMIT_CLIENT_AUTH_FAILURES=off", "REZIFY_REALTIME_MAX_STREAMS=1000000", "REZIFY_REALTIME_MAX_STREAMS_PER_IP=1000000")
 		if err := cmd.Start(); err != nil {
 			return "", err
 		}
@@ -387,6 +400,13 @@ func (e *env) spawn(ctx context.Context) error {
 			return err
 		}
 		urls = append(urls, u)
+	}
+	if e.o.streams > 0 {
+		if e.realtimeURL, err = start("realtime", "realtime"); err != nil {
+			return err
+		}
+		e.realtime = e.procs[len(e.procs)-1]
+		urls = append(urls, e.realtimeURL)
 	}
 	for _, u := range urls {
 		if err := waitReady(ctx, u); err != nil {

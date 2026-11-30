@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -131,4 +132,56 @@ func TestAMissingInboxPartitionDoesNotStopThePush(t *testing.T) {
 	if d, _ := q.Depth(ctx, pipeline.DeliveryQueue("fcm")); d != 1 {
 		t.Errorf("%d pushes queued, want 1", d)
 	}
+}
+
+// Connected apps hear of exactly the subscribers who got an item; a bus that fails does not
+// fail the batch.
+func TestInboxItemsAreAnnounced(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	ps := people(t, st, dev, 2, "", "fcm")
+	if err := st.InEnv(ctx, dev, func(q *db.Queries) error {
+		return q.UpsertPreferences(ctx, db.UpsertPreferencesParams{EnvID: dev, SubscriberID: ps[1].id, Categories: []string{"orders"}, Channels: []string{"push"}, Enabled: []bool{false}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b := &recordingBus{st: st, t: t}
+	run := func(c pipeline.Content) error {
+		id, at := notification(t, st, dev, pipeline.Audience{Subscribers: []string{ps[0].ext, ps[1].ext}}, c, "")
+		return Handler(Options{Store: st, Queue: memqueue.New(), Log: quiet, Bus: b})(ctx, batchJob(t, pipeline.BatchJob{NotificationID: id, EnvID: dev, CreatedAt: at, List: true}))
+	}
+	for _, c := range []pipeline.Content{{Title: "x"}, {Title: "x", Category: "orders", Inbox: true}} {
+		if err := run(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(b.got) != 1 || len(b.got[0]) != 1 || b.got[0][0] != ps[0].id {
+		t.Errorf("announced %v", b.got)
+	}
+	b.err = errors.New("down")
+	if err := run(pipeline.Content{Title: "x", Inbox: true}); err != nil {
+		t.Errorf("a bus failure failed the batch: %v", err)
+	}
+}
+
+type recordingBus struct {
+	st  *store.Store
+	t   *testing.T
+	got [][]uuid.UUID
+	err error
+}
+
+func (b *recordingBus) Publish(_ context.Context, env uuid.UUID, subs []uuid.UUID) error {
+	b.got = append(b.got, subs)
+	for _, s := range subs { // committed before it is announced
+		if len(inboxOf(b.t, b.st, env, s)) == 0 {
+			b.t.Error("announced before the item can be read")
+		}
+	}
+	return b.err
+}
+
+func (b *recordingBus) Listen(context.Context, func(uuid.UUID, []uuid.UUID), func()) error {
+	return nil
 }

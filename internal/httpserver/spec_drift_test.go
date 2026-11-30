@@ -9,6 +9,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rezify-labs/rezify/internal/api"
 	"github.com/rezify-labs/rezify/openapi"
 )
 
@@ -30,10 +31,14 @@ func TestRoutesMatchOpenAPI(t *testing.T) {
 	}
 	inRouter := map[string]bool{}
 	walk := func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		inRouter[method+" "+route] = true
+		if method != http.MethodOptions { // CORS preflights are not operations
+			inRouter[method+" "+route] = true
+		}
 		return nil
 	}
-	if err := chi.Walk(NewRouter(Options{Logger: slog.New(slog.DiscardHandler)}), walk); err != nil {
+	if err := chi.Walk(NewRouter(Options{
+		Logger: slog.New(slog.DiscardHandler), Stream: http.NotFoundHandler(), StreamPath: api.InboxStreamPath,
+	}), walk); err != nil {
 		t.Fatal(err)
 	}
 	for op := range inRouter {

@@ -35,6 +35,50 @@ func (q *Queries) CountUnreadInbox(ctx context.Context, arg CountUnreadInboxPara
 	return count, err
 }
 
+const countUnreadInboxMany = `-- name: CountUnreadInboxMany :many
+SELECT s.id::uuid AS subscriber_id, u.n::bigint AS unread
+FROM unnest($1::uuid[]) AS s(id)
+CROSS JOIN LATERAL (
+    SELECT count(*) AS n FROM (
+        SELECT 1 FROM inbox_items i
+        WHERE i.env_id = $2::uuid AND i.subscriber_id = s.id
+          AND i.read_at IS NULL AND i.archived_at IS NULL
+        LIMIT 100
+    ) x
+) u
+`
+
+type CountUnreadInboxManyParams struct {
+	SubscriberIds []uuid.UUID
+	EnvID         uuid.UUID
+}
+
+type CountUnreadInboxManyRow struct {
+	SubscriberID uuid.UUID
+	Unread       int64
+}
+
+// One query for many connected subscribers, each bounded as above.
+func (q *Queries) CountUnreadInboxMany(ctx context.Context, arg CountUnreadInboxManyParams) ([]CountUnreadInboxManyRow, error) {
+	rows, err := q.db.Query(ctx, countUnreadInboxMany, arg.SubscriberIds, arg.EnvID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountUnreadInboxManyRow
+	for rows.Next() {
+		var i CountUnreadInboxManyRow
+		if err := rows.Scan(&i.SubscriberID, &i.Unread); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dropOldInboxPartitions = `-- name: DropOldInboxPartitions :one
 SELECT rezify_drop_old_inbox_partitions($1::integer)::integer AS dropped
 `

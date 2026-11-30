@@ -21,6 +21,8 @@ import (
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
 	"github.com/rezify-labs/rezify/internal/gen/rezify/v1/rezifyv1connect"
 	"github.com/rezify-labs/rezify/internal/idv"
+	"github.com/rezify-labs/rezify/internal/ratelimit"
+	"github.com/rezify-labs/rezify/internal/realtime"
 	"github.com/rezify-labs/rezify/internal/secrets"
 	"github.com/rezify-labs/rezify/internal/store"
 	"github.com/rezify-labs/rezify/internal/store/db"
@@ -231,10 +233,75 @@ type clientKey struct{}
 type clientCaller struct {
 	env        uuid.UUID
 	subscriber string // "" for an anonymous device
+	verified   bool   // with a valid hash; only development may leave it out
 }
 
-func clientAuthenticate(cache *envCache, lim *limits, log *slog.Logger) connect.ServerInterceptor {
-	var loadLogged throttle
+// clientAuth checks a client call's credentials and limits, whatever carries it.
+type clientAuth struct {
+	cache      *envCache
+	lim        *limits
+	log        *slog.Logger
+	loadLogged throttle
+}
+
+func newClientAuth(st *store.Store, lim *limits, log *slog.Logger) *clientAuth {
+	return &clientAuth{cache: newEnvCache(lim.o.ClientCacheTTL, loadClientEnv(st, lim.o.IDVKeys)), lim: lim, log: log}
+}
+
+// limited is a call refused by a rate limit.
+type limited struct {
+	d   ratelimit.Decision
+	msg string
+}
+
+func (l *limited) Error() string { return l.msg }
+
+// caller identifies the client, or returns a connect error or *limited.
+func (a *clientAuth) caller(ctx context.Context, header func(string) string) (clientCaller, error) {
+	lim := a.lim
+	client := clientip.Key(clientip.From(ctx))
+	if d := lim.check(ctx, false, bucketClientIP+client, lim.o.ClientPerIP); !d.Allowed {
+		return clientCaller{}, &limited{d, "too many requests from this address"}
+	}
+	if d := lim.check(ctx, true, bucketClientAuthFail+client, lim.o.ClientAuthFailures); !d.Allowed {
+		return clientCaller{}, &limited{d, "too many failed authentications from this address"}
+	}
+	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), authTimeout)
+	env, found, err := a.cache.get(lctx, header(HeaderAppKey))
+	lcancel()
+	if err != nil {
+		if a.loadLogged.ok() {
+			a.log.Error("api: client environment lookup failed", "err", err)
+		}
+		return clientCaller{}, connect.NewError(connect.CodeUnavailable, "authentication is temporarily unavailable")
+	}
+	if !found {
+		lim.charge(ctx, bucketClientAuthFail+client, lim.o.ClientAuthFailures)
+		return clientCaller{}, connect.NewError(connect.CodeUnauthenticated, "invalid app key")
+	}
+	// One app's traffic, from every address: bounds what its public key can write.
+	if d := lim.check(ctx, false, bucketClientEnv+env.id.String(), lim.o.ClientPerEnv); !d.Allowed {
+		return clientCaller{}, &limited{d, "this app has exceeded its request rate"}
+	}
+	ext, hash := header(HeaderSubscriberID), header(HeaderSubscriberHash)
+	switch {
+	case ext == "" && hash != "":
+		return clientCaller{}, invalid(HeaderSubscriberHash + " needs " + HeaderSubscriberID)
+	case ext != "":
+		if err := validExternalID(ext); err != nil {
+			return clientCaller{}, invalid(HeaderSubscriberID + " must be 1 to 255 characters")
+		}
+		// Where verification is relaxed (development only) a hash is still checked
+		// when sent, so an SDK's signing is tested before it reaches production.
+		if (env.idvRequired || hash != "") && !idv.Verify(env.secrets, ext, hash) {
+			lim.charge(ctx, bucketClientAuthFail+client, lim.o.ClientAuthFailures)
+			return clientCaller{}, connect.NewError(connect.CodeUnauthenticated, "identity verification failed")
+		}
+	}
+	return clientCaller{env: env.id, subscriber: ext, verified: hash != ""}, nil
+}
+
+func clientAuthenticate(a *clientAuth) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -246,47 +313,15 @@ func clientAuthenticate(cache *envCache, lim *limits, log *slog.Logger) connect.
 			if !ok {
 				return connect.NewError(connect.CodeInternal, "internal error")
 			}
-			client := clientip.Key(clientip.From(ctx))
-			if d := lim.check(ctx, false, bucketClientIP+client, lim.o.ClientPerIP); !d.Allowed {
-				return tooMany(info, d, "too many requests from this address")
+			who, err := a.caller(ctx, info.RequestHeader().Get)
+			var l *limited
+			if errors.As(err, &l) {
+				return tooMany(info, l.d, l.msg)
 			}
-			if d := lim.check(ctx, true, bucketClientAuthFail+client, lim.o.ClientAuthFailures); !d.Allowed {
-				return tooMany(info, d, "too many failed authentications from this address")
-			}
-			h := info.RequestHeader()
-			lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), authTimeout)
-			env, found, err := cache.get(lctx, h.Get(HeaderAppKey))
-			lcancel()
 			if err != nil {
-				if loadLogged.ok() {
-					log.Error("api: client environment lookup failed", "err", err)
-				}
-				return connect.NewError(connect.CodeUnavailable, "authentication is temporarily unavailable")
+				return err
 			}
-			if !found {
-				lim.charge(ctx, bucketClientAuthFail+client, lim.o.ClientAuthFailures)
-				return connect.NewError(connect.CodeUnauthenticated, "invalid app key")
-			}
-			// One app's traffic, from every address: bounds what its public key can write.
-			if d := lim.check(ctx, false, bucketClientEnv+env.id.String(), lim.o.ClientPerEnv); !d.Allowed {
-				return tooMany(info, d, "this app has exceeded its request rate")
-			}
-			ext, hash := h.Get(HeaderSubscriberID), h.Get(HeaderSubscriberHash)
-			switch {
-			case ext == "" && hash != "":
-				return invalid(HeaderSubscriberHash + " needs " + HeaderSubscriberID)
-			case ext != "":
-				if err := validExternalID(ext); err != nil {
-					return invalid(HeaderSubscriberID + " must be 1 to 255 characters")
-				}
-				// Where verification is relaxed (development only) a hash is still checked
-				// when sent, so an SDK's signing is tested before it reaches production.
-				if (env.idvRequired || hash != "") && !idv.Verify(env.secrets, ext, hash) {
-					lim.charge(ctx, bucketClientAuthFail+client, lim.o.ClientAuthFailures)
-					return connect.NewError(connect.CodeUnauthenticated, "identity verification failed")
-				}
-			}
-			return next(context.WithValue(ctx, clientKey{}, clientCaller{env: env.id, subscriber: ext}), spec, stream)
+			return next(context.WithValue(ctx, clientKey{}, who), spec, stream)
 		}
 	}
 }
@@ -295,6 +330,7 @@ func clientAuthenticate(cache *envCache, lim *limits, log *slog.Logger) connect.
 type clientDevices struct {
 	subs *subscribers
 	lim  *limits
+	bus  realtime.Bus // nil: nobody is told of inbox changes
 }
 
 func clientFrom(ctx context.Context) (clientCaller, error) {

@@ -16,6 +16,7 @@ import (
 
 	rezifyv1 "github.com/rezify-labs/rezify/internal/gen/rezify/v1"
 	"github.com/rezify-labs/rezify/internal/pipeline"
+	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/store/db"
 )
 
@@ -34,13 +35,18 @@ func (c *clientDevices) inboxCaller(ctx context.Context) (clientCaller, error) {
 	if err != nil {
 		return who, err
 	}
-	// Hashed: external ids never reach Redis.
-	sum := sha256.Sum256([]byte(who.env.String() + "\x00" + who.subscriber))
-	if d := c.lim.checkOn(c.lim.o.DeviceLimiter, ctx, false, bucketInbox+hex.EncodeToString(sum[:16]), c.lim.o.InboxPerSubscriber); !d.Allowed {
+	if d := c.lim.inbox(ctx, who); !d.Allowed {
 		info, _ := connect.CallInfoForServerContext(ctx)
 		return who, tooMany(info, d, "too many inbox requests for this user")
 	}
 	return who, nil
+}
+
+// inbox charges one inbox call to the subscriber.
+func (l *limits) inbox(ctx context.Context, who clientCaller) ratelimit.Decision {
+	// Hashed: external ids never reach Redis.
+	sum := sha256.Sum256([]byte(who.env.String() + "\x00" + who.subscriber))
+	return l.checkOn(l.o.DeviceLimiter, ctx, false, bucketInbox+hex.EncodeToString(sum[:16]), l.o.InboxPerSubscriber)
 }
 
 func (c *clientDevices) ListInbox(ctx context.Context, req *rezifyv1.ClientServiceListInboxRequest) (*rezifyv1.ClientServiceListInboxResponse, error) {
@@ -272,11 +278,23 @@ func (c *clientDevices) MarkAllInboxRead(ctx context.Context, req *rezifyv1.Clie
 	return &rezifyv1.ClientServiceMarkAllInboxReadResponse{Unread: unread}, nil
 }
 
+var busLogged throttle
+
 // changeInbox runs step, each time in its own transaction, until it reports nothing more
 // (bounded), and returns the unread count after it.
 func (c *clientDevices) changeInbox(ctx context.Context, who clientCaller, step func(q *db.Queries, sub uuid.UUID) (bool, error)) (int32, error) {
 	var unread int64
+	var id uuid.UUID
 	more := true
+	defer func() { // also after a later step failed: the earlier ones are committed
+		if c.bus == nil || id == uuid.Nil {
+			return
+		}
+		// The user's other devices. Only a hint, so a failure does not fail the call.
+		if err := c.bus.Publish(ctx, who.env, []uuid.UUID{id}); err != nil && busLogged.ok() {
+			c.subs.log.Warn("api: inbox change not announced", "err", err)
+		}
+	}()
 	for i := 0; more && i < inboxReadSteps; i++ {
 		err := c.subs.st.InEnv(ctx, who.env, func(q *db.Queries) error {
 			more = false
@@ -287,6 +305,7 @@ func (c *clientDevices) changeInbox(ctx context.Context, who clientCaller, step 
 			if err != nil {
 				return err
 			}
+			id = sub.ID
 			if more, err = step(q, sub.ID); err != nil {
 				return err
 			}

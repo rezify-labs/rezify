@@ -91,6 +91,15 @@ func (e *env) broadcast(ctx context.Context) error {
 		}
 		defer hooks.close()
 	}
+	var live *streams
+	if e.o.streams > 0 {
+		if !e.o.inbox || e.o.streams > e.o.phones {
+			return errors.New("-streams needs -inbox and at least as many -phones")
+		}
+		if live, err = e.openStreams(ctx); err != nil {
+			return err
+		}
+	}
 	id, sent, err := e.sendAll(ctx)
 	if err != nil {
 		return err
@@ -137,6 +146,11 @@ func (e *env) broadcast(ctx context.Context) error {
 		}
 		if err := e.check(items == int64(e.o.phones), "%d inbox items, one per subscriber", items); err != nil {
 			return err
+		}
+		if live != nil {
+			if err := live.check(sent); err != nil {
+				return err
+			}
 		}
 	}
 	var opted int64

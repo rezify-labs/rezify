@@ -88,7 +88,7 @@ Services ──► api ──┘──► Redis queue ──► planner ──�
 | Bulk ingest | In | Backends importing millions of subscribers or devices | gRPC client streaming | v1.x |
 | Event stream | Out (client pulls) | Backends behind a firewall that cannot receive webhooks | gRPC server streaming, resumable by event id | v1.x |
 | Event webhooks | Out (Rezify pushes) | Backends that want delivery status | HTTPS POST, HMAC-signed | Phase 2 |
-| Realtime inbox | Out | Client SDKs | SSE by default, WebSocket for two-way clients | Phase 4 |
+| Realtime inbox | Out | Client SDKs | SSE (WebSocket when a client needs it) | Phase 4 |
 | Provider callbacks | In | SMS and email providers (delivery reports, bounces) | HTTPS POST, verified with the provider's signature | v2 |
 | Webhook channel | Out | A notification sent to any URL | HTTPS POST, HMAC-signed | v3 |
 
@@ -118,9 +118,9 @@ Services ──► api ──┘──► Redis queue ──► planner ──�
 **Event stream** (v1.x): the same events, served over a gRPC server stream with a resume cursor. Events are retained for 24 hours, so a client that reconnects with its last event id misses nothing within that window.
 
 **Realtime inbox** (Phase 4):
-- SSE is the default: it passes through proxies and resumes with `Last-Event-ID`.
-- WebSocket serves clients that need two-way traffic, for example marking items read without a separate call.
-- Both use the same inbox API and the same identity verification (9.4).
+- SSE: it passes through proxies. Events are hints to read the inbox again, so there is nothing to resume.
+- WebSocket is left until a client needs two-way traffic.
+- The same inbox API and the same identity verification (9.4).
 
 ---
 
@@ -279,7 +279,7 @@ audit_log(id, actor_type, actor_id, action, target, env_id, ip, at, meta jsonb) 
 | Postgres | Partitioned high-volume tables, bulk writes, partial indexes, PgBouncer in transaction mode, read replicas for dashboard and analytics reads. Writes per send are O(batches), plus bulk delivery rows. |
 | Redis | Single primary for v1, with queue memory bounded by planner backpressure. Redis Cluster support (hash-tagged keys per environment) is planned for v2. |
 | Analytics | Postgres rollups by default. Optional ClickHouse sink for installs above about 100M deliveries per month. |
-| `realtime` | Each node subscribes to Redis pub/sub channels for the subscribers it holds. No sticky sessions. The SDK reconnects with `Last-Event-ID` and the server replays missed items from `inbox_items`. |
+| `realtime` | Every node hears every change over Redis pub/sub and drops the subscribers it does not hold. No sticky sessions. Events are hints, so there is no replay: the SDK reads its inbox after a reconnect (inbox design, section 5). |
 
 ### 7.3 Load testing
 

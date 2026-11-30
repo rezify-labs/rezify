@@ -48,10 +48,10 @@ Marking read does not count as an open; opening an item from the inbox may call 
 Role `realtime`; `GET /v1/client/inbox/stream` as Server-Sent Events, authenticated with the same headers as every client call. The SDK uses `fetch` streaming rather than `EventSource`, which cannot send headers: no credential ever goes in a URL.
 
 - **Events are hints:** `changed` with the unread count. The SDK then reads the first page. A dropped connection is repaired by the same read, so there is no replay log and no `Last-Event-ID` (changes core 7.2): items of one broadcast become visible out of order, so a "last seen" cursor could skip some.
-- **Fan-out:** Redis pub/sub, 64 fixed channels by a hash of the batch. A batch publishes one message with its subscriber ids (16 KB), so 1M users cost 1,000 messages. Nodes hold a map of connected subscribers and drop the rest. With the memory queue, an in-process bus.
+- **Fan-out:** Redis pub/sub on one channel: every node needs every message, so more channels would save nothing. A batch publishes one message with its subscriber ids (16 KB), so 1M users cost 1,000 messages. Nodes hold a map of connected subscribers and drop the rest. With the memory queue, an in-process bus.
 - **Other devices:** `UpdateInbox` and `MarkAllInboxRead` publish too, so a badge clears everywhere.
-- **Coalescing:** at most one event per second per connection, with jitter after a broadcast so 50k clients do not read at once.
-- **Limits:** 5 streams per subscriber per node, 100 per address, a per-node ceiling; a heartbeat comment every 25 s; a slow reader is disconnected; streams close on shutdown and after 1 hour (the hash is checked again on reconnect).
+- **Coalescing:** at most one event per second per connection. Counts are read in bulk (1,000 subscribers a query) and a broadcast's events are spread to 2,000 a second per node where 30 s is enough, so 50k clients do not read at once.
+- **Limits:** 5 streams per subscriber per node (a sixth replaces the oldest, so half-open connections cannot lock a user out), 1,000 per address (carriers and offices share one; configurable), 1,000 of unverified identities, a per-node ceiling; a heartbeat comment every 25 s; a slow reader is disconnected; streams close on shutdown and after 1 hour (the hash is checked again on reconnect).
 - **A lost Redis message** costs freshness only: the SDK also reads on foreground and every 5 minutes while connected.
 
 WebSocket (core 4.1) is left until a client needs it: the calls above are ordinary requests, and SSE covers the live direction.
