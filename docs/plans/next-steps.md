@@ -14,4 +14,3 @@ Open with the owner:
 - Huawei, Xiaomi, OPPO, vivo and Honor SDK modules: parked; Huawei first.
 - The 1-hour-closed push test on a phone.
 
-Small: `TestSweepHeld` fails when run twice in one process (`-count=2`).
