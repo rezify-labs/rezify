@@ -682,4 +682,3 @@ func TestUUIDV7Floor(t *testing.T) {
 		t.Fatalf("an id made now (%s) is not above the floor a second earlier (%s)", id, f)
 	}
 }
-

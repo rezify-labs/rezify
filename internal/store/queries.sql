@@ -547,4 +547,3 @@ DELETE FROM delivery_opens WHERE ctid IN (
 
 -- name: SubscriberExternalID :one
 SELECT external_id FROM subscribers WHERE env_id = @env_id::uuid AND id = @id::uuid;
-
