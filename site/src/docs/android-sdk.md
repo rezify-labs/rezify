@@ -6,7 +6,14 @@ The Android SDK registers the app's push token with Rezify, ties it to the signe
 
 ## Set up
 
-Add the `rezify` module to your build, then start it in your `Application`:
+Add the SDK from Maven Central:
+
+```kotlin
+// build.gradle.kts (app). The artifact is on Maven Central.
+dependencies { implementation("io.github.rezify-labs:rezify-android:0.1.0") }
+```
+
+Then start it in your `Application`:
 
 ```kotlin
 class App : Application() {

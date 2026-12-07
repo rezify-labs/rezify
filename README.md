@@ -71,7 +71,7 @@ On one server with Docker Compose (PostgreSQL, Redis, Rezify and nginx): see [de
 ## Not in v1.0 yet
 
 - **Channels:** email, SMS and chat (the core is built for them; they ship after v1).
-- **SDK packages:** the SDKs are used from this repository. Publishing to Maven Central, npm, pub.dev and Swift Package Manager comes next.
+- **SDK packages:** the Web SDK is on npm (`@rezify-labs/web`) and the Android SDK on Maven Central (`io.github.rezify-labs:rezify-android`). The iOS, Flutter and React Native packages wait for the iOS SDK's Xcode build, so they are used from this repository for now.
 - **iOS:** the SDK is tested on Linux, but it has not yet been built with Xcode or run on an iPhone.
 - **Vendor push in the Android SDK:** the server sends through Huawei, Xiaomi, OPPO, vivo and Honor; the Android SDK registers FCM tokens only for now.
 - **Realtime over WebSocket,** JWT identity verification, the gRPC event stream, and workflows with delay, digest and fallback steps.

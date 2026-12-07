@@ -2,6 +2,7 @@ plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
     `maven-publish`
+    signing
 }
 
 group = "io.github.rezify-labs"
@@ -21,7 +22,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    publishing { singleVariant("release") { withSourcesJar() } }
+    publishing { singleVariant("release") { withSourcesJar(); withJavadocJar() } }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint {
         warningsAsErrors = true
@@ -49,17 +50,46 @@ dependencies {
     androidTestImplementation("androidx.work:work-testing:2.9.1")
 }
 
-// Not on Maven Central yet. The Flutter and React Native packages take it from Maven Local:
-// ./gradlew :rezify:publishReleasePublicationToMavenLocal
+// Published to Maven Central as io.github.rezify-labs:rezify-android. A release is staged
+// into build/staging-deploy, signed with the local gpg key, then uploaded as one bundle
+// (docs/operations/publishing-sdks.md):
+//   ./gradlew :rezify:publishReleasePublicationToStagingRepository -Psign
 afterEvaluate {
-    publishing.publications.create<MavenPublication>("release") {
-        artifactId = "rezify-android"
-        from(components["release"])
-        pom {
-            name = "Rezify Android SDK"
-            description = "Push notifications with a self-hosted Rezify server."
-            url = "https://github.com/rezify-labs/rezify"
-            licenses { license { name = "Apache-2.0" } }
+    publishing {
+        publications.create<MavenPublication>("release") {
+            artifactId = "rezify-android"
+            from(components["release"])
+            pom {
+                name = "Rezify Android SDK"
+                description = "Push notifications with a self-hosted Rezify server."
+                url = "https://github.com/rezify-labs/rezify"
+                licenses {
+                    license {
+                        name = "Apache-2.0"
+                        url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                    }
+                }
+                developers {
+                    developer {
+                        id = "mdarifahammedreza"
+                        name = "Md Arif Ahammed Reza"
+                        url = "https://github.com/mdarifahammedreza"
+                    }
+                }
+                scm {
+                    url = "https://github.com/rezify-labs/rezify"
+                    connection = "scm:git:https://github.com/rezify-labs/rezify.git"
+                    developerConnection = "scm:git:ssh://git@github.com/rezify-labs/rezify.git"
+                }
+            }
+        }
+        repositories { maven { name = "staging"; url = uri(layout.buildDirectory.dir("staging-deploy")) } }
+    }
+    // Signed only when asked, so local builds and CI need no key.
+    if (providers.gradleProperty("sign").isPresent) {
+        signing {
+            useGpgCmd()
+            sign(publishing.publications["release"])
         }
     }
 }
