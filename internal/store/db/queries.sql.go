@@ -542,6 +542,23 @@ func (q *Queries) DeleteProviderCredential(ctx context.Context, arg DeleteProvid
 	return result.RowsAffected(), nil
 }
 
+const deleteStaleAnonymousDevices = `-- name: DeleteStaleAnonymousDevices :execrows
+DELETE FROM devices WHERE id IN (
+    SELECT id FROM devices
+    WHERE env_id = $1::uuid AND subscriber_id IS NULL AND last_seen_at < now() - interval '90 days'
+    LIMIT 10000)
+`
+
+// Anonymous devices not seen for 90 days, a bounded number per call. An app that is still
+// installed registers again when it next starts.
+func (q *Queries) DeleteStaleAnonymousDevices(ctx context.Context, envID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteStaleAnonymousDevices, envID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteTLSCache = `-- name: DeleteTLSCache :exec
 DELETE FROM tls_cache WHERE name = $1
 `

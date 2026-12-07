@@ -139,10 +139,36 @@ func (w *webhookAPI) ListWebhookEndpoints(ctx context.Context, req *rezifyv1.Lis
 		return nil, w.dbError("list", err)
 	}
 	out := &rezifyv1.ListWebhookEndpointsResponse{Endpoints: make([]*rezifyv1.WebhookEndpoint, 0, len(rows))}
+	full, err := seesFullWebhookURLs(ctx, env)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
-		out.Endpoints = append(out.Endpoints, toEndpoint(r, nil))
+		out.Endpoints = append(out.Endpoints, redactFor(full, toEndpoint(r, nil)))
 	}
 	return out, nil
+}
+
+// seesFullWebhookURLs reports whether the caller may see endpoint URLs with their query,
+// which may hold a receiver's token: service keys (they need webhooks:write) and members
+// who may change endpoints. Viewers see the URL without it.
+func seesFullWebhookURLs(ctx context.Context, env uuid.UUID) (bool, error) {
+	c, _ := ctx.Value(ctxKey{}).(caller)
+	if c.member == nil {
+		return true, nil
+	}
+	r, err := c.member.rank(ctx, env)
+	if err != nil {
+		return false, connect.NewError(connect.CodeUnavailable, "authorization is temporarily unavailable")
+	}
+	return r >= envPermNeeds[permEnvAdmin], nil
+}
+
+func redactFor(full bool, e *rezifyv1.WebhookEndpoint) *rezifyv1.WebhookEndpoint {
+	if !full {
+		e.Url = webhooks.RedactURL(e.Url)
+	}
+	return e
 }
 
 func (w *webhookAPI) GetWebhookEndpoint(ctx context.Context, req *rezifyv1.GetWebhookEndpointRequest) (*rezifyv1.GetWebhookEndpointResponse, error) {
@@ -169,7 +195,11 @@ func (w *webhookAPI) GetWebhookEndpoint(ctx context.Context, req *rezifyv1.GetWe
 	}); err != nil {
 		return nil, w.dbError("get", err)
 	}
-	return &rezifyv1.GetWebhookEndpointResponse{Endpoint: toEndpoint(ep, previous)}, nil
+	full, err := seesFullWebhookURLs(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	return &rezifyv1.GetWebhookEndpointResponse{Endpoint: redactFor(full, toEndpoint(ep, previous))}, nil
 }
 
 func (w *webhookAPI) UpdateWebhookEndpoint(ctx context.Context, req *rezifyv1.UpdateWebhookEndpointRequest) (*rezifyv1.UpdateWebhookEndpointResponse, error) {

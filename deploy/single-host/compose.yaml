@@ -32,7 +32,8 @@ services:
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    # The password goes in through a config file on stdin, so it never shows in `ps`.
+    command: ["sh", "-c", "printf 'requirepass \"%s\"\\n' \"$$REDIS_PASSWORD\" | exec redis-server - --appendonly yes"]
     volumes:
       - redis:/data
     healthcheck:

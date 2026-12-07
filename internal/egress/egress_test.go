@@ -22,7 +22,8 @@ func TestBlocked(t *testing.T) {
 		"100.64.0.1", "100.127.255.255", // CGNAT
 		"0.0.0.0", "0.1.2.3", "::", // unspecified, "this network"
 		"224.0.0.1", "ff02::1", "255.255.255.255", "240.0.0.1", // multicast, broadcast, reserved
-		"192.0.2.1", "198.51.100.1", "203.0.113.1", "2001:db8::1", // documentation
+		"192.0.2.1", "198.51.100.1", "203.0.113.1", "2001:db8::1", "3fff::1", // documentation
+		"5f00::1",                      // segment routing
 		"198.18.0.1", "198.19.255.255", // benchmarking
 		"192.0.0.1",                                                                            // IETF protocol assignments
 		"::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:100.64.0.1", "::ffff:198.18.0.1", // IPv4-mapped

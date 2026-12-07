@@ -71,6 +71,18 @@ func TestMembersUseTheServicesByRole(t *testing.T) {
 		}
 	}
 
+	// A receiver URL's query may hold its token: viewers and editors see it redacted,
+	// admins and owners in full.
+	if r := dcall(t, http.MethodPost, env(f.dev, "/webhooks"), admin, `{"url":"https://hooks.example.com/q?token=s3cr3t","events":["delivery.sent"]}`); r.status != http.StatusOK {
+		t.Fatalf("create with a query: %d %s", r.status, r.body)
+	}
+	for s, full := range map[session]bool{viewer: false, editor: false, admin: true, owner: true} {
+		r := dcall(t, http.MethodGet, env(f.dev, "/webhooks"), s, "")
+		if r.status != http.StatusOK || strings.Contains(r.body, "s3cr3t") == !full || (!full && !strings.Contains(r.body, "/q?…")) {
+			t.Errorf("list as %s: %d %s; full URL wanted: %v", names[s], r.status, r.body, full)
+		}
+	}
+
 	// The CSRF token is needed, as for every dashboard call.
 	if r := dcall(t, http.MethodGet, env(f.dev, "/subscribers/u1"), session{cookie: admin.cookie}, ""); r.status != http.StatusForbidden {
 		t.Errorf("without the CSRF token: %d", r.status)

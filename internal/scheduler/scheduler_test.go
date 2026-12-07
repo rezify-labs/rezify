@@ -682,3 +682,48 @@ func TestUUIDV7Floor(t *testing.T) {
 		t.Fatalf("an id made now (%s) is not above the floor a second earlier (%s)", id, f)
 	}
 }
+
+// Maintenance deletes anonymous devices not seen for 90 days; recent anonymous devices
+// and identified devices stay.
+func TestMaintainDeletesStaleAnonymousDevices(t *testing.T) {
+	st := storetest.Get(t)
+	dev, _ := storetest.NewEnvs(t, st)
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, storetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx) //nolint:errcheck // test cleanup
+	inEnv := func(f func(tx pgx.Tx) error) {
+		t.Helper()
+		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SELECT set_config('rezify.env_id', $1, true)", dev.String()); err != nil {
+				return err
+			}
+			return f(tx)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub := uuid.Must(uuid.NewV7())
+	inEnv(func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO subscribers (id, env_id, external_id) VALUES ($1, $2, 'u')`, sub, dev); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO devices (id, env_id, subscriber_id, platform, provider, token, last_seen_at) VALUES
+			(gen_random_uuid(), $1, NULL, 'android', 'fcm', 'stale', now() - interval '91 days'),
+			(gen_random_uuid(), $1, NULL, 'android', 'fcm', 'recent', now() - interval '89 days'),
+			(gen_random_uuid(), $1, $2, 'android', 'fcm', 'known', now() - interval '400 days')`, dev, sub)
+		return err
+	})
+	if err := Maintain(ctx, Options{Store: st, Queue: memqueue.New(), Log: quiet}); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	inEnv(func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT string_agg(token, ',' ORDER BY token) FROM devices WHERE env_id = $1`, dev).Scan(&left)
+	})
+	if left != "known,recent" {
+		t.Fatalf("devices left: %q, want known,recent", left)
+	}
+}

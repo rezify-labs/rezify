@@ -48,3 +48,11 @@ ssh my-server 'cd ~/rezify-deploy && docker compose logs -f rezify'
 ```
 
 Data lives in the Docker volumes `rezify_db` and `rezify_redis`.
+
+## Same origin for site and dashboard
+
+The site (`/`) and the dashboard (`/app/`) share one origin. A script running on the site
+could read the dashboard's CSRF token from `sessionStorage` in the same tab, so only serve the
+project's own static site there. If you add anything else to `/`, give the dashboard a
+hostname of its own.
+

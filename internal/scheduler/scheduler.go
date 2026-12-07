@@ -277,6 +277,16 @@ func Maintain(ctx context.Context, o Options) error {
 			if _, err := q.DeleteOldOpens(ctx, env); err != nil {
 				return err
 			}
+			// Up to 100,000 an hour; a flood of made-up registrations drains within days.
+			for range 10 {
+				n, err := q.DeleteStaleAnonymousDevices(ctx, env)
+				if err != nil {
+					return err
+				}
+				if n < 10_000 {
+					break
+				}
+			}
 			if _, err := q.DeleteOldDeliveryStats(ctx, env); err != nil {
 				return err
 			}
