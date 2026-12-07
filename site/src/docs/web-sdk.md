@@ -2,6 +2,12 @@
 
 The Web SDK subscribes the browser to push, ties it to your signed-in user, shows notifications from a service worker, reports opens, reads and sets preferences, and shows the [in-app inbox](/docs/inbox). It has no dependencies.
 
+## Install
+
+```bash
+npm install @rezify-labs/web
+```
+
 ## In your page
 
 ```ts

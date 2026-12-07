@@ -164,6 +164,11 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Guide:** `docs/operations/rate-limits.md`.
 - **Code:** `internal/ratelimit`, `internal/clientip`, `internal/api/api.go` (`authenticate`), `internal/cli/serve.go` (`rateLimiter`).
 
+### 1.11 SDK packages ✅ (Web, Android; 2026-12-08)
+- **npm:** `@rezify-labs/web` (org `rezify-labs`, owner `md-arif-ahammed-reza`, 2FA required to publish). Published with `npm publish --access public` from `sdks/web` after `npm run build`; the 2FA approval happens in the browser.
+- **Maven Central:** `io.github.rezify-labs:rezify-android` (namespace verified on the Central Portal). Signed with the release key `77E65B9075D540BA` (ed25519, on keyserver.ubuntu.com), staged by `./gradlew :rezify:publishReleasePublicationToStagingRepository -Psign`, uploaded as one bundle. Guide: `docs/operations/publishing-sdks.md`.
+- **Not yet (📋):** iOS (Swift Package Manager or CocoaPods, after an Xcode build), then React Native (npm) and Flutter (pub.dev, `publish_to: none` until then), which depend on the iOS pod.
+
 ## 2. API reference
 
 ### 2.1 Protocols and contract ✅
@@ -377,7 +382,7 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **State and retries:** installation id, subscription, user, hash and the logout queue are in localStorage under `rezify:<appKey>:` (memory when storage is unavailable). The hash is a non-expiring credential for that user's client calls, so an XSS on the app's origin could read it; logout removes it once the deactivate is done. In-page retries after 1 s and 4 s, or the server's `Retry-After` when longer (up to 60 s; longer waits are left to the next `start()`); a refused registration throws.
 - **Service worker:** shows a push only when its payload has a UUID `notification_id` (Rezify's web push payload); others are left to the app. Title, body, an https `image`, `tag` = notification id. A click closes it, reports the open with the worker's own subscription, and focuses or opens the push's `data.url` when it is same-origin, else `defaultUrl` (`/`): a push cannot send the user to another site.
 - **Tests:** Vitest (client over a fake fetch, registration rules, service worker handlers; mutation checks on logout, sync, origin and payload filters, retry classes). `scripts/server-it.sh`: a Node contract test and Playwright in Chromium (new headless; a stub push subscription, pushes delivered through DevTools `ServiceWorker.deliverPushMessage`) against a real Rezify, then a database check that the logged-out subscription is anonymous and active. CI job `web-sdk`.
-- **Not yet (📋):** `pushsubscriptionchange` re-registration from the worker (picked up by the next `start()` instead), Safari-specific testing, npm publishing.
+- **Not yet (📋):** `pushsubscriptionchange` re-registration from the worker (picked up by the next `start()` instead), Safari-specific testing.
 - **Code:** `sdks/web/src/`; plans `docs/plans/2026-11-28-phase-3.3-web-sdk.md`, `docs/plans/2026-11-30-phase-4.3-web-inbox.md`.
 
 ### 2.12 iOS SDK 🚧 (Phase 3.4: tested on Linux; never built with Xcode or run on a device)
@@ -398,7 +403,7 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Inbox** (4.4): `Rezify.inbox` with the same calls; Dart `changes` (a broadcast stream over an EventChannel), JavaScript `onChange` (a TurboModule event emitter, one native subscription for all listeners).
 - **Errors:** `RezifyException` / `RezifyError` with `code` `not_started`, `not_logged_in`, `invalid_argument` or `server` (status, retryable, retryAfterSeconds).
 - **Late start:** Dart and JavaScript start after the activity or app did, so the wrappers pass the launch intent on (Android) and `Rezify.prepare()` catches the launch tap (iOS; React Native apps call it in AppDelegate). The Android SDK remembers the last `init`'s server, so its workers and a new token work before Dart or JavaScript runs.
-- **Dependency:** the Android SDK comes from Maven Local (`io.github.rezify-labs:rezify-android`, `:rezify:publishReleasePublicationToMavenLocal`) until Maven Central; the `Rezify` pod by path.
+- **Dependency:** the Android SDK is on Maven Central (`io.github.rezify-labs:rezify-android:0.1.0`); before that it came from Maven Local (`io.github.rezify-labs:rezify-android`, `:rezify:publishReleasePublicationToMavenLocal`) until Maven Central; the `Rezify` pod by path.
 - **Tests:** Dart and Vitest unit tests; `scripts/check.sh` and `scripts/android-build.sh` build a fresh Android app with the package; CI workflow `mobile-sdks`.
 
 ### 2.14 In-app inbox 🚧 (Phase 4; storage and API ✅ 4.1, realtime ✅ 4.2, Web SDK ✅ 4.3, mobile SDKs ✅ 4.4; iOS never built with Xcode)

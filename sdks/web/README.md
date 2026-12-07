@@ -4,6 +4,12 @@ Web push for [Rezify](../../README.md): subscribes the browser, ties it to your 
 user, shows notifications from a service worker, reports opens, reads and sets
 preferences, and shows the in-app inbox. Apache-2.0. No dependencies.
 
+## Install
+
+```bash
+npm install @rezify-labs/web
+```
+
 ## Use
 
 In your page:
