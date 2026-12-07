@@ -449,4 +449,4 @@ Design: `docs/specs/2026-11-30-inbox-design.md`; plans `docs/plans/2026-11-30-ph
 | Testing practice: real PostgreSQL/Redis via testcontainers, mutation checks, independent reviews | ✅ | `CONTRIBUTING.md`, phase plans |
 
 ## 5. Contributor guide ✅
-`CONTRIBUTING.md`, `make check`, the CLA (📋 text and bot pending), Conventional Commits, and DTO/schema rules in `CLAUDE.md`.
+`CONTRIBUTING.md`, `make check`, the CLA (`CLA.md`, signed by a pull request comment; `.github/workflows/cla.yml` keeps signatures on the `cla-signatures` branch), Conventional Commits, and DTO/schema rules in `CLAUDE.md`.

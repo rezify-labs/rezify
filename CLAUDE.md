@@ -2,7 +2,7 @@
 
 Open source, self-hosted notification platform: push, in-app, email, SMS and chat from many apps and many backend services, configured from a web dashboard. Written in Go. Server is AGPL-3.0, SDKs are Apache-2.0.
 
-- Repo: `github.com/rezify-labs/rezify` (private until v1.0)
+- Repo: `github.com/rezify-labs/rezify` (public from v1.0)
 - Go module: `github.com/rezify-labs/rezify`
 - npm scope: `@rezify-labs` (unscoped `rezify` is kept for the CLI)
 - Image: `ghcr.io/rezify-labs/rezify`
