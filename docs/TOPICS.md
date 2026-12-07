@@ -198,7 +198,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Headers:** `X-Rezify-App-Key` (public `pk_live_`/`pk_test_`), plus `X-Rezify-Subscriber-Id` and `X-Rezify-Subscriber-Hash` = hex HMAC-SHA256(secret, id). The hash is required in production.
 - **Device rules:**
   - an anonymous caller cannot detach or deactivate a logged-in user's device;
-  - anonymous devices not seen for 90 days are deleted by maintenance (v1.0.1; up to 100,000 an hour per environment, index `devices_anonymous_seen`, migration 00030), so made-up registrations with the public key cannot grow the table without bound; an installed app registers again when it starts;
+  - anonymous devices are not pruned yet (📋): the public key can add them at the per-environment client rate. Pruning by `last_seen_at` needs the SDKs to register again now and then, since they call RegisterDevice only when the token, user or app version changes (v1.0 review);
   - a verified login moves the token;
   - responses never reveal whether anything exists.
 - **Limits:** client calls have their own address, failed-login and per-environment buckets, apart from the server API's (carrier NAT). There is also a per-device limit, kept in its own limiter, and at most 20 active devices per subscriber.

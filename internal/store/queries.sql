@@ -548,10 +548,3 @@ DELETE FROM delivery_opens WHERE ctid IN (
 -- name: SubscriberExternalID :one
 SELECT external_id FROM subscribers WHERE env_id = @env_id::uuid AND id = @id::uuid;
 
--- name: DeleteStaleAnonymousDevices :execrows
--- Anonymous devices not seen for 90 days, a bounded number per call. An app that is still
--- installed registers again when it next starts.
-DELETE FROM devices WHERE id IN (
-    SELECT id FROM devices
-    WHERE env_id = @env_id::uuid AND subscriber_id IS NULL AND last_seen_at < now() - interval '90 days'
-    ORDER BY last_seen_at LIMIT 10000); -- oldest first: walks devices_anonymous_seen, never the identified rows
