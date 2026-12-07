@@ -54,6 +54,37 @@ static void (^Rejecter(RCTPromiseRejectBlock reject))(NSString *, NSString *, NS
   resolve(@NO);
 }
 
+- (void)inboxList:(NSString *)view
+         pageSize:(double)pageSize
+        pageToken:(NSString *)pageToken
+          resolve:(RCTPromiseResolveBlock)resolve
+           reject:(RCTPromiseRejectBlock)reject {
+  [RezifyBridge inboxList:view pageSize:pageSize pageToken:pageToken resolve:resolve reject:Rejecter(reject)];
+}
+
+- (void)inboxUpdate:(NSArray *)ids action:(NSString *)action resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+  [RezifyBridge inboxUpdate:ids action:action resolve:resolve reject:Rejecter(reject)];
+}
+
+- (void)inboxReadAll:(NSString *)before resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+  [RezifyBridge inboxReadAll:before resolve:resolve reject:Rejecter(reject)];
+}
+
+- (void)inboxListen {
+  __weak RezifyModule *weakSelf = self;
+  [RezifyBridge inboxListen:self change:^(NSDictionary *change) {
+    [weakSelf emitOnInboxChange:change];
+  }];
+}
+
+- (void)inboxUnlisten {
+  [RezifyBridge inboxUnlisten:self];
+}
+
+- (void)dealloc {
+  [RezifyBridge inboxUnlisten:self];
+}
+
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(const facebook::react::ObjCTurboModule::InitParams &)params {
   return std::make_shared<facebook::react::NativeRezifySpecJSI>(params);
 }

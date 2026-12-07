@@ -67,6 +67,68 @@ public final class RezifyBridge: NSObject {
         }
     }
 
+    @objc(inboxList:pageSize:pageToken:resolve:reject:)
+    public static func inboxList(_ view: String, pageSize: Double, pageToken: String,
+                                 resolve: @escaping Resolve, reject: @escaping Reject) {
+        run(resolve, reject) {
+            guard let view = InboxView(rawValue: view) else { throw RezifyError.invalidArgument("unknown view") }
+            let p = try await Rezify.inbox.list(view, pageSize: Int(exactly: pageSize) ?? 0, pageToken: pageToken)
+            let items = p.items.map {
+                ["notificationId": $0.notificationId, "title": $0.title, "body": $0.body, "imageUrl": $0.imageUrl, "data": $0.data,
+                 "category": $0.category, "createdAt": $0.createdAt, "read": $0.read, "archived": $0.archived] as [String: Any]
+            }
+            return ["items": items, "nextPageToken": p.nextPageToken, "unread": p.unread] as [String: Any]
+        }
+    }
+
+    @objc(inboxUpdate:action:resolve:reject:)
+    public static func inboxUpdate(_ ids: [Any], action: String, resolve: @escaping Resolve, reject: @escaping Reject) {
+        let all = ids.compactMap { $0 as? String }
+        run(resolve, reject) {
+            switch action {
+            case "read": return try await Rezify.inbox.markRead(all)
+            case "unread": return try await Rezify.inbox.markUnread(all)
+            case "archive": return try await Rezify.inbox.archive(all)
+            case "unarchive": return try await Rezify.inbox.unarchive(all)
+            default: throw RezifyError.invalidArgument("unknown action")
+            }
+        }
+    }
+
+    @objc(inboxReadAll:resolve:reject:)
+    public static func inboxReadAll(_ before: String, resolve: @escaping Resolve, reject: @escaping Reject) {
+        run(resolve, reject) { try await Rezify.inbox.markAllRead(before: before) }
+    }
+
+    private static let subs = Subscriptions()
+
+    /// One per module: a reload makes the next one before the last is gone.
+    private final class Subscriptions: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: [ObjectIdentifier: InboxSubscription] = [:]
+
+        func set(_ id: ObjectIdentifier, _ s: InboxSubscription?) {
+            lock.lock()
+            let old = all[id]
+            all[id] = s
+            lock.unlock()
+            old?.cancel()
+        }
+    }
+
+    @objc(inboxListen:change:)
+    public static func inboxListen(_ module: AnyObject, change: @escaping ([String: Any]) -> Void) {
+        nonisolated(unsafe) let call = change // on the main thread, as the changes are
+        subs.set(ObjectIdentifier(module), Rezify.inbox.onChange { c in
+            call(["unread": c.unread, "externalId": c.externalId ?? NSNull()])
+        })
+    }
+
+    @objc(inboxUnlisten:)
+    public static func inboxUnlisten(_ module: AnyObject) {
+        subs.set(ObjectIdentifier(module), nil)
+    }
+
     private static func run(_ resolve: @escaping Resolve, _ reject: @escaping Reject,
                             _ body: @escaping @MainActor () async throws -> Any?) {
         Task { @MainActor in
@@ -77,6 +139,7 @@ public final class RezifyBridge: NSObject {
                 switch e {
                 case .notStarted: reject("not_started", message, [:])
                 case .notLoggedIn: reject("not_logged_in", message, [:])
+                case .userChanged: reject("user_changed", message, [:])
                 case .invalidArgument: reject("invalid_argument", message, [:])
                 case .server(let status, _, let after):
                     var info: [String: Any] = ["status": status, "retryable": e.isRetryable]

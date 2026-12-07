@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The test talks to dev/up.sh on the emulator's host over plain HTTP. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:usesCleartextTraffic="true" />
+    <application android:usesCleartextTraffic="true">
+        <activity android:name="android.app.Activity" android:exported="false" />
+    </application>
 </manifest>

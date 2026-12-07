@@ -39,8 +39,21 @@ if (advice != null) await Rezify.openBatterySettings();
 ```
 
 Opens are reported on both platforms without extra code. Calls throw `RezifyException` with a
-`code` (`not_started`, `not_logged_in`, `invalid_argument`, `server`), and for `server` the
+`code` (`not_started`, `not_logged_in`, `user_changed`, `invalid_argument`, `server`), and for `server` the
 HTTP `status`, `retryable` and `retryAfterSeconds`.
+
+## In-app inbox
+
+```dart
+final page = await Rezify.inbox.list();                   // needs login
+await Rezify.inbox.markRead([page.items.first.notificationId]);  // also markUnread, archive, unarchive
+await Rezify.inbox.markAllRead(page.items.first);         // up to the newest item the user has seen
+
+final sub = Rezify.inbox.changes.listen((change) {        // live until sub.cancel()
+  badge(change.unread);                                   // 100 means "99+"
+  reloadFirstPage(change.externalId);                     // clear it first when the user changed
+});
+```
 
 ## Developing
 

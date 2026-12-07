@@ -18,6 +18,10 @@
     </queries>
 
     <application>
+        <provider
+            android:name="io.github.rezifylabs.rezify.VisibilityProvider"
+            android:authorities="${applicationId}.rezify-visibility"
+            android:exported="false" />
         <service
             android:name="io.github.rezifylabs.rezify.RezifyMessagingService"
             android:exported="false">

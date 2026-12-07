@@ -10,13 +10,17 @@ import android.os.Build
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
+import io.github.rezifylabs.rezify.InboxItem
+import io.github.rezifylabs.rezify.InboxView
 import io.github.rezifylabs.rezify.Preference
 import io.github.rezifylabs.rezify.QuietHours
 import io.github.rezifylabs.rezify.Rezify
 import io.github.rezifylabs.rezify.RezifyException
+import io.github.rezifylabs.rezify.UserChangedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +37,8 @@ class RezifyFlutterPlugin :
     PluginRegistry.RequestPermissionsResultListener {
 
     private lateinit var channel: MethodChannel
+    private lateinit var inboxEvents: EventChannel
+    private var inboxSub: AutoCloseable? = null
     private lateinit var context: Context
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var binding: ActivityPluginBinding? = null
@@ -44,12 +50,33 @@ class RezifyFlutterPlugin :
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         channel = MethodChannel(b.binaryMessenger, "io.github.rezifylabs/rezify")
         channel.setMethodCallHandler(this)
+        inboxEvents = EventChannel(b.binaryMessenger, "io.github.rezifylabs/rezify/inbox")
+        inboxEvents.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
+                inboxSub?.close()
+                inboxSub = Rezify.inbox.onChange { sink.success(mapOf("unread" to it.unread, "externalId" to it.externalId)) }
+            }
+
+            override fun onCancel(arguments: Any?) = stopInbox()
+        })
     }
 
     override fun onDetachedFromEngine(b: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
+        inboxEvents.setStreamHandler(null)
+        stopInbox()
         scope.cancel()
     }
+
+    private fun stopInbox() {
+        inboxSub?.close()
+        inboxSub = null
+    }
+
+    private fun itemMap(i: InboxItem) = mapOf(
+        "notificationId" to i.notificationId, "title" to i.title, "body" to i.body, "imageUrl" to i.imageUrl, "data" to i.data,
+        "category" to i.category, "createdAt" to i.createdAt, "read" to i.read, "archived" to i.archived,
+    )
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -81,6 +108,25 @@ class RezifyFlutterPlugin :
                     call.argument<Boolean>("clearQuietHours") ?: false,
                 )
             }
+            "inboxList" -> answer(result) {
+                val p = Rezify.inbox.list(
+                    InboxView.valueOf(call.argument<String>("view").orEmpty().uppercase()),
+                    call.argument<Int>("pageSize") ?: 20,
+                    call.argument<String>("pageToken").orEmpty(),
+                )
+                mapOf("items" to p.items.map(::itemMap), "nextPageToken" to p.nextPageToken, "unread" to p.unread)
+            }
+            "inboxUpdate" -> answer(result) {
+                val ids = call.argument<List<String>>("ids").orEmpty().toTypedArray()
+                when (val action = call.argument<String>("action")) {
+                    "read" -> Rezify.inbox.markRead(*ids)
+                    "unread" -> Rezify.inbox.markUnread(*ids)
+                    "archive" -> Rezify.inbox.archive(*ids)
+                    "unarchive" -> Rezify.inbox.unarchive(*ids)
+                    else -> throw IllegalArgumentException("unknown action $action")
+                }
+            }
+            "inboxReadAll" -> answer(result) { Rezify.inbox.markAllRead(call.argument<String>("before").orEmpty()) }
             "requestPermission" -> requestPermission(result)
             "batteryGuidance" -> answer(result) {
                 Rezify.batteryGuidance(context)?.let { mapOf("title" to it.title, "steps" to it.steps) }
@@ -107,6 +153,8 @@ class RezifyFlutterPlugin :
                     "server", e.message,
                     mapOf("status" to e.status, "retryable" to e.retryable, "retryAfterSeconds" to e.retryAfterSeconds),
                 )
+            } catch (e: UserChangedException) {
+                result.error("user_changed", e.message, null)
             } catch (e: IllegalStateException) {
                 result.error(if (started) "not_logged_in" else "not_started", e.message, null)
             } catch (e: Exception) {

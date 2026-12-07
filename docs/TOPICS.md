@@ -361,6 +361,8 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Sample app:** the layout keeps its fields below the status and action bars (target 35 draws edge to edge); the id and hash fields are single-line.
 - **To document:** a published artifact and its coordinates; Java examples.
 
+- **Inbox** (4.4): `Rezify.inbox`: suspend `list`, `unread`, `markRead`, `markUnread`, `archive`, `unarchive`, `markAllRead`; `onChange` (main thread, `AutoCloseable`). The web SDK's rules (2.11): one `HttpURLConnection` stream while something listens, the app is on screen (30 s grace; `VisibilityProvider` counts activities from the start of the process, so a late `init` is right) and a user is signed in; same reconnect, back-off and rest rules. An answer or event of a user who left is dropped (`UserChangedException`; `.userChanged` on iOS, `user_changed` in Flutter and React Native). An id or hash with control characters is refused at `login`. `createdAt` stays the server's string, so `markAllRead` covers the item to the microsecond. Code: `Inbox.kt`, `Visibility.kt`; plan `docs/plans/2026-12-01-phase-4.4-mobile-inbox.md`.
+
 ### 2.11 Web SDK ✅ (Phase 3.3: tested in Chromium against a real server; real-browser checklist optional)
 
 - **What:** `sdks/web` (npm `@rezify-labs/web`, Apache-2.0, no dependencies, ES2020 modules): `Rezify` (`start`, `subscribe`, `unsubscribe`, `login`, `logout`, `getPreferences`, `setPreferences`, `permission`, `isSupported`, `inbox`), `@rezify-labs/web/inbox-element` (`<rezify-inbox>`) and `@rezify-labs/web/sw` (`installRezify` for the app's service worker).
@@ -387,14 +389,17 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Tests:** `swift test` (Linux), `live-test.sh` against `dev/up.sh`, `typecheck-ios.sh` (iOS-only files and the wrappers' Swift against stubs); CI workflow `mobile-sdks`; `apple` (by hand) builds with Xcode.
 - **Not yet (📋):** Xcode build, device checklist (`sdks/ios/README.md`), publishing (Swift Package Manager needs a mirror repository).
 
+- **Inbox** (4.4): `Rezify.inbox`, as Android (2.10), async; `onChange` on the main actor, an `InboxSubscription` that stops when released. The stream is dropped as the app leaves the foreground (iOS suspends it and a dead connection looks alive) and taken up at once when it returns. Code: `Inbox.swift`, `StreamDelegate` in `Client.swift`.
+
 ### 2.13 Flutter and React Native SDKs 🚧 (Phase 3.5: Android built; iOS side never built)
 - **Where:** `sdks/flutter` (`rezify_flutter`; Flutter 3.24+) and `sdks/react-native` (`@rezify-labs/react-native`, TurboModule, New Architecture, 0.80+), Apache-2.0. Thin calls into the native SDKs: `start`, `login`, `logout`, `requestPermission`, `getPreferences`, `setPreferences`, `batteryGuidance`, `openBatterySettings`.
+- **Inbox** (4.4): `Rezify.inbox` with the same calls; Dart `changes` (a broadcast stream over an EventChannel), JavaScript `onChange` (a TurboModule event emitter, one native subscription for all listeners).
 - **Errors:** `RezifyException` / `RezifyError` with `code` `not_started`, `not_logged_in`, `invalid_argument` or `server` (status, retryable, retryAfterSeconds).
 - **Late start:** Dart and JavaScript start after the activity or app did, so the wrappers pass the launch intent on (Android) and `Rezify.prepare()` catches the launch tap (iOS; React Native apps call it in AppDelegate). The Android SDK remembers the last `init`'s server, so its workers and a new token work before Dart or JavaScript runs.
 - **Dependency:** the Android SDK comes from Maven Local (`io.github.rezify-labs:rezify-android`, `:rezify:publishReleasePublicationToMavenLocal`) until Maven Central; the `Rezify` pod by path.
 - **Tests:** Dart and Vitest unit tests; `scripts/check.sh` and `scripts/android-build.sh` build a fresh Android app with the package; CI workflow `mobile-sdks`.
 
-### 2.14 In-app inbox 🚧 (Phase 4; storage and API ✅ 4.1, realtime ✅ 4.2, Web SDK ✅ 4.3, mobile SDKs not yet)
+### 2.14 In-app inbox 🚧 (Phase 4; storage and API ✅ 4.1, realtime ✅ 4.2, Web SDK ✅ 4.3, mobile SDKs ✅ 4.4; iOS never built with Xcode)
 Design: `docs/specs/2026-11-30-inbox-design.md`; plans `docs/plans/2026-11-30-phase-4.1-inbox.md`, `docs/plans/2026-11-30-phase-4.2-realtime.md`; guide `docs/operations/realtime-inbox.md`.
 - **Opt-in:** `inbox` on a send, or on a workflow (its sends then always do); off by default. Copied into the notification's content, so the pending approval shows it. Dashboard: a checkbox on Send (written messages) and in the workflow dialog.
 - **Who gets an item:** every subscriber of the audience, with or without a device. Opt-outs of the category apply (not to critical sends); quiet hours and frequency caps do not, because an item is silent. The batch worker writes a batch's items (one statement) before it queues the pushes; a batch delivered twice adds nothing.

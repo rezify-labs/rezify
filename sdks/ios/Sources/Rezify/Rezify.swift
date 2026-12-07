@@ -49,6 +49,15 @@ public enum Rezify {
         }
     }
 
+    /// Set by the app's lifecycle.
+    static let visible = Visible(false)
+
+    /// The signed-in user's in-app inbox.
+    public static let inbox = Inbox(session: {
+        guard let s = box.get(), let id = s.registration.identity else { return nil }
+        return Inbox.Session(client: s.client, identity: id)
+    }, visible: visible)
+
     static func current() throws -> State {
         guard let s = box.get() else { throw RezifyError.notStarted }
         return s
@@ -60,16 +69,18 @@ public enum Rezify {
         let early = box.set(s)
         if let t = early.token { s.registration.setToken(t) }
         early.opens.forEach { s.registration.queueOpen($0) }
+        inbox.userChanged()
     }
 
     /// Tests only.
-    static func reset() { _ = box.set(nil) }
+    static func reset() { _ = box.set(nil); inbox.userChanged() }
 
     /// Ties this device to `externalId`. `hash` is hex(HMAC-SHA256(secret, externalId)) from
     /// your backend. Saved at once and sent in the background.
     public static func login(_ externalId: String, hash: String) throws {
         let s = try current()
         s.registration.login(try Identity(externalId: externalId, hash: hash))
+        inbox.userChanged(login: true)
         resumeRemoteNotifications() // after a held logout
         syncInBackground(s)
     }
@@ -79,6 +90,7 @@ public enum Rezify {
     public static func logout() throws {
         let s = try current()
         s.registration.logout()
+        inbox.userChanged()
         syncInBackground(s)
     }
 

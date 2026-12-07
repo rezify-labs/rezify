@@ -49,8 +49,21 @@ if (advice) await Rezify.openBatterySettings();
 ```
 
 Opens are reported on both platforms without extra code. Calls reject with `RezifyError`: a
-`code` (`not_started`, `not_logged_in`, `invalid_argument`, `server`), and for `server` the
+`code` (`not_started`, `not_logged_in`, `user_changed`, `invalid_argument`, `server`), and for `server` the
 HTTP `status`, `retryable` and `retryAfterSeconds`.
+
+## In-app inbox
+
+```ts
+const page = await Rezify.inbox.list();                   // needs login
+await Rezify.inbox.markRead(page.items[0].notificationId); // also markUnread, archive, unarchive
+await Rezify.inbox.markAllRead(page.items[0]);            // up to the newest item the user has seen
+
+const stop = Rezify.inbox.onChange(({ unread, externalId }) => {
+  badge(unread);                                          // 100 means "99+"
+  reloadFirstPage(externalId);                            // clear it first when the user changed
+});
+```
 
 ## Developing
 

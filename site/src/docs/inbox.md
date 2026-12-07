@@ -2,7 +2,7 @@
 
 Keeps a list of each user's notifications inside your app or website: a bell with an unread count, items that stay after the push is dismissed, and read state that follows the user across devices. New items appear live.
 
-The server API and the Web SDK support it. Inbox calls in the mobile SDKs are not published yet.
+The server API, the Web SDK and the Android SDK support it. The iOS, Flutter and React Native packages have the same calls but are not published yet.
 
 ## Put a notification in the inbox
 
@@ -72,6 +72,21 @@ const stop = rezify.inbox.onChange(({ unread, externalId }) => {
 While something listens and the page is visible, the SDK keeps one live connection. It reconnects by itself, and reads the count every five minutes in case an event was lost.
 
 Titles and bodies are plain text: never insert them as HTML.
+
+## Android
+
+```kotlin
+val page = Rezify.inbox.list()                            // suspend; needs login
+Rezify.inbox.markRead(page.items[0].notificationId)       // also markUnread, archive, unarchive
+Rezify.inbox.markAllRead(page.items[0])                   // up to the newest item the user has seen
+
+val sub = Rezify.inbox.onChange { change ->               // on the main thread, until sub.close()
+    badge(change.unread)                                  // 100 means "99+"
+    reloadFirstPage(change.externalId)                    // clear it first when the user changed
+}
+```
+
+The list is your app's own UI. The SDK keeps one connection while something listens and the app is on screen.
 
 ## Run it
 

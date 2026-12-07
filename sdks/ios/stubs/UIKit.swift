@@ -5,6 +5,9 @@ public struct UIBackgroundTaskIdentifier: Equatable, Sendable { public static le
     public static let shared = UIApplication()
     public nonisolated static let openSettingsURLString = "app-settings:"
     public nonisolated static let willEnterForegroundNotification = Notification.Name("fg")
+    public nonisolated static let didEnterBackgroundNotification = Notification.Name("bg")
+    public enum State { case active, inactive, background }
+    public var applicationState: State { .active }
     public nonisolated static let protectedDataDidBecomeAvailableNotification = Notification.Name("pd")
     public nonisolated override init() {}
     public func registerForRemoteNotifications() {}

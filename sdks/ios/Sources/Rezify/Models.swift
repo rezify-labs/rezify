@@ -66,6 +66,8 @@ public enum RezifyError: Error, Equatable, Sendable, LocalizedError {
     case notStarted
     /// The call needs `Rezify.login` first.
     case notLoggedIn
+    /// The user changed before the answer came: it was for the one before.
+    case userChanged
     case invalidArgument(String)
     /// A failed call. `status` is the HTTP status, 0 when the server was not reached.
     case server(status: Int, message: String, retryAfterSeconds: Int?)
@@ -85,6 +87,7 @@ public enum RezifyError: Error, Equatable, Sendable, LocalizedError {
         switch self {
         case .notStarted: return "call Rezify.start first"
         case .notLoggedIn: return "call Rezify.login first"
+        case .userChanged: return "the user changed"
         case .invalidArgument(let m): return m
         case .server(_, let m, _): return m
         }

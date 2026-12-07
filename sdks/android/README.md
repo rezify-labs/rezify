@@ -72,6 +72,23 @@ Rezify.setPreferences(listOf(Preference("marketing", false)),
 Calls throw `RezifyException` with the HTTP `status` (0 when the server was not reached)
 and `retryable`.
 
+## In-app inbox
+
+```kotlin
+val page = Rezify.inbox.list()                            // suspend; needs login
+Rezify.inbox.markRead(page.items[0].notificationId)       // also markUnread, archive, unarchive
+Rezify.inbox.markAllRead(page.items[0])                   // up to the newest item the user has seen
+
+val sub = Rezify.inbox.onChange { change ->               // on the main thread, until sub.close()
+    badge(change.unread)                                  // 100 means "99+"
+    reloadFirstPage(change.externalId)                    // clear it first when the user changed
+}
+```
+
+While something listens and the app is on screen, the SDK keeps one connection. The list is
+your app's own UI; titles and bodies are plain text. An answer that comes after the user
+changed is dropped with a `UserChangedException`.
+
 ## Permission and battery savers
 
 ```kotlin

@@ -407,6 +407,12 @@ func holdOne(t *testing.T, st *store.Store, env uuid.UUID, due time.Time) uuid.U
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// A sweep takes every environment's rows: none may be left for the next test.
+	t.Cleanup(func() {
+		_ = st.InEnv(ctx, env, func(q *db.Queries) error {
+			return q.DeleteHeldSend(ctx, db.DeleteHeldSendParams{EnvID: env, ID: id})
+		})
+	})
 	return id
 }
 

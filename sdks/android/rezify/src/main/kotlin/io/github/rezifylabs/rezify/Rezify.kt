@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -24,7 +26,9 @@ import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -37,7 +41,7 @@ object Rezify {
     @SuppressLint("StaticFieldLeak")
     @Volatile private var state: State? = null
 
-    private class State(val app: Context, val client: RezifyClient, val registration: Registration)
+    private class State(val app: Context, val appKey: String, val client: RezifyClient, val registration: Registration)
 
     /**
      * [appKey] is the environment's public key (pk_live_... or pk_test_...); [baseUrl] is
@@ -50,8 +54,9 @@ object Rezify {
         val registration = Registration(FileStore.at(app))
         registration.setServer(appKey, baseUrl)
         registration.setAppVersion(appVersion(app))
-        val started = State(app, client, registration)
+        val started = State(app, appKey, client, registration)
         state = started
+        inbox.userChanged()
         flushEarly(started)
         (app as? Application)?.let {
             it.unregisterActivityLifecycleCallbacks(OpenTracker) // init again: one tracker
@@ -69,6 +74,7 @@ object Rezify {
     fun login(externalId: String, hash: String) {
         val s = require()
         s.registration.login(Identity(externalId, hash))
+        inbox.userChanged(login = true)
         scheduleSync(s.app)
     }
 
@@ -77,6 +83,7 @@ object Rezify {
     fun logout() {
         val s = require()
         s.registration.logout()
+        inbox.userChanged()
         scheduleSync(s.app)
     }
 
@@ -127,6 +134,15 @@ object Rezify {
             .build()
         WorkManager.getInstance(s.app).enqueueUniqueWork("rezify.open.$nid", ExistingWorkPolicy.KEEP, req)
     }
+
+    /** The signed-in user's in-app inbox. */
+    @JvmStatic
+    val inbox: Inbox = Inbox(
+        session = { state?.let { s -> s.registration.identity?.let { Inbox.Session(s.client, s.appKey, it) } } },
+        visible = Visibility.visible,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        deliver = { f -> Handler(Looper.getMainLooper()).post(f) },
+    )
 
     /** The logged-in user's preferences. Throws [RezifyException], or IllegalStateException before [login]. */
     suspend fun getPreferences(): Preferences = withContext(Dispatchers.IO) {

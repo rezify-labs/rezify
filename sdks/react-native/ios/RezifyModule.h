@@ -1,4 +1,4 @@
 #import <RezifySpec/RezifySpec.h>
 
-@interface RezifyModule : NSObject <NativeRezifySpec>
+@interface RezifyModule : NativeRezifySpecBase <NativeRezifySpec>
 @end

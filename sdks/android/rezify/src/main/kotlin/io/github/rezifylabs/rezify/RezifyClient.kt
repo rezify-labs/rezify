@@ -1,16 +1,23 @@
 package io.github.rezifylabs.rezify
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** A logged-in user: the external id and the hash the app's backend computed for it. */
 data class Identity(val externalId: String, val hash: String) {
     init {
         require(externalId.isNotEmpty() && externalId.length <= 255) { "externalId must be 1 to 255 characters" }
         require(hash.isNotEmpty()) { "hash is required" }
+        // Both travel in HTTP headers. The message must not name the hash.
+        require((externalId + hash).none { it.code < 0x20 || it.code == 0x7F }) { "externalId and hash must not hold control characters (a line break, say)" }
     }
 
     // The hash proves the identity; keep it out of logs and crash reports.
@@ -51,7 +58,9 @@ internal class RezifyClient(
     private val appKey: String,
     private val userAgent: String = "rezify-android/${BuildConfig.SDK_VERSION}",
     private val timeoutMs: Int = 15_000,
-) {
+    /** The server sends something on a stream every 25 s. */
+    private val silenceMs: Int = 60_000,
+) : InboxApi {
     private val base = baseUrl.trimEnd('/')
 
     init {
@@ -115,24 +124,135 @@ internal class RezifyClient(
         call("PUT", "/v1/client/preferences", identity, body)
     }
 
+    override fun listInbox(who: Identity, view: InboxView, pageSize: Int, pageToken: String): InboxPage {
+        val token = if (pageToken.isEmpty()) "" else "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8")
+        val which = if (view == InboxView.INBOX) "" else "&view=INBOX_VIEW_$view"
+        val o = call("GET", "/v1/client/inbox?pageSize=$pageSize$which$token", who, null)
+        val list = o.optJSONArray("items") ?: JSONArray()
+        val items = (0 until list.length()).map {
+            val i = list.getJSONObject(it)
+            val d = i.optJSONObject("data") ?: JSONObject()
+            InboxItem(
+                notificationId = i.optString("notificationId"),
+                title = i.optString("title"),
+                body = i.optString("body"),
+                imageUrl = i.optString("imageUrl"),
+                data = d.keys().asSequence().associateWith { k -> d.optString(k) },
+                category = i.optString("category"),
+                createdAt = i.optString("createdAt"),
+                read = i.optBoolean("read"),
+                archived = i.optBoolean("archived"),
+            )
+        }
+        return InboxPage(items, o.optString("nextPageToken"), o.optInt("unread"))
+    }
+
+    override fun updateInbox(who: Identity, notificationIds: List<String>, action: InboxAction): Int {
+        val body = JSONObject().put("notificationIds", JSONArray(notificationIds)).put("action", "INBOX_ACTION_$action")
+        return call("POST", "/v1/client/inbox:update", who, body).optInt("unread")
+    }
+
+    override fun markAllInboxRead(who: Identity, before: String): Int =
+        call("POST", "/v1/client/inbox:readAll", who, JSONObject().put("before", before)).optInt("unread")
+
+    /** Blocks an IO thread while the stream lasts; a cancel closes the connection under it. */
+    override suspend fun inboxStream(who: Identity, onEvent: (event: String, data: String) -> Unit) =
+        suspendCancellableCoroutine { k ->
+            // Not the caller's thread, and not a coroutine: the read cannot be interrupted.
+            Dispatchers.IO.dispatch(k.context) {
+                if (!k.isActive) return@dispatch
+                val conn = try {
+                    open("GET", "/v1/client/inbox/stream", who)
+                } catch (e: Exception) {
+                    k.resumeWithException(e as? RezifyException ?: RezifyException(0, "could not reach Rezify"))
+                    return@dispatch
+                }
+                k.invokeOnCancellation { Dispatchers.IO.dispatch(k.context) { conn.disconnect() } }
+                val end = runCatching { readStream(conn, { k.isActive }, onEvent) }
+                conn.disconnect()
+                end.fold({ k.resume(Unit) }, {
+                    k.resumeWithException(it as? RezifyException ?: RezifyException(0, "the stream failed", cause = it))
+                })
+            }
+        }
+
+    // A disconnect while it connects does nothing, so [active] is asked on every line too.
+    private fun readStream(conn: HttpURLConnection, active: () -> Boolean, onEvent: (String, String) -> Unit) {
+        conn.readTimeout = silenceMs
+        conn.setRequestProperty("Accept", "text/event-stream")
+        conn.setRequestProperty("Accept-Encoding", "identity") // compression would hold events back
+        conn.setRequestProperty("Cache-Control", "no-store")
+        val status = conn.responseCode
+        if (!active()) return
+        if (status !in 200..299) throw refused(conn, status)
+        // A page from a proxy or a captive portal is not a stream, whatever its status.
+        if (conn.contentType?.startsWith("text/event-stream") != true) throw RezifyException(404, "no event stream here")
+        var event = ""
+        val line = StringBuilder()
+        conn.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
+            while (true) {
+                val c = r.read()
+                if (c < 0) return
+                if (c != '\n'.code) {
+                    if (line.length >= MAX_LINE) throw RezifyException(0, "not an event stream")
+                    line.append(c.toChar())
+                    continue
+                }
+                val l = line.toString().removeSuffix("\r")
+                line.setLength(0)
+                if (!active()) return
+                when {
+                    l.isEmpty() -> event = ""
+                    l.startsWith("event:") -> event = l.substring(6).trim()
+                    l.startsWith("data:") -> {
+                        onEvent(event, l.substring(5).trim())
+                        if (event == "replaced") return
+                    }
+                }
+            }
+        }
+    }
+
+    private fun open(method: String, path: String, identity: Identity?): HttpURLConnection {
+        val conn = URL(base + path).openConnection() as HttpURLConnection
+        try {
+            prepare(conn, method, identity)
+        } catch (_: IllegalArgumentException) {
+            // A character a header cannot carry; the cause names the value, the hash too.
+            throw RezifyException(400, "the user's id or hash cannot be sent")
+        }
+        return conn
+    }
+
+    private fun prepare(conn: HttpURLConnection, method: String, identity: Identity?) {
+        conn.requestMethod = method
+        conn.connectTimeout = timeoutMs
+        conn.readTimeout = timeoutMs
+        conn.useCaches = false
+        conn.instanceFollowRedirects = false // a redirect would resend the hash elsewhere
+        conn.setRequestProperty("User-Agent", userAgent)
+        conn.setRequestProperty("X-Rezify-App-Key", appKey)
+        identity?.let {
+            conn.setRequestProperty("X-Rezify-Subscriber-Id", it.externalId)
+            conn.setRequestProperty("X-Rezify-Subscriber-Hash", it.hash)
+        }
+    }
+
+    private fun refused(conn: HttpURLConnection, status: Int): RezifyException {
+        val text = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        val msg = runCatching { JSONObject(text).optString("message") }.getOrNull().orEmpty()
+        val retry = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
+        return RezifyException(status, msg.ifEmpty { "Rezify answered $status" }.take(300), retry)
+    }
+
     private fun call(method: String, path: String, identity: Identity?, body: JSONObject?): JSONObject {
         val conn = try {
-            URL(base + path).openConnection() as HttpURLConnection
+            open(method, path, identity)
         } catch (e: IOException) {
             throw RezifyException(0, "could not reach Rezify", cause = e)
         }
         try {
-            conn.requestMethod = method
-            conn.connectTimeout = timeoutMs
-            conn.readTimeout = timeoutMs
-            conn.instanceFollowRedirects = false // a redirect would resend the hash elsewhere
             conn.setRequestProperty("Accept", "application/json")
-            conn.setRequestProperty("User-Agent", userAgent)
-            conn.setRequestProperty("X-Rezify-App-Key", appKey)
-            identity?.let {
-                conn.setRequestProperty("X-Rezify-Subscriber-Id", it.externalId)
-                conn.setRequestProperty("X-Rezify-Subscriber-Hash", it.hash)
-            }
             if (body != null) {
                 val bytes = body.toString().toByteArray(Charsets.UTF_8)
                 conn.doOutput = true
@@ -141,13 +261,8 @@ internal class RezifyClient(
                 conn.outputStream.use { it.write(bytes) }
             }
             val status = conn.responseCode
-            val text = (if (status in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) {
-                val msg = runCatching { JSONObject(text).optString("message") }.getOrNull().orEmpty()
-                val retry = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
-                throw RezifyException(status, msg.ifEmpty { "Rezify answered $status" }.take(300), retry)
-            }
+            if (status !in 200..299) throw refused(conn, status)
+            val text = conn.inputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             return if (text.isBlank()) JSONObject() else JSONObject(text)
         } catch (e: org.json.JSONException) {
             // A 2xx that is not JSON is something in the way (a captive portal, say).
@@ -158,4 +273,6 @@ internal class RezifyClient(
             conn.disconnect()
         }
     }
+
+    private companion object { const val MAX_LINE = 65_536 }
 }
