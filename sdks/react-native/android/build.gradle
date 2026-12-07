@@ -37,6 +37,6 @@ kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 dependencies {
   implementation("com.facebook.react:react-android")
-  implementation("io.github.rezify-labs:rezify-android:0.1.0")
+  implementation("io.github.rezify-labs:rezify-android:0.1.1")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }

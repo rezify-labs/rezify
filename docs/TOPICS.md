@@ -203,7 +203,7 @@ All settings are `REZIFY_*` environment variables, validated at start-up. Every 
 - **Headers:** `X-Rezify-App-Key` (public `pk_live_`/`pk_test_`), plus `X-Rezify-Subscriber-Id` and `X-Rezify-Subscriber-Hash` = hex HMAC-SHA256(secret, id). The hash is required in production.
 - **Device rules:**
   - an anonymous caller cannot detach or deactivate a logged-in user's device;
-  - anonymous devices are not pruned yet (📋): the public key can add them at the per-environment client rate. Pruning by `last_seen_at` needs the SDKs to register again now and then, since they call RegisterDevice only when the token, user or app version changes (v1.0 review);
+  - anonymous devices not seen for 180 days are deleted by maintenance (v1.0.2; `pruneAnonymousDevices`, 10,000 a transaction, up to 100,000 an hour per environment, oldest first through the partial index `devices_anonymous_seen`, migration 00030). The conditions are rechecked outside the delete's subquery, so a device re-registered meanwhile is kept. The SDKs (0.1.1) register again every 30 days even when nothing changed, so a device in use stays recent; installs of SDK 0.1.0 refresh on their first start after updating;
   - a verified login moves the token;
   - responses never reveal whether anything exists.
 - **Limits:** client calls have their own address, failed-login and per-environment buckets, apart from the server API's (carrier NAT). There is also a per-device limit, kept in its own limiter, and at most 20 active devices per subscriber.
@@ -403,7 +403,7 @@ Design: spec section 4.1; plan `docs/plans/2026-11-28-phase-2.2-webhooks.md`.
 - **Inbox** (4.4): `Rezify.inbox` with the same calls; Dart `changes` (a broadcast stream over an EventChannel), JavaScript `onChange` (a TurboModule event emitter, one native subscription for all listeners).
 - **Errors:** `RezifyException` / `RezifyError` with `code` `not_started`, `not_logged_in`, `invalid_argument` or `server` (status, retryable, retryAfterSeconds).
 - **Late start:** Dart and JavaScript start after the activity or app did, so the wrappers pass the launch intent on (Android) and `Rezify.prepare()` catches the launch tap (iOS; React Native apps call it in AppDelegate). The Android SDK remembers the last `init`'s server, so its workers and a new token work before Dart or JavaScript runs.
-- **Dependency:** the Android SDK is on Maven Central (`io.github.rezify-labs:rezify-android:0.1.0`); before that it came from Maven Local (`io.github.rezify-labs:rezify-android`, `:rezify:publishReleasePublicationToMavenLocal`) until Maven Central; the `Rezify` pod by path.
+- **Dependency:** the Android SDK is on Maven Central (`io.github.rezify-labs:rezify-android:0.1.1`); before that it came from Maven Local (`io.github.rezify-labs:rezify-android`, `:rezify:publishReleasePublicationToMavenLocal`) until Maven Central; the `Rezify` pod by path.
 - **Tests:** Dart and Vitest unit tests; `scripts/check.sh` and `scripts/android-build.sh` build a fresh Android app with the package; CI workflow `mobile-sdks`.
 
 ### 2.14 In-app inbox 🚧 (Phase 4; storage and API ✅ 4.1, realtime ✅ 4.2, Web SDK ✅ 4.3, mobile SDKs ✅ 4.4; iOS never built with Xcode)

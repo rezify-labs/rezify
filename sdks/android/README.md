@@ -10,7 +10,7 @@ Requires minSdk 23, Kotlin or Java 17, and Firebase Cloud Messaging set up in th
 
 ```kotlin
 // build.gradle.kts (app). The artifact is on Maven Central.
-dependencies { implementation("io.github.rezify-labs:rezify-android:0.1.0") }
+dependencies { implementation("io.github.rezify-labs:rezify-android:0.1.1") }
 ```
 
 ```kotlin

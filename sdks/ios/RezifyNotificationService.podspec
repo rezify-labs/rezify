@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name          = 'RezifyNotificationService'
-  s.version       = '0.1.0'
+  s.version       = '0.1.1'
   s.summary       = 'Shows the image of a Rezify push, for a Notification Service Extension.'
   s.homepage      = 'https://github.com/rezify-labs/rezify'
   s.license       = { :type => 'Apache-2.0', :file => 'LICENSE' }

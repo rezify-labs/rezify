@@ -37,7 +37,7 @@ describe("RezifyClient", () => {
       platform: "PLATFORM_WEB",
       provider: "PROVIDER_WEBPUSH",
       token: '{"endpoint":"e"}',
-      appVersion: "0.1.0",
+      appVersion: "0.1.1",
       installationId: "inst-1",
     });
   });

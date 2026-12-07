@@ -10,7 +10,7 @@ Add the SDK from Maven Central:
 
 ```kotlin
 // build.gradle.kts (app). The artifact is on Maven Central.
-dependencies { implementation("io.github.rezify-labs:rezify-android:0.1.0") }
+dependencies { implementation("io.github.rezify-labs:rezify-android:0.1.1") }
 ```
 
 Then start it in your `Application`:

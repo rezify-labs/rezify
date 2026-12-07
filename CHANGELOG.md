@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.2 (server), SDKs 0.1.1
+
+- Anonymous devices not seen for 180 days are deleted by maintenance (migration 00030 adds a partial index, built concurrently). This bounds what the public app key can add.
+- Android, Web and iOS SDKs 0.1.1 register again every 30 days even when nothing changed, so devices still in use are never pruned.
+
 ## v1.0.1
 
 Hardening from the v1.0 security review; no API changes.

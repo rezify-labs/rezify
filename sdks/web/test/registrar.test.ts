@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { RezifyError } from "../src/client.js";
 import type { ClientApi, Identity } from "../src/client.js";
-import { Registrar, browserStore } from "../src/registrar.js";
+import { REFRESH_MS, Registrar, browserStore } from "../src/registrar.js";
 import type { KeyValue } from "../src/registrar.js";
 
 class MapStore implements KeyValue {
@@ -53,6 +53,24 @@ describe("Registrar", () => {
   it("keeps one installation id", () => {
     expect(reg().installationId).toBe("id-1");
     expect(reg().installationId).toBe("id-1");
+  });
+
+  it("registers again after 30 days, so the server keeps the device", async () => {
+    let clock = 1_000_000_000_000;
+    const r = new Registrar(store, api, () => "id", () => clock);
+    r.setToken("t1");
+    expect(await r.sync()).toBe("done");
+    clock += REFRESH_MS - 1;
+    expect(await r.needsSync()).toBe(false);
+    expect(await r.sync()).toBe("done");
+    expect(api.calls.length).toBe(1);
+    clock += 2;
+    expect(await r.needsSync()).toBe(true);
+    expect(await r.sync()).toBe("done");
+    expect(api.calls.length).toBe(2);
+    // State from an SDK that did not record when: refreshed once.
+    store.remove("synced_at");
+    expect(await r.needsSync()).toBe(true);
   });
 
   it("registers once, then only on change", async () => {

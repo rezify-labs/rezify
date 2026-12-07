@@ -22,11 +22,18 @@ const K = {
   hash: "hash",
   pending: "pending_logouts",
   synced: "synced",
+  syncedAt: "synced_at",
   unsubscribed: "unsubscribed",
   retired: "retired_token",
 } as const;
 
 const HEX64 = /^[0-9a-fA-F]{64}$/;
+
+/**
+ * An unchanged browser registers again after this long, keeping the device's last_seen_at
+ * current: the server deletes anonymous devices it has not seen for 180 days.
+ */
+export const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * The registration state of this browser and the rules that keep the server in step:
@@ -41,7 +48,16 @@ export class Registrar {
     private readonly kv: KeyValue,
     private readonly api: ClientApi,
     private readonly newId: () => string = () => crypto.randomUUID(),
+    private readonly now: () => number = () => Date.now(),
   ) {}
+
+  /** Synced long enough ago (or at a time never recorded) to register again. */
+  private stale(): boolean {
+    const at = Number(this.kv.get(K.syncedAt));
+    if (!Number.isFinite(at) || at <= 0) return true;
+    const age = this.now() - at;
+    return age > REFRESH_MS || age < 0; // a clock set back: refresh rather than wait
+  }
 
   get installationId(): string {
     let id = this.kv.get(K.installation);
@@ -114,7 +130,7 @@ export class Registrar {
     if (this.pending().length > 0) return true;
     const token = this.token();
     if (!token) return false;
-    return (await this.fingerprint(token)) !== this.kv.get(K.synced);
+    return (await this.fingerprint(token)) !== this.kv.get(K.synced) || this.stale();
   }
 
   async sync(): Promise<SyncResult> {
@@ -152,10 +168,11 @@ export class Registrar {
     const token = this.token();
     if (!token) return "done";
     const fp = await this.fingerprint(token);
-    if (fp === this.kv.get(K.synced)) return "done";
+    if (fp === this.kv.get(K.synced) && !this.stale()) return "done";
     try {
       await this.api.registerDevice(token, this.installationId, this.identity());
       this.kv.set(K.synced, fp);
+      this.kv.set(K.syncedAt, String(this.now()));
       return "done";
     } catch (e) {
       return e instanceof RezifyError && !e.retryable ? "failed" : this.retry(e);

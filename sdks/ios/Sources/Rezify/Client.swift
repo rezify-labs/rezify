@@ -18,7 +18,7 @@ enum StreamPart: Sendable {
 
 /// The client API (spec 9.4): the app key names the environment, the identity is optional.
 struct Client: Sendable {
-    static let sdkVersion = "0.1.0"
+    static let sdkVersion = "0.1.1"
 
     let base: String
     let appKey: String

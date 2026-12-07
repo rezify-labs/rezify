@@ -298,8 +298,29 @@ func Maintain(ctx context.Context, o Options) error {
 			return err
 		}))
 		errs = append(errs, pruneEvents(ctx, o, env))
+		errs = append(errs, pruneAnonymousDevices(ctx, o, env))
 	}
 	return errors.Join(errs...)
+}
+
+// pruneAnonymousDevices deletes anonymous devices not seen for 180 days, 10,000 at a time,
+// each batch in its own transaction so its row locks are short and a later failure does
+// not undo it; up to 100,000 an hour per environment.
+func pruneAnonymousDevices(ctx context.Context, o Options, env uuid.UUID) error {
+	for range 10 {
+		var n int64
+		if err := o.Store.InEnv(ctx, env, func(q *db.Queries) error {
+			var err error
+			n, err = q.DeleteStaleAnonymousDevices(ctx, env)
+			return err
+		}); err != nil {
+			return err
+		}
+		if n < 10_000 {
+			return nil
+		}
+	}
+	return nil
 }
 
 const stalledBatch = 500

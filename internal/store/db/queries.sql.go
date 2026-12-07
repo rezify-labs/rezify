@@ -542,6 +542,25 @@ func (q *Queries) DeleteProviderCredential(ctx context.Context, arg DeleteProvid
 	return result.RowsAffected(), nil
 }
 
+const deleteStaleAnonymousDevices = `-- name: DeleteStaleAnonymousDevices :execrows
+DELETE FROM devices WHERE id IN (
+    SELECT id FROM devices
+    WHERE env_id = $1::uuid AND subscriber_id IS NULL AND last_seen_at < now() - interval '180 days'
+    ORDER BY last_seen_at LIMIT 10000)
+  AND env_id = $1::uuid AND subscriber_id IS NULL AND last_seen_at < now() - interval '180 days'
+`
+
+// Anonymous devices not seen for 180 days, oldest first, a bounded number per call. The
+// conditions are repeated outside the subquery: a row re-registered or logged in to after
+// the subquery read it is rechecked against its new version and kept.
+func (q *Queries) DeleteStaleAnonymousDevices(ctx context.Context, envID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteStaleAnonymousDevices, envID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteTLSCache = `-- name: DeleteTLSCache :exec
 DELETE FROM tls_cache WHERE name = $1
 `

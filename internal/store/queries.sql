@@ -547,3 +547,13 @@ DELETE FROM delivery_opens WHERE ctid IN (
 
 -- name: SubscriberExternalID :one
 SELECT external_id FROM subscribers WHERE env_id = @env_id::uuid AND id = @id::uuid;
+
+-- name: DeleteStaleAnonymousDevices :execrows
+-- Anonymous devices not seen for 180 days, oldest first, a bounded number per call. The
+-- conditions are repeated outside the subquery: a row re-registered or logged in to after
+-- the subquery read it is rechecked against its new version and kept.
+DELETE FROM devices WHERE id IN (
+    SELECT id FROM devices
+    WHERE env_id = @env_id::uuid AND subscriber_id IS NULL AND last_seen_at < now() - interval '180 days'
+    ORDER BY last_seen_at LIMIT 10000)
+  AND env_id = @env_id::uuid AND subscriber_id IS NULL AND last_seen_at < now() - interval '180 days';

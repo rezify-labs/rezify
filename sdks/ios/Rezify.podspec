@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name          = 'Rezify'
-  s.version       = '0.1.0'
+  s.version       = '0.1.1'
   s.summary       = 'Push notifications with a self-hosted Rezify server.'
   s.homepage      = 'https://github.com/rezify-labs/rezify'
   s.license       = { :type => 'Apache-2.0', :file => 'LICENSE' }

@@ -14,7 +14,7 @@ internal interface KeyValue {
  * was last told. [Registration.sync] closes the gap; it runs in a WorkManager job, so a
  * change made offline or before a process death is still delivered.
  */
-internal class Registration(private val kv: KeyValue) {
+internal class Registration(private val kv: KeyValue, private val now: () -> Long = System::currentTimeMillis) {
     private data class Known(val token: String, val externalId: String?, val appVersion: String)
 
     private class Desired(val token: String, val identity: Identity?, val appVersion: String) {
@@ -78,7 +78,18 @@ internal class Registration(private val kv: KeyValue) {
     val rotateToken: Boolean get() = kv.get(K_ROTATE) != null
 
     /** Whether [sync] has anything to send. */
-    fun pending(): Boolean = desired()?.let { it.known != known() } ?: false
+    fun pending(): Boolean = desired()?.let { it.known != known() || stale() } ?: false
+
+    /**
+     * The server last heard from this install over [REFRESH_MS] ago (or never recorded when).
+     * Registering again keeps the device's last_seen_at current: the server deletes
+     * anonymous devices it has not seen for 180 days.
+     */
+    private fun stale(): Boolean {
+        val at = kv.get(K_SENT_AT)?.toLongOrNull() ?: return true
+        val age = now() - at
+        return age > REFRESH_MS || age < 0 // a clock set back: refresh rather than wait years
+    }
 
     /**
      * Sends what is pending. Throws a retryable [RezifyException] when the job should run
@@ -86,7 +97,7 @@ internal class Registration(private val kv: KeyValue) {
      */
     fun sync(client: RezifyClient, manufacturer: String) {
         val want = desired() ?: return
-        if (want.known == known()) return
+        if (want.known == known() && !stale()) return
         val id = want.identity
         val owner = owner()
         if (owner != null && owner.first.externalId != id?.externalId) {
@@ -117,7 +128,7 @@ internal class Registration(private val kv: KeyValue) {
             client.registerDevice(id, want.token, want.appVersion, manufacturer, installationId)
         }
         if (sent) {
-            kv.put(mapOf(K_SENT_TOKEN to want.token, K_SENT_ID to id?.externalId, K_SENT_HASH to id?.hash, K_SENT_VERSION to want.appVersion))
+            kv.put(mapOf(K_SENT_TOKEN to want.token, K_SENT_ID to id?.externalId, K_SENT_HASH to id?.hash, K_SENT_VERSION to want.appVersion, K_SENT_AT to now().toString()))
         } else if (id != null) {
             // Nothing changed on the server: this user owns only what they did before.
             kv.put(if (before != null) mapOf(K_OWNER_TOKEN to before) else nothing(OWNER))
@@ -176,15 +187,17 @@ internal class Registration(private val kv: KeyValue) {
         const val K_SENT_ID = "sent.id"
         const val K_SENT_HASH = "sent.hash"
         const val K_SENT_VERSION = "sent.version"
+        const val K_SENT_AT = "sent.at"
         const val K_OWNER_TOKEN = "owner.token"
         const val K_OWNER_ID = "owner.id"
         const val K_OWNER_HASH = "owner.hash"
-        private val SENT = listOf(K_SENT_TOKEN, K_SENT_ID, K_SENT_HASH, K_SENT_VERSION)
+        private val SENT = listOf(K_SENT_TOKEN, K_SENT_ID, K_SENT_HASH, K_SENT_VERSION, K_SENT_AT)
         private val OWNER = listOf(K_OWNER_TOKEN, K_OWNER_ID, K_OWNER_HASH)
         const val K_OPENS = "opens.recent"
         const val K_ROTATE = "token.rotate"
         const val K_RETIRED = "token.retired"
         const val MAX_OPENS = 50
+        const val REFRESH_MS = 30L * 24 * 60 * 60 * 1000
 
         private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 

@@ -27,12 +27,13 @@ class RegistrationTest {
     private lateinit var client: RezifyClient
     private lateinit var kv: MapKV
     private lateinit var reg: Registration
+    private var clock = 1_000_000_000_000L
 
     @Before fun start() {
         server = MockWebServer().apply { start() }
         client = RezifyClient(server.url("/").toString(), "pk_test_abc")
         kv = MapKV()
-        reg = Registration(kv)
+        reg = Registration(kv) { clock }
         reg.setAppVersion("1.0")
     }
 
@@ -65,6 +66,25 @@ class RegistrationTest {
         sync() // already known: no call
         assertEquals(2, server.requestCount)
         assertFalse(reg.pending())
+    }
+
+    // The server prunes anonymous devices it has not seen for 180 days, so an unchanged
+    // install registers again after 30.
+    @Test fun registersAgainAfterThirtyDays() {
+        reg.setToken("tok")
+        ok(); sync(); next()
+        clock += Registration.REFRESH_MS - 1
+        assertFalse(reg.pending())
+        sync()
+        assertEquals(1, server.requestCount)
+        clock += 2
+        assertTrue(reg.pending())
+        ok(); sync()
+        assertEquals("/v1/client/devices", next().path)
+        assertFalse(reg.pending())
+        // State from an SDK that did not record when: refreshed once.
+        kv.m.remove(Registration.K_SENT_AT)
+        assertTrue(reg.pending())
     }
 
     @Test fun logoutDeactivatesAsTheUserThenRegistersAnonymously() {

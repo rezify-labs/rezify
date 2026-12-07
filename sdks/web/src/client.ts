@@ -90,7 +90,7 @@ export interface InboxApi {
   inboxStream(who: Identity, signal: AbortSignal): Promise<Response>;
 }
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 

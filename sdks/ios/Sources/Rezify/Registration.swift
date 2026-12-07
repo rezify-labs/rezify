@@ -5,8 +5,16 @@ import Foundation
 /// change made offline or before the app is killed is still delivered.
 final class Registration: Sendable {
     private let kv: KeyValue
+    private let now: @Sendable () -> Date
 
-    init(_ kv: KeyValue) { self.kv = kv }
+    init(_ kv: KeyValue, now: @escaping @Sendable () -> Date = Date.init) {
+        self.kv = kv
+        self.now = now
+    }
+
+    /// An unchanged install registers again after this long, keeping the device's last_seen_at
+    /// current: the server deletes anonymous devices it has not seen for 180 days.
+    static let refresh: TimeInterval = 30 * 24 * 60 * 60
 
     private struct Known: Equatable {
         let token: String
@@ -17,7 +25,7 @@ final class Registration: Sendable {
     private enum K {
         static let token = "token", id = "identity.id", hash = "identity.hash", version = "app.version"
         static let installation = "installation.id"
-        static let sentToken = "sent.token", sentId = "sent.id", sentVersion = "sent.version"
+        static let sentToken = "sent.token", sentId = "sent.id", sentVersion = "sent.version", sentAt = "sent.at"
         // The user the server may hold the device for: written before a registration is sent,
         // since its answer can be lost, and kept until the device is freed.
         static let ownerToken = "owner.token", ownerId = "owner.id", ownerHash = "owner.hash"
@@ -77,7 +85,15 @@ final class Registration: Sendable {
     /// Whether `sync` has anything to send.
     var isPending: Bool {
         let m = kv.snapshot()
-        return m[K.token] != nil && !Registration.held(m) && Registration.desired(m) != Registration.known(m)
+        return m[K.token] != nil && !Registration.held(m) && (Registration.desired(m) != Registration.known(m) || stale(m))
+    }
+
+    /// Sent long enough ago (or at a time never recorded) to register again. A clock set back
+    /// also refreshes, rather than waiting years.
+    private func stale(_ m: [String: String]) -> Bool {
+        guard let at = m[K.sentAt].flatMap(TimeInterval.init) else { return true }
+        let age = now().timeIntervalSince1970 - at
+        return age > Registration.refresh || age < 0
     }
 
     /// Sends what is pending. Throws a retryable error when it should run again later; a
@@ -86,7 +102,7 @@ final class Registration: Sendable {
         guard kv.isReady else { return }
         let m = kv.snapshot() // one snapshot: a login or logout during the calls is the next sync's
         guard let want = Registration.desired(m), !Registration.held(m) else { return }
-        if want == Registration.known(m) { return }
+        if want == Registration.known(m), !stale(m) { return }
         let id = Registration.identity(m, K.id, K.hash)
         if let owner = Registration.identity(m, K.ownerId, K.ownerHash), let token = m[K.ownerToken], owner.externalId != id?.externalId {
             // Before the next user too: their registration may be refused. What was sent is
@@ -128,6 +144,7 @@ final class Registration: Sendable {
             m[K.sentToken] = want.token
             m[K.sentVersion] = want.appVersion
             m[K.sentId] = id?.externalId
+            m[K.sentAt] = String(now().timeIntervalSince1970)
             if id != nil, m[K.retired] == want.token { m[K.retired] = nil } // moved to this user
         }
     }
@@ -199,7 +216,7 @@ final class Registration: Sendable {
     }
 
     private static func forgetSent(_ m: inout [String: String]) {
-        for k in [K.sentToken, K.sentId, K.sentVersion] { m[k] = nil }
+        for k in [K.sentToken, K.sentId, K.sentVersion, K.sentAt] { m[k] = nil }
     }
 
     private static func forgetOwner(_ m: inout [String: String]) {

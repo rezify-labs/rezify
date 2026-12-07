@@ -32,6 +32,26 @@ final class RegistrationTests: XCTestCase {
         try await sync()
     }
 
+    // The server prunes anonymous devices it has not seen for 180 days, so an unchanged
+    // install registers again after 30.
+    func testRegistersAgainAfterThirtyDays() async throws {
+        final class Clock: @unchecked Sendable { var t = Date(timeIntervalSince1970: 1_000_000_000) }
+        let clock = Clock()
+        reg = Registration(kv, now: { clock.t })
+        reg.setAppVersion("1.0")
+        reg.setToken("tok")
+        try await sync()
+        clock.t += Registration.refresh - 1
+        XCTAssertFalse(reg.isPending)
+        try await sync()
+        XCTAssertEqual(server.requests.count, 1)
+        clock.t += 2
+        XCTAssertTrue(reg.isPending)
+        try await sync()
+        XCTAssertEqual(server.requests.count, 2)
+        XCTAssertFalse(reg.isPending)
+    }
+
     func testNothingIsSentWithoutAToken() async throws {
         reg.login(uid("alice", "h"))
         XCTAssertFalse(reg.isPending)
