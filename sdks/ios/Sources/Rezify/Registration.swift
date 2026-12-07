@@ -133,6 +133,7 @@ final class Registration: Sendable {
         let sent = try await Registration.droppingPermanent {
             try await client.registerDevice(id, token: want.token, appVersion: want.appVersion, installationId: installationId)
         }
+        let sentAt = String(now().timeIntervalSince1970)
         kv.update { m in
             guard sent else {
                 guard let id else { return }
@@ -144,7 +145,7 @@ final class Registration: Sendable {
             m[K.sentToken] = want.token
             m[K.sentVersion] = want.appVersion
             m[K.sentId] = id?.externalId
-            m[K.sentAt] = String(now().timeIntervalSince1970)
+            m[K.sentAt] = sentAt
             if id != nil, m[K.retired] == want.token { m[K.retired] = nil } // moved to this user
         }
     }
