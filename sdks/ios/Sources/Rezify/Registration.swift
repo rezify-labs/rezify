@@ -7,7 +7,7 @@ final class Registration: Sendable {
     private let kv: KeyValue
     private let now: @Sendable () -> Date
 
-    init(_ kv: KeyValue, now: @escaping @Sendable () -> Date = Date.init) {
+    init(_ kv: KeyValue, now: @escaping @Sendable () -> Date = { Date() }) {
         self.kv = kv
         self.now = now
     }
