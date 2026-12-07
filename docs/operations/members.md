@@ -49,7 +49,7 @@ Every command is audited.
 
 ## Brute-force limits
 
-Every sign-in attempt and TOTP confirmation takes a token per address (`REZIFY_RATE_LIMIT_DASHBOARD_LOGIN_FAILURES`, default `0.1,10`: 10, then 6 a minute) and per account (`REZIFY_RATE_LIMIT_DASHBOARD_MEMBER_FAILURES`, default `0.02,5`: 5, then about 1 a minute), before the password is hashed. Successful sign-ins count too: counting only failures, after the fact, let a burst of concurrent guesses all pass. A member signing in from many devices at once can therefore wait about a minute after the fifth.
+Every sign-in attempt and TOTP confirmation takes a token per address (`REZIFY_RATE_LIMIT_DASHBOARD_LOGIN_FAILURES`, default `0.1,10`: 10, then 6 a minute) and per account and address (`REZIFY_RATE_LIMIT_DASHBOARD_MEMBER_FAILURES`, default `0.02,5`: 5, then about 1 a minute), before the password is hashed. Successful sign-ins count too: counting only failures, after the fact, let a burst of concurrent guesses from one place all pass. Failures also charge the account from every address (`REZIFY_RATE_LIMIT_DASHBOARD_ACCOUNT_FAILURES`, default `0.2,50`: 50, then 12 a minute), checked before hashing. So guesses from one address cannot keep the member from signing in elsewhere; only failures from many addresses at once can, and they bound how fast any password can be guessed.
 
 The account limit means anyone who knows a member's email can slow that member's sign-ins by failing them on purpose. It does not let them in. If that happens, raise the account limit for a while, or block the addresses at your proxy.
 

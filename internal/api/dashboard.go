@@ -150,7 +150,8 @@ type memberCaller struct {
 const (
 	bucketDashIP      = "dip:"
 	bucketLoginFail   = "dloginfail:"
-	bucketLoginMember = "dloginacct:"
+	bucketLoginMember = "dloginacct:" // account and address
+	bucketLoginAcct   = "dloginall:"  // account, every address
 	bucketTestSend    = "dtestsend:"
 )
 
@@ -330,6 +331,21 @@ func (d *dashboard) audit(ctx context.Context, q *db.Queries, actor, action, tar
 	})
 }
 
+// loginAttempt admits one sign-in or TOTP attempt before any hashing. Per address, and
+// per account and address, every attempt takes a token, so a burst of concurrent guesses
+// cannot all pass before the first failure is charged. The account-wide bucket is only
+// peeked here and charged by failures: an attacker's guesses from one address then
+// cannot keep a member from signing in elsewhere.
+func (d *dashboard) loginAttempt(ctx context.Context, email, client string) ratelimit.Decision {
+	if dec := d.lim.check(ctx, false, bucketLoginFail+client, d.lim.o.DashboardLoginFailures); !dec.Allowed {
+		return dec
+	}
+	if dec := d.lim.check(ctx, false, bucketLoginMember+email+"\x00"+client, d.lim.o.DashboardMemberFailures); !dec.Allowed {
+		return dec
+	}
+	return d.lim.check(ctx, true, bucketLoginAcct+email, d.lim.o.DashboardAccountFailures)
+}
+
 func (d *dashboard) Login(ctx context.Context, req *rezifyv1.LoginRequest) (*rezifyv1.LoginResponse, error) {
 	info, _ := connect.CallInfoForServerContext(ctx)
 	client := clientip.Key(clientip.From(ctx))
@@ -337,18 +353,11 @@ func (d *dashboard) Login(ctx context.Context, req *rezifyv1.LoginRequest) (*rez
 	if err != nil {
 		return nil, errLogin()
 	}
-	// Every attempt takes a token before any hashing, the expensive part, and a
-	// successful one too: charging only failures afterwards let a burst of concurrent
-	// guesses all pass the check before the first failure was charged.
-	for _, b := range []struct {
-		key string
-		lim ratelimit.Limit
-	}{{bucketLoginFail + client, d.lim.o.DashboardLoginFailures}, {bucketLoginMember + email, d.lim.o.DashboardMemberFailures}} {
-		if dec := d.lim.check(ctx, false, b.key, b.lim); !dec.Allowed {
-			return nil, tooMany(info, dec, "too many sign-in attempts; wait before trying again")
-		}
+	if dec := d.loginAttempt(ctx, email, client); !dec.Allowed {
+		return nil, tooMany(info, dec, "too many sign-in attempts; wait before trying again")
 	}
 	fail := func(reason string) error {
+		d.lim.charge(ctx, bucketLoginAcct+email, d.lim.o.DashboardAccountFailures)
 		// The email is not recorded: an unknown address is no member's, and a known one
 		// would tell the log's readers who is being guessed at.
 		// Recorded even when the client hung up during the hash.
@@ -607,9 +616,8 @@ func (d *dashboard) ConfirmTotp(ctx context.Context, req *rezifyv1.ConfirmTotpRe
 		return nil, err
 	}
 	info, _ := connect.CallInfoForServerContext(ctx)
-	// Codes are guessed against the member's account bucket, as at login, and every
-	// attempt takes a token first.
-	if dec := d.lim.check(ctx, false, bucketLoginMember+c.email, d.lim.o.DashboardMemberFailures); !dec.Allowed {
+	// Codes are guessed against the member's buckets, as at login.
+	if dec := d.loginAttempt(ctx, c.email, clientip.Key(clientip.From(ctx))); !dec.Allowed {
 		return nil, tooMany(info, dec, "too many wrong codes; wait before trying again")
 	}
 	var m db.Member
@@ -632,6 +640,7 @@ func (d *dashboard) ConfirmTotp(ctx context.Context, req *rezifyv1.ConfirmTotpRe
 	}
 	step, ok := members.VerifyTOTP(secret, req.GetCode(), d.now(), 0)
 	if !ok {
+		d.lim.charge(ctx, bucketLoginAcct+c.email, d.lim.o.DashboardAccountFailures)
 		return nil, invalid("wrong code")
 	}
 	var n int64

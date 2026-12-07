@@ -42,7 +42,7 @@ ssh "$HOST" "mkdir -p ~/$DIR && chmod 700 ~/$DIR"
 rsync -a --delete --exclude .env --exclude owner.txt ${SKIP_SITE:+--exclude site} "$OUT/" "$HOST:$DIR/"
 [ -n "${SKIP_SITE:-}" ] && ssh "$HOST" "mkdir -p ~/$DIR/site && [ -f ~/$DIR/site/index.html ] || echo Rezify > ~/$DIR/site/index.html"
 
-ssh "$HOST" "DIR=$DIR bash -s" <<'REMOTE'
+ssh "$HOST" "DIR=$DIR REZIFY_OWNER_EMAIL=$(printf %q "${REZIFY_OWNER_EMAIL:-owner@rezify.local}") bash -s" <<'REMOTE'
 set -euo pipefail
 cd ~/"$DIR"
 umask 077
@@ -64,7 +64,7 @@ docker compose up -d --remove-orphans rezify web
 # Mounted config and site files change without changing the container: reload nginx.
 docker compose restart web >/dev/null
 if [ ! -f owner.txt ]; then
-  email=owner@rezify.local
+  email=${REZIFY_OWNER_EMAIL:-owner@rezify.local}
   password=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
   printf '%s' "$password" | docker compose exec -T rezify rezify admin create-owner "$email" >/dev/null
   printf 'Dashboard sign-in\nemail: %s\npassword: %s\n' "$email" "$password" > owner.txt

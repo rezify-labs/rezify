@@ -67,10 +67,11 @@ type RateLimits struct {
 	ClientPerEnv       ratelimit.Limit // one app's client calls from every address
 
 	// Dashboard limits. Failed sign-ins are counted per address and per account.
-	DashboardPerIP          ratelimit.Limit
-	DashboardLoginFailures  ratelimit.Limit
-	DashboardMemberFailures ratelimit.Limit
-	DashboardTestSends      ratelimit.Limit
+	DashboardPerIP           ratelimit.Limit
+	DashboardLoginFailures   ratelimit.Limit
+	DashboardMemberFailures  ratelimit.Limit
+	DashboardAccountFailures ratelimit.Limit
+	DashboardTestSends       ratelimit.Limit
 }
 
 // TLS modes.
@@ -115,10 +116,11 @@ func Load(getenv func(string) string) (Config, error) {
 			ClientAuthFailures: ratelimit.Limit{Rate: 10, Burst: 100},
 			ClientPerEnv:       ratelimit.Limit{Rate: 1000, Burst: 10_000},
 
-			DashboardPerIP:          ratelimit.Limit{Rate: 20, Burst: 200},
-			DashboardLoginFailures:  ratelimit.Limit{Rate: 0.1, Burst: 10}, // 6 a minute after 10
-			DashboardMemberFailures: ratelimit.Limit{Rate: 0.02, Burst: 5}, // about 1 a minute after 5
-			DashboardTestSends:      ratelimit.Limit{Rate: 0.2, Burst: 10}, // 12 a minute after 10
+			DashboardPerIP:           ratelimit.Limit{Rate: 20, Burst: 200},
+			DashboardLoginFailures:   ratelimit.Limit{Rate: 0.1, Burst: 10}, // 6 a minute after 10
+			DashboardMemberFailures:  ratelimit.Limit{Rate: 0.02, Burst: 5}, // per account and address: about 1 a minute after 5
+			DashboardAccountFailures: ratelimit.Limit{Rate: 0.2, Burst: 50}, // failures per account: 12 a minute after 50
+			DashboardTestSends:       ratelimit.Limit{Rate: 0.2, Burst: 10}, // 12 a minute after 10
 		},
 	}
 	var errs []error
@@ -298,10 +300,11 @@ func loadProxiesAndLimits(getenv func(string) string, c *Config, errs []error) [
 		"REZIFY_RATE_LIMIT_CLIENT_AUTH_FAILURES": &c.RateLimits.ClientAuthFailures,
 		"REZIFY_RATE_LIMIT_CLIENT_PER_ENV":       &c.RateLimits.ClientPerEnv,
 
-		"REZIFY_RATE_LIMIT_DASHBOARD_PER_IP":          &c.RateLimits.DashboardPerIP,
-		"REZIFY_RATE_LIMIT_DASHBOARD_LOGIN_FAILURES":  &c.RateLimits.DashboardLoginFailures,
-		"REZIFY_RATE_LIMIT_DASHBOARD_MEMBER_FAILURES": &c.RateLimits.DashboardMemberFailures,
-		"REZIFY_RATE_LIMIT_DASHBOARD_TEST_SENDS":      &c.RateLimits.DashboardTestSends,
+		"REZIFY_RATE_LIMIT_DASHBOARD_PER_IP":           &c.RateLimits.DashboardPerIP,
+		"REZIFY_RATE_LIMIT_DASHBOARD_LOGIN_FAILURES":   &c.RateLimits.DashboardLoginFailures,
+		"REZIFY_RATE_LIMIT_DASHBOARD_MEMBER_FAILURES":  &c.RateLimits.DashboardMemberFailures,
+		"REZIFY_RATE_LIMIT_DASHBOARD_ACCOUNT_FAILURES": &c.RateLimits.DashboardAccountFailures,
+		"REZIFY_RATE_LIMIT_DASHBOARD_TEST_SENDS":       &c.RateLimits.DashboardTestSends,
 	} {
 		v := getenv(name)
 		if v == "" {

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rezify-labs/rezify/internal/api"
+	"github.com/rezify-labs/rezify/internal/clientip"
 	"github.com/rezify-labs/rezify/internal/members"
 	"github.com/rezify-labs/rezify/internal/ratelimit"
 	"github.com/rezify-labs/rezify/internal/secrets"
@@ -450,6 +451,50 @@ func TestDashboardLoginLimits(t *testing.T) {
 	_, other := f.newMember(t, false, nil)
 	if _, r := f.login(t, other, testPassword, ""); r.status != http.StatusOK {
 		t.Fatalf("another account was locked too: %d", r.status)
+	}
+}
+
+// Guesses from one address cannot lock a member out: the strict bucket is per account
+// and address, and only failures charge the looser account-wide one.
+func TestDashboardLoginLimitsDoNotLockOutFromOneAddress(t *testing.T) {
+	trusted, _ := clientip.ParseTrusted("127.0.0.1,::1")
+	f := setupWith(t, api.Options{
+		Limiter:                  ratelimit.NewMemory(1000),
+		Proxies:                  clientip.New(trusted),
+		DashboardMemberFailures:  ratelimit.Limit{Rate: 0.001, Burst: 3},
+		DashboardAccountFailures: ratelimit.Limit{Rate: 0.001, Burst: 5},
+	})
+	_, email := f.newMember(t, false, nil)
+	from := func(ip, password string) int {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"email": email, "password": password})
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, f.url+"/v1/dashboard/login", strings.NewReader(string(b)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", ip)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	for range 3 {
+		if code := from("198.51.100.1", "not the password"); code != http.StatusUnauthorized {
+			t.Fatalf("wrong password: %d", code)
+		}
+	}
+	if code := from("198.51.100.1", "not the password"); code != http.StatusTooManyRequests {
+		t.Fatalf("the attacking address was not limited: %d", code)
+	}
+	if code := from("198.51.100.2", testPassword); code != http.StatusOK {
+		t.Fatalf("the member was locked out from another address: %d", code)
+	}
+	// Failures from many addresses still use up the account-wide bucket (3 so far).
+	for _, ip := range []string{"198.51.100.3", "198.51.100.4"} {
+		from(ip, "not the password")
+	}
+	if code := from("198.51.100.5", testPassword); code != http.StatusTooManyRequests {
+		t.Fatalf("after the account-wide failures the right password: %d, want 429", code)
 	}
 }
 
