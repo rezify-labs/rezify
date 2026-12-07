@@ -554,4 +554,4 @@ SELECT external_id FROM subscribers WHERE env_id = @env_id::uuid AND id = @id::u
 DELETE FROM devices WHERE id IN (
     SELECT id FROM devices
     WHERE env_id = @env_id::uuid AND subscriber_id IS NULL AND last_seen_at < now() - interval '90 days'
-    LIMIT 10000);
+    ORDER BY last_seen_at LIMIT 10000); -- oldest first: walks devices_anonymous_seen, never the identified rows

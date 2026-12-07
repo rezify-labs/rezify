@@ -546,7 +546,7 @@ const deleteStaleAnonymousDevices = `-- name: DeleteStaleAnonymousDevices :execr
 DELETE FROM devices WHERE id IN (
     SELECT id FROM devices
     WHERE env_id = $1::uuid AND subscriber_id IS NULL AND last_seen_at < now() - interval '90 days'
-    LIMIT 10000)
+    ORDER BY last_seen_at LIMIT 10000)
 `
 
 // Anonymous devices not seen for 90 days, a bounded number per call. An app that is still
