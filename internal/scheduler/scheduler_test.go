@@ -443,20 +443,28 @@ func TestSweepHeld(t *testing.T) {
 	later := holdOne(t, st, dev, time.Now().Add(time.Hour))
 	q := memqueue.New()
 	o := Options{Store: st, Queue: q, Log: quiet}
-	if n, err := SweepHeld(ctx, o); err != nil || n != 1 {
-		t.Fatalf("first sweep queued %d, %v; want 1", n, err)
+	// Sweeps cover every environment, and other tests (or an earlier run in this
+	// process) leave rows behind: check this test's rows, never the totals.
+	if _, err := SweepHeld(ctx, o); err != nil {
+		t.Fatal(err)
 	}
 	got := drainHeld(t, q)
-	if got[due] != queue.LaneBulk || len(got) != 1 {
+	if got[due] != queue.LaneBulk || got[later] != "" {
 		t.Fatalf("queued %v; want %v on the bulk lane, not %v", got, due, later)
 	}
-	if n, _ := SweepHeld(ctx, o); n != 0 {
-		t.Fatalf("a claimed row was queued again at once (%d)", n)
+	if _, err := SweepHeld(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if got := drainHeld(t, q); got[due] != "" {
+		t.Fatal("a claimed row was queued again at once")
 	}
 	o.HeldStale = time.Millisecond
 	time.Sleep(5 * time.Millisecond)
-	if n, _ := SweepHeld(ctx, o); n != 1 {
+	if n, _ := SweepHeld(ctx, o); n < 1 {
 		t.Fatalf("a stale claim was not queued again (%d)", n)
+	}
+	if got := drainHeld(t, q); got[due] != queue.LaneBulk || got[later] != "" {
+		t.Fatalf("stale sweep queued %v; want %v again and never %v", got, due, later)
 	}
 
 	down := holdOne(t, st, dev, time.Now().Add(-time.Minute))
