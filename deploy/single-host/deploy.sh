@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds Rezify (dashboard under /app/) and the site, copies them to the host and
 # (re)starts the stack. Secrets are made on the host on the first run and never leave it.
-#   deploy/kali/deploy.sh [ssh-host]      default: arise-kali
-#   SKIP_SITE=1 deploy/kali/deploy.sh   keeps the site already on the host
+#   deploy/single-host/deploy.sh SSH_HOST
+#   SKIP_SITE=1 deploy/single-host/deploy.sh SSH_HOST   keeps the site already on the host
 set -euo pipefail
-HOST=${1:-arise-kali}
+HOST=${1:?usage: deploy/single-host/deploy.sh SSH_HOST}
 DIR=rezify-deploy
 cd "$(dirname "$0")/../.."
 OUT=$(mktemp -d)
@@ -35,7 +35,7 @@ elif [ -f site/package.json ]; then
 else
   mkdir -p "$OUT/site" && echo "Rezify" > "$OUT/site/index.html"
 fi
-cp deploy/kali/{compose.yaml,init-db.sh,nginx.conf,proxy.inc,static.inc} "$OUT/"
+cp deploy/single-host/{compose.yaml,init-db.sh,nginx.conf,proxy.inc,static.inc} "$OUT/"
 
 echo "copy to $HOST:~/$DIR"
 ssh "$HOST" "mkdir -p ~/$DIR && chmod 700 ~/$DIR"

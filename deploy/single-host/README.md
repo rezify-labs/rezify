@@ -1,8 +1,9 @@
 # One-host deployment behind a Cloudflare Tunnel
 
-Runs Rezify, PostgreSQL, Redis and nginx with Docker Compose on one machine (the Kali node),
-reachable at `https://rezify.arifahammedreza.com.bd` through the Cloudflare Tunnel already
-running there in host network mode.
+Runs Rezify, PostgreSQL, Redis and nginx with Docker Compose on one machine you reach over
+SSH, published at a hostname of yours (here `rezify.example.com`) through a Cloudflare Tunnel
+running on that machine in host network mode. Any reverse proxy that terminates TLS and
+forwards to `127.0.0.1:8095` works the same way.
 
 | Path | Served by |
 |---|---|
@@ -15,8 +16,8 @@ Only nginx is published, on `127.0.0.1:8095`. PostgreSQL and Redis have no publi
 ## Deploy or update
 
 ```bash
-deploy/kali/deploy.sh            # build, copy to arise-kali:~/rezify-deploy, restart
-SKIP_SITE=1 deploy/kali/deploy.sh   # keep the site already on the host
+deploy/single-host/deploy.sh my-server            # build, copy to my-server:~/rezify-deploy, restart
+SKIP_SITE=1 deploy/single-host/deploy.sh my-server   # keep the site already on the host
 ```
 
 The first run makes every secret on the host (`~/rezify-deploy/.env`: database and Redis
@@ -26,9 +27,9 @@ cannot be opened.
 
 ## Cloudflare (once)
 
-Zero Trust → Networks → Tunnels → the existing tunnel → Public hostnames → Add:
+Zero Trust → Networks → Tunnels → your tunnel → Public hostnames → Add:
 
-- Subdomain `rezify`, domain `arifahammedreza.com.bd`, path empty
+- Subdomain `rezify`, your domain (`example.com`), path empty
 - Service: `HTTP`, URL `localhost:8095`
 
 Rezify trusts the visitor address nginx passes on (`CF-Connecting-IP`), because nothing but
@@ -37,8 +38,8 @@ the tunnel can reach `127.0.0.1:8095`.
 ## Operate
 
 ```bash
-ssh arise-kali 'cd ~/rezify-deploy && docker compose ps'
-ssh arise-kali 'cd ~/rezify-deploy && docker compose logs -f rezify'
+ssh my-server 'cd ~/rezify-deploy && docker compose ps'
+ssh my-server 'cd ~/rezify-deploy && docker compose logs -f rezify'
 ```
 
 Data lives in the Docker volumes `rezify_db` and `rezify_redis`.
