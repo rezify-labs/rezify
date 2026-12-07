@@ -133,6 +133,15 @@ func From(ctx context.Context) netip.Addr {
 // Key names the bucket a client address is limited in. An IPv6 client is limited by
 // its /64, the block a single subscriber is normally given, so rotating through
 // addresses in it gains nothing.
+// LoginKey is Key with IPv6 widened to its /48, a typical customer allocation: sign-in
+// buckets must not let one holder of an IPv6 block count as thousands of addresses.
+func LoginKey(a netip.Addr) string {
+	if a.IsValid() && !a.Is4() {
+		return netip.PrefixFrom(a, 48).Masked().String()
+	}
+	return Key(a)
+}
+
 func Key(a netip.Addr) string {
 	switch {
 	case !a.IsValid():
