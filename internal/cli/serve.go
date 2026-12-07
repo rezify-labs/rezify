@@ -149,11 +149,12 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 			DeviceLimiter:      devLimiter,
 			PushServers:        pushServers.Hosts,
 
-			DashboardPerIP:          cfg.RateLimits.DashboardPerIP,
-			DashboardLoginFailures:  cfg.RateLimits.DashboardLoginFailures,
-			DashboardMemberFailures: cfg.RateLimits.DashboardMemberFailures,
-			DashboardTestSends:      cfg.RateLimits.DashboardTestSends,
-			MemberKeys:              cfg.MasterKeys,
+			DashboardPerIP:           cfg.RateLimits.DashboardPerIP,
+			DashboardLoginFailures:   cfg.RateLimits.DashboardLoginFailures,
+			DashboardMemberFailures:  cfg.RateLimits.DashboardMemberFailures,
+			DashboardAccountFailures: cfg.RateLimits.DashboardAccountFailures,
+			DashboardTestSends:       cfg.RateLimits.DashboardTestSends,
+			MemberKeys:               cfg.MasterKeys,
 
 			WebhookKeys:    cfg.MasterKeys,
 			WebhookGuard:   &egress.Guard{AllowPrivate: cfg.WebhookAllowPrivate},

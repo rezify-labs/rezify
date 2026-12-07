@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds Rezify (dashboard under /app/) and the site, copies them to the host and
 # (re)starts the stack. Secrets are made on the host on the first run and never leave it.
-#   deploy/kali/deploy.sh [ssh-host]      default: arise-kali
-#   SKIP_SITE=1 deploy/kali/deploy.sh   keeps the site already on the host
+#   deploy/single-host/deploy.sh SSH_HOST
+#   SKIP_SITE=1 deploy/single-host/deploy.sh SSH_HOST   keeps the site already on the host
 set -euo pipefail
-HOST=${1:-arise-kali}
+HOST=${1:?usage: deploy/single-host/deploy.sh SSH_HOST}
 DIR=rezify-deploy
 cd "$(dirname "$0")/../.."
 OUT=$(mktemp -d)
@@ -35,14 +35,14 @@ elif [ -f site/package.json ]; then
 else
   mkdir -p "$OUT/site" && echo "Rezify" > "$OUT/site/index.html"
 fi
-cp deploy/kali/{compose.yaml,init-db.sh,nginx.conf,proxy.inc,static.inc} "$OUT/"
+cp deploy/single-host/{compose.yaml,init-db.sh,nginx.conf,proxy.inc,static.inc} "$OUT/"
 
 echo "copy to $HOST:~/$DIR"
 ssh "$HOST" "mkdir -p ~/$DIR && chmod 700 ~/$DIR"
 rsync -a --delete --exclude .env --exclude owner.txt ${SKIP_SITE:+--exclude site} "$OUT/" "$HOST:$DIR/"
 [ -n "${SKIP_SITE:-}" ] && ssh "$HOST" "mkdir -p ~/$DIR/site && [ -f ~/$DIR/site/index.html ] || echo Rezify > ~/$DIR/site/index.html"
 
-ssh "$HOST" "DIR=$DIR bash -s" <<'REMOTE'
+ssh "$HOST" "DIR=$DIR REZIFY_OWNER_EMAIL=$(printf %q "${REZIFY_OWNER_EMAIL:-owner@rezify.local}") bash -s" <<'REMOTE'
 set -euo pipefail
 cd ~/"$DIR"
 umask 077
@@ -64,7 +64,7 @@ docker compose up -d --remove-orphans rezify web
 # Mounted config and site files change without changing the container: reload nginx.
 docker compose restart web >/dev/null
 if [ ! -f owner.txt ]; then
-  email=owner@rezify.local
+  email=${REZIFY_OWNER_EMAIL:-owner@rezify.local}
   password=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
   printf '%s' "$password" | docker compose exec -T rezify rezify admin create-owner "$email" >/dev/null
   printf 'Dashboard sign-in\nemail: %s\npassword: %s\n' "$email" "$password" > owner.txt

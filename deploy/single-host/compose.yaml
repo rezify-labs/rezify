@@ -1,4 +1,4 @@
-# Rezify on one host behind a Cloudflare Tunnel (deploy/kali/README.md).
+# Rezify on one host behind a Cloudflare Tunnel (deploy/single-host/README.md).
 # Only nginx is published, on loopback; the tunnel (host network) forwards to it.
 name: rezify
 

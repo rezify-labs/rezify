@@ -17,7 +17,7 @@ Include the affected version or commit, steps to reproduce, and the impact you e
 
 ## Supported versions
 
-Rezify is pre-alpha. Only the latest commit on `main` receives security fixes until v1.0.
+Security fixes go to the latest release and to `main`. Upgrade to the newest release to get them.
 
 ## Verifying releases
 

@@ -4,16 +4,29 @@
 <p align="center"><b>All brands. All platforms. One notification platform.</b></p>
 <p align="center">Open source notification infrastructure. Push, in-app, email, SMS and chat from one self-hosted service.</p>
 
-> **Status: pre-alpha.** Phase 1 (core) is nearly done: the delivery pipeline and every push provider are built and load-tested; the dashboard, the SDKs and the in-app inbox come next. Nothing here is ready for production yet.
+> **Status: v1.0.** Push (FCM, APNs, Web Push, Huawei, Xiaomi, OPPO, vivo, Honor, UnifiedPush), the in-app inbox, the dashboard and SDKs for Android, iOS, Web, Flutter and React Native. Email, SMS and chat come after v1. See [what v1.0 does not include yet](#not-in-v10-yet).
 
-## What Rezify will do
+## What Rezify does
 
-- Send push notifications through FCM, APNs, Web Push, Huawei (HMS), Xiaomi, OPPO, vivo, Honor and UnifiedPush from one API, reaching each phone once through the service its system keeps alive.
-- Serve many apps and many backend services from one install, each app with development and production environments.
-- Let teams configure everything from a web dashboard: credentials, templates, segments, workflows.
-- Scale out by role (`api`, `planner`, `worker`, `scheduler`, `realtime`) on PostgreSQL and Redis.
+- **One API, every push service.** Sends through FCM, APNs, Web Push, Huawei (HMS), Xiaomi, OPPO, vivo, Honor and UnifiedPush, reaching each phone once through the service its system keeps alive.
+- **Many apps, many backends.** One install serves many apps, each with development and production environments, and many backend services with scoped API keys.
+- **A dashboard for the whole team.** Provider credentials with a test send, compose and send, templates with locales, workflows with categories and frequency caps, subscriber search, delivery stats, members and roles, event webhooks with a delivery log and replay, and a second person's approval for production sends from the dashboard.
+- **Respects users.** Preferences per category, quiet hours in each user's timezone, frequency caps, and identity verification so one user cannot read or change another's devices.
+- **In-app inbox.** Stored per subscriber, read and archived from every SDK, with live updates over Server-Sent Events.
+- **Open tracking.** The SDKs report when a notification is opened. The dashboard and the `delivery.opened` webhook show it.
+- **Scales out by role.** `api`, `planner`, `worker`, `scheduler` and `realtime` processes run on PostgreSQL and Redis, with row-level security keeping every tenant's data apart.
 
-Read the [core design](docs/specs/2026-11-25-rezify-core-design.md) for the full picture.
+Read the [core design](docs/specs/2026-11-25-rezify-core-design.md) for the full picture, and the [documentation](https://rezify.arifahammedreza.com.bd/docs) for guides.
+
+## SDKs
+
+| Platform | Directory | License |
+|---|---|---|
+| Android (Kotlin) | [`sdks/android`](sdks/android) | Apache-2.0 |
+| iOS (Swift) | [`sdks/ios`](sdks/ios) | Apache-2.0 |
+| Web (TypeScript), with a ready-made `<rezify-inbox>` element | [`sdks/web`](sdks/web) | Apache-2.0 |
+| Flutter | [`sdks/flutter`](sdks/flutter) | Apache-2.0 |
+| React Native | [`sdks/react-native`](sdks/react-native) | Apache-2.0 |
 
 ## Load test results
 
@@ -50,6 +63,18 @@ The fake provider's own 50 ms is inside these numbers.
 **At 10 million subscribers and 12 million devices**, sampled query plans during a broadcast showed no sequential scan of any large table: every query used its index. The slowest page queries took about 0.4 s each on the laptop's disk; a covering index to speed them up is the next step.
 
 The spec's targets for transactional sends (2,000/s at p99 under 1 s) and registration (5,000/s per API node) assume PostgreSQL and the API on servers of their own; on the shared laptop the CPU ran out first, and nothing was ever lost or duplicated while it did. The full method, every run and what the load tests changed in Rezify are in [the Phase 1.8 plan](docs/plans/2026-11-26-phase-1.8-load-tests.md).
+
+## Run it
+
+On one server with Docker Compose (PostgreSQL, Redis, Rezify and nginx): see [deploy/single-host](deploy/single-host/README.md). Container images are published at `ghcr.io/rezify-labs/rezify`.
+
+## Not in v1.0 yet
+
+- **Channels:** email, SMS and chat (the core is built for them; they ship after v1).
+- **SDK packages:** the SDKs are used from this repository. Publishing to Maven Central, npm, pub.dev and Swift Package Manager comes next.
+- **iOS:** the SDK is tested on Linux, but it has not yet been built with Xcode or run on an iPhone.
+- **Vendor push in the Android SDK:** the server sends through Huawei, Xiaomi, OPPO, vivo and Honor; the Android SDK registers FCM tokens only for now.
+- **Realtime over WebSocket,** JWT identity verification, the gRPC event stream, and workflows with delay, digest and fallback steps.
 
 ## Build from source
 

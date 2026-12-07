@@ -115,12 +115,14 @@ type Options struct {
 	// scheduler's outbox sweeper, which queues them within seconds.
 	Queue          queue.Driver
 	ClientCacheTTL time.Duration // how long environments are cached for client calls; 0 means 30s
-	// Dashboard limits. Failed sign-ins are charged per address and per account (the
-	// lowercased email) and checked before the password is hashed.
-	DashboardPerIP          ratelimit.Limit // dashboard calls per address
-	DashboardLoginFailures  ratelimit.Limit // failed sign-ins and TOTP codes per address
-	DashboardMemberFailures ratelimit.Limit // failed sign-ins and TOTP codes per account
-	DashboardTestSends      ratelimit.Limit // provider test sends per environment
+	// Dashboard limits. Sign-in attempts take a token per address and per account and
+	// address before the password is hashed; the account-wide bucket is checked first but
+	// charged only by failures, so one address cannot lock a member out.
+	DashboardPerIP           ratelimit.Limit // dashboard calls per address
+	DashboardLoginFailures   ratelimit.Limit // sign-ins and TOTP codes per address
+	DashboardMemberFailures  ratelimit.Limit // sign-ins and TOTP codes per account and address
+	DashboardAccountFailures ratelimit.Limit // failed sign-ins and TOTP codes per account, from every address
+	DashboardTestSends       ratelimit.Limit // provider test sends per environment
 	// MemberKeys seals members' TOTP secrets. nil refuses TOTP enrolment, and a member
 	// who has TOTP cannot sign in.
 	MemberKeys *secrets.KeyRing

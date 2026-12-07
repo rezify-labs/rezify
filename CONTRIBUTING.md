@@ -27,4 +27,6 @@ Thank you for helping. This guide covers setup, the checks your change must pass
 
 ## Contributor License Agreement
 
-Before your first PR can be merged, sign the CLA when the CLA bot asks on your PR. You keep the copyright to your contribution; the CLA lets the project ship it under its licenses.
+Before your first PR can be merged, sign the [CLA](CLA.md): the CLA bot asks on your PR, and you sign by posting the comment it gives. You keep the copyright to your contribution; the CLA lets the project ship it under its licenses.
+
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).

@@ -6,8 +6,8 @@ Written 2026-11-30. Order within Phase 4 is the implementer's; the phases are th
 2. ~~4.4 mobile inbox~~: done (`2026-12-01-phase-4.4-mobile-inbox.md`), except by hand: one real Android phone, and Xcode with an iPhone.
    Mobile SDKs give data and change events, not screens. Core spec section 13 says "mobile inbox components": owner's decision.
 3. **Deploy** 4.3 and 4.4 to Kali: owner's OK first. Also check a signed-in live stream through Cloudflare, which is not tested yet.
-4. **Phase 5, dogfood:** BanglaReels and MuslimReels on Rezify next to OneSignal, compare, cut over. Needs the owner: app builds, Firebase credentials, how many users to start with.
-5. **Phase 6, v1.0:** load targets, security review, docs site, public release; SDK publishing accounts.
+4. **Phase 5, dogfood (after v1.0, owner's decision 2026-12-08):** BanglaReels and MuslimReels on Rezify next to OneSignal, compare, cut over. Needs the owner: app builds, Firebase credentials, how many users to start with.
+5. **Phase 6, v1.0:** in progress, see `2026-12-08-v1.0-release.md`. SDK publishing accounts after v1.0.
 
 Open with the owner:
 - Should an `all` broadcast reach devices nobody is signed in on? (Recommended: yes, before v1.0.)
