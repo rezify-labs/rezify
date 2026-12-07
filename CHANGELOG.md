@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.1
+
+Hardening from the v1.0 security review; no API changes.
+
+- Dashboard viewers and editors see webhook endpoint URLs without their query, which may hold a receiver's token.
+- The webhook egress guard also refuses `3fff::/20` and `5f00::/16`.
+- Single-host deploy: Redis gets its password through stdin, not its command line; the README explains the shared origin of the site and the dashboard.
+
 ## v1.0.0
 
 The first public release.

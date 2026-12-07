@@ -25,7 +25,7 @@ deploy/single-host/deploy.sh my-server            # build, copy to my-server:~/r
 SKIP_SITE=1 deploy/single-host/deploy.sh my-server   # keep the site already on the host
 ```
 
-Set `REZIFY_OWNER_EMAIL` for the first run to choose the dashboard owner's email (default `owner@rezify.local`). The first run makes every secret on the host (`~/rezify-deploy/.env`: database and Redis
+Set `REZIFY_OWNER_EMAIL` for the first run to choose the dashboard owner's email (default `owner@rezify.local`). The first run makes every secret on the host (letters and digits only; the Redis password is written into a quoted config line, so a hand-set one must not contain `"` or `\`) (`~/rezify-deploy/.env`: database and Redis
 passwords, the master key) and the dashboard owner (`~/rezify-deploy/owner.txt`). Neither
 file leaves the host. Back up `.env`: without the master key, stored provider credentials
 cannot be opened.
@@ -48,3 +48,11 @@ ssh my-server 'cd ~/rezify-deploy && docker compose logs -f rezify'
 ```
 
 Data lives in the Docker volumes `rezify_db` and `rezify_redis`.
+
+## Same origin for site and dashboard
+
+The site (`/`) and the dashboard (`/app/`) share one origin. A script running on the site
+could read the dashboard's CSRF token from `sessionStorage` in the same tab, so only serve the
+project's own static site there. If you add anything else to `/`, give the dashboard a
+hostname of its own.
+
