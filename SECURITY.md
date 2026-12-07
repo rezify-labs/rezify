@@ -21,4 +21,4 @@ Security fixes go to the latest release and to `main`. Upgrade to the newest rel
 
 ## Verifying releases
 
-Release checksums and container images are signed with [cosign](https://github.com/sigstore/cosign) keyless signing through GitHub Actions. Each archive ships with an SPDX SBOM.
+Each release lists SHA-256 checksums in `checksums.txt`, and each archive ships with an SPDX SBOM. Releases built in GitHub Actions are also signed with [cosign](https://github.com/sigstore/cosign) keyless signing and published as `ghcr.io/rezify-labs/rezify` images. v1.0.1 was built on the maintainer's machine instead: it has checksums and SBOMs but no signature and no image (its release notes say so).
